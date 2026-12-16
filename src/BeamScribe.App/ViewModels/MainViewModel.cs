@@ -39,21 +39,21 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public LayersViewModel Layers { get; }
     public MachineControlViewModel Machine { get; }
 
-    [ObservableProperty] private CanvasTool _activeTool = CanvasTool.Select;
-    [ObservableProperty] private AnchorPoint _jobAnchor = AnchorPoint.BottomLeft;
-    [ObservableProperty] private OriginMode _originMode = OriginMode.AbsoluteCoords;
+    [ObservableProperty] public partial CanvasTool ActiveTool { get; set; }
+    [ObservableProperty] public partial AnchorPoint JobAnchor { get; set; }
+    [ObservableProperty] public partial OriginMode OriginMode { get; set; }
 
-    [ObservableProperty] private bool _snapToGrid = true;
-    [ObservableProperty] private bool _showGrid = true;
-    [ObservableProperty] private bool _showToolpathOverlay;
-    [ObservableProperty] private bool _autoMapImportLayers = true;
-    [ObservableProperty] private double _gridSpacingMm = 10.0;
-    [ObservableProperty] private string _cursorCoordsText = "X: 0.00  Y: 0.00 mm";
-    [ObservableProperty] private string _zoomText = "100%";
-    [ObservableProperty] private string _windowTitle = "BeamScribe - Untitled";
+    [ObservableProperty] public partial bool SnapToGrid { get; set; }
+    [ObservableProperty] public partial bool ShowGrid { get; set; }
+    [ObservableProperty] public partial bool ShowToolpathOverlay { get; set; }
+    [ObservableProperty] public partial bool AutoMapImportLayers { get; set; }
+    [ObservableProperty] public partial double GridSpacingMm { get; set; }
+    [ObservableProperty] public partial string CursorCoordsText { get; set; }
+    [ObservableProperty] public partial string ZoomText { get; set; }
+    [ObservableProperty] public partial string WindowTitle { get; set; }
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(CheckForUpdatesCommand))]
-    private bool _isCheckingForUpdates;
+    public partial bool IsCheckingForUpdates { get; set; }
 
     public string? CurrentProjectPath { get; private set; }
     public Array OriginModes => Enum.GetValues<OriginMode>();
@@ -82,6 +82,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         ShowToolpathOverlay = Settings.ShowToolpathOverlay;
         AutoMapImportLayers = Settings.AutoMapImportLayers;
         GridSpacingMm = Settings.GridSpacingMm;
+        ActiveTool = CanvasTool.Select;
+        CursorCoordsText = "X: 0.00  Y: 0.00 mm";
+        ZoomText = "100%";
+        WindowTitle = "BeamScribe - Untitled";
 
         TransformBar = new TransformBarViewModel(() => Document, Selection, UndoRedo, RefreshCanvas);
         Layers = new LayersViewModel(() => Document, Selection, UndoRedo, _store, _dialogs, RefreshCanvas);

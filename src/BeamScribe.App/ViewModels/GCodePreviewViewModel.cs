@@ -18,8 +18,8 @@ public partial class GCodePreviewViewModel : ObservableObject
     public IReadOnlyList<string> GCodeLines { get; }
     public string RawGCodeText { get; }
 
-    [ObservableProperty] private int _scrubMoveIndex;
-    [ObservableProperty] private bool _isPlaying;
+    [ObservableProperty] public partial int ScrubMoveIndex { get; set; }
+    [ObservableProperty] public partial bool IsPlaying { get; set; }
 
     public int MaxMoveIndex => Math.Max(0, Job.Moves.Count);
     public string CutDistanceText => $"{Job.TotalCutDistanceMm:0.0} mm";
@@ -44,7 +44,7 @@ public partial class GCodePreviewViewModel : ObservableObject
         LayerColors = layers.ToDictionary(l => l.Id, l => l.ColorHex);
         GCodeLines = gcodeLines;
         RawGCodeText = string.Join(Environment.NewLine, gcodeLines);
-        _scrubMoveIndex = job.Moves.Count;
+        ScrubMoveIndex = job.Moves.Count;
     }
 
     [RelayCommand]

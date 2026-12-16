@@ -22,7 +22,7 @@ public partial class LayersViewModel : ObservableObject
 
     public ObservableCollection<LaserLayer> Layers { get; } = new();
 
-    [ObservableProperty] private LaserLayer? _selectedLayer;
+    [ObservableProperty] public partial LaserLayer? SelectedLayer { get; set; }
 
     public Array OperationModes => Enum.GetValues<LaserOperationMode>();
     public string[] LayerPalette { get; } =

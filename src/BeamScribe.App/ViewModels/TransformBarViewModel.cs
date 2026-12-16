@@ -15,17 +15,17 @@ public partial class TransformBarViewModel : ObservableObject
     private readonly Action _onMutated;
     private bool _suppressSync;
 
-    [ObservableProperty] private AnchorPoint _transformAnchor = AnchorPoint.BottomLeft;
-    [ObservableProperty] private bool _hasSelection;
-    [ObservableProperty] private bool _canEditCornerRadius;
-    [ObservableProperty] private bool _lockAspectRatio = true;
-    [ObservableProperty] private string _numX = "0.00";
-    [ObservableProperty] private string _numY = "0.00";
-    [ObservableProperty] private string _numW = "0.00";
-    [ObservableProperty] private string _numH = "0.00";
-    [ObservableProperty] private string _numRot = "0.0";
-    [ObservableProperty] private string _numCornerRadius = "0.00";
-    [ObservableProperty] private string _selectionStatusText = "No selection";
+    [ObservableProperty] public partial AnchorPoint TransformAnchor { get; set; }
+    [ObservableProperty] public partial bool HasSelection { get; set; }
+    [ObservableProperty] public partial bool CanEditCornerRadius { get; set; }
+    [ObservableProperty] public partial bool LockAspectRatio { get; set; }
+    [ObservableProperty] public partial string NumX { get; set; }
+    [ObservableProperty] public partial string NumY { get; set; }
+    [ObservableProperty] public partial string NumW { get; set; }
+    [ObservableProperty] public partial string NumH { get; set; }
+    [ObservableProperty] public partial string NumRot { get; set; }
+    [ObservableProperty] public partial string NumCornerRadius { get; set; }
+    [ObservableProperty] public partial string SelectionStatusText { get; set; }
 
     public Array AnchorPoints => Enum.GetValues<AnchorPoint>();
 
@@ -39,6 +39,16 @@ public partial class TransformBarViewModel : ObservableObject
         _selection = selection;
         _undoRedo = undoRedo;
         _onMutated = onMutated;
+
+        TransformAnchor = AnchorPoint.BottomLeft;
+        LockAspectRatio = true;
+        NumX = "0.00";
+        NumY = "0.00";
+        NumW = "0.00";
+        NumH = "0.00";
+        NumRot = "0.0";
+        NumCornerRadius = "0.00";
+        SelectionStatusText = "No selection";
     }
 
     partial void OnTransformAnchorChanged(AnchorPoint value) => SyncFromSelection();

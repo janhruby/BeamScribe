@@ -19,8 +19,8 @@ public partial class PresetsViewModel : ObservableObject
     public ObservableCollection<CuttingPreset> Presets { get; } = new();
     public ObservableCollection<CuttingPreset> FilteredPresets { get; } = new();
 
-    [ObservableProperty] private CuttingPreset? _selectedPreset;
-    [ObservableProperty] private string _searchText = string.Empty;
+    [ObservableProperty] public partial CuttingPreset? SelectedPreset { get; set; }
+    [ObservableProperty] public partial string SearchText { get; set; }
 
     public Array OperationModes => Enum.GetValues<LaserOperationMode>();
 
@@ -30,6 +30,7 @@ public partial class PresetsViewModel : ObservableObject
         _targetLayer = targetLayer;
         _onBeforeApply = onBeforeApply;
         _onLayerUpdated = onLayerUpdated;
+        SearchText = string.Empty;
 
         foreach (var p in _store.LoadCuttingPresets())
         {

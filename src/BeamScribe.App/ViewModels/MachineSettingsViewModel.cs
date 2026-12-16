@@ -15,7 +15,7 @@ public partial class MachineSettingsViewModel : ObservableObject
 
     public ObservableCollection<MachineProfile> Profiles { get; } = new();
 
-    [ObservableProperty] private MachineProfile? _selectedProfile;
+    [ObservableProperty] public partial MachineProfile? SelectedProfile { get; set; }
 
     public Array LaserModes => Enum.GetValues<LaserCommandMode>();
     public Array OriginModes => Enum.GetValues<OriginMode>();

@@ -35,20 +35,20 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
     public ObservableCollection<string> AvailablePorts { get; } = new();
     public ObservableCollection<string> ConsoleLines { get; } = new();
 
-    [ObservableProperty] private string? _selectedPort;
-    [ObservableProperty] private bool _isConnected;
-    [ObservableProperty] private bool _isJobRunning;
-    [ObservableProperty] private bool _isJobPaused;
-    [ObservableProperty] private bool _isLaserFiring;
-    [ObservableProperty] private double _jogStepMm = 10.0;
-    [ObservableProperty] private double _jogSpeedMmPerMin = 2000.0;
-    [ObservableProperty] private double _jobProgressPercent;
-    [ObservableProperty] private string _jobProgressText = "Ready";
-    [ObservableProperty] private string _grblStateText = "Disconnected";
-    [ObservableProperty] private Brush _grblStateBrush = Brushes.Gray;
-    [ObservableProperty] private string _machinePosText = "MPos: 0.00, 0.00";
-    [ObservableProperty] private string _workPosText = "WPos: 0.00, 0.00";
-    [ObservableProperty] private string _consoleInput = string.Empty;
+    [ObservableProperty] public partial string? SelectedPort { get; set; }
+    [ObservableProperty] public partial bool IsConnected { get; set; }
+    [ObservableProperty] public partial bool IsJobRunning { get; set; }
+    [ObservableProperty] public partial bool IsJobPaused { get; set; }
+    [ObservableProperty] public partial bool IsLaserFiring { get; set; }
+    [ObservableProperty] public partial double JogStepMm { get; set; }
+    [ObservableProperty] public partial double JogSpeedMmPerMin { get; set; }
+    [ObservableProperty] public partial double JobProgressPercent { get; set; }
+    [ObservableProperty] public partial string JobProgressText { get; set; }
+    [ObservableProperty] public partial string GrblStateText { get; set; }
+    [ObservableProperty] public partial Brush GrblStateBrush { get; set; }
+    [ObservableProperty] public partial string MachinePosText { get; set; }
+    [ObservableProperty] public partial string WorkPosText { get; set; }
+    [ObservableProperty] public partial string ConsoleInput { get; set; }
 
     public double[] JogStepPresets { get; } = { 0.1, 1.0, 5.0, 10.0, 50.0 };
 
@@ -69,6 +69,12 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
 
         JogStepMm = settings.JogStepMm;
         JogSpeedMmPerMin = settings.JogSpeedMmPerMin;
+        JobProgressText = "Ready";
+        GrblStateText = "Disconnected";
+        GrblStateBrush = Brushes.Gray;
+        MachinePosText = "MPos: 0.00, 0.00";
+        WorkPosText = "WPos: 0.00, 0.00";
+        ConsoleInput = string.Empty;
 
         RefreshPorts();
 
