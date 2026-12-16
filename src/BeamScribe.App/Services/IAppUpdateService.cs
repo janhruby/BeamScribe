@@ -15,7 +15,8 @@ public enum AppUpdateStatus
 public sealed record AppUpdateCheckResult(
     AppUpdateStatus Status,
     string? TargetVersion = null,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null,
+    string? ReleaseUrl = null);
 
 public interface IAppUpdateService
 {

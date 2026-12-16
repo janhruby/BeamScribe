@@ -15,5 +15,6 @@ public sealed class AppSettings
     public bool AutoJoinDxfOpenPaths { get; set; } = true;
     public double JogStepMm { get; set; } = 10.0;
     public double JogSpeedMmPerMin { get; set; } = 2000.0;
+    public bool CheckForUpdatesOnStartup { get; set; } = true;
     public List<string> RecentFiles { get; set; } = new();
 }

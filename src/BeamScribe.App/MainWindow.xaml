@@ -91,6 +91,7 @@
                         </MenuItem>
                         <MenuItem Header="_Help" Style="{StaticResource ChromeTopMenuItemStyle}">
                             <MenuItem Header="Check for _Updates..." Command="{Binding CheckForUpdatesCommand}"/>
+                            <MenuItem Header="Check for Updates on _Startup" IsCheckable="True" IsChecked="{Binding CheckForUpdatesOnStartup}"/>
                             <Separator/>
                             <MenuItem Header="_About BeamScribe" Command="{Binding ShowAboutCommand}"/>
                         </MenuItem>
@@ -164,6 +165,30 @@
                 <Button Content="Array" Command="{Binding GridArrayCommand}" Style="{StaticResource CompactButtonStyle}" Margin="0,2,3,2"/>
                 <Button Content="Fit" Command="{Binding ZoomToFitCommand}" Style="{StaticResource CompactButtonStyle}" Margin="0,2,0,2"/>
             </WrapPanel>
+        </Border>
+
+        <!-- Update Available Notification Banner -->
+        <Border DockPanel.Dock="Top"
+                Background="#1A3552"
+                BorderBrush="#2B5B8A"
+                BorderThickness="0,0,0,1"
+                Padding="12,5"
+                Visibility="{Binding IsUpdateBannerVisible, Converter={StaticResource BoolToVis}}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Ellipse Grid.Column="0" Width="8" Height="8" Fill="{StaticResource AccentHoverBrush}" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="1" Text="{Binding UpdateBannerMessage}" Foreground="#F3F4F6" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                <Button Grid.Column="2" Content="{Binding UpdateBannerActionText}" Command="{Binding ApplyBannerUpdateCommand}"
+                        Style="{StaticResource AccentButtonStyle}" Margin="10,0,6,0"/>
+                <Button Grid.Column="3" Content="&#xE8BB;" Command="{Binding DismissUpdateBannerCommand}"
+                        Style="{StaticResource CompactButtonStyle}" FontFamily="Segoe MDL2 Assets" FontSize="10"
+                        Width="26" Padding="0" ToolTip="Dismiss"/>
+            </Grid>
         </Border>
 
         <!-- Bottom Status Bar -->
