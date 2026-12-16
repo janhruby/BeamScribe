@@ -1,0 +1,15 @@
+* text=auto
+
+# Source, XAML, project, and config files
+*.cs     text diff=csharp
+*.xaml   text eol=crlf
+*.csproj text eol=crlf
+*.props  text eol=crlf
+*.slnx   text eol=crlf
+*.json   text
+*.md     text
+
+# Binary assets
+*.png    binary
+*.ico    binary
+*.jpg    binary

@@ -1,0 +1,380 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using BeamScribe.Core.Geometry;
+using BeamScribe.Core.Models;
+
+namespace BeamScribe.Core.Editing;
+
+public enum AlignMode
+{
+    Left,
+    CenterX,
+    Right,
+    Top,
+    CenterY,
+    Bottom
+}
+
+public static class DocumentEditor
+{
+    private static readonly string[] LayerPalette =
+    {
+        "#DC2626", "#2563EB", "#059669", "#D97706", "#7C3AED", "#DB2777", "#0891B2", "#111827"
+    };
+
+    public static List<ShapeItem> GetSelectedShapes(LaserDocument doc, IReadOnlyCollection<Guid> selectedIds)
+    {
+        if (selectedIds.Count == 0) return new List<ShapeItem>();
+        return doc.Shapes.Where(s => selectedIds.Contains(s.Id)).ToList();
+    }
+
+    public static Rect2D GetSelectionBounds(LaserDocument doc, IReadOnlyCollection<Guid> selectedIds)
+    {
+        var bounds = Rect2D.Empty;
+        foreach (var s in GetSelectedShapes(doc, selectedIds))
+        {
+            bounds = bounds.Union(s.GetWorldBounds());
+        }
+        return bounds;
+    }
+
+    public static bool DeleteShapes(LaserDocument doc, IReadOnlyCollection<Guid> selectedIds, UndoRedoManager undo)
+    {
+        if (selectedIds.Count == 0) return false;
+        undo.PushCheckpoint("Delete", doc);
+        doc.Shapes.RemoveAll(s => selectedIds.Contains(s.Id));
+        return true;
+    }
+
+    public static GroupShape? GroupShapes(LaserDocument doc, IReadOnlyCollection<Guid> selectedIds, UndoRedoManager undo)
+    {
+        var selected = GetSelectedShapes(doc, selectedIds);
+        if (selected.Count < 2) return null;
+
+        undo.PushCheckpoint("Group", doc);
+        var group = new GroupShape
+        {
+            Name = "Group",
+            LayerId = selected[0].LayerId,
+            Children = selected.Select(s => s.CloneWithNewIds(preserveIds: true)).ToList()
+        };
+        doc.Shapes.RemoveAll(s => selectedIds.Contains(s.Id));
+        doc.Shapes.Add(group);
+        return group;
+    }
+
+    public static List<ShapeItem> UngroupShapes(LaserDocument doc, IReadOnlyCollection<Guid> selectedIds, UndoRedoManager undo)
+    {
+        var groups = GetSelectedShapes(doc, selectedIds).OfType<GroupShape>().ToList();
+        var result = new List<ShapeItem>();
+        if (groups.Count == 0) return result;
+
+        undo.PushCheckpoint("Ungroup", doc);
+        foreach (var g in groups)
+        {
+            int idx = doc.Shapes.IndexOf(g);
+            var children = g.Ungroup();
+            doc.Shapes.Remove(g);
+            if (idx >= 0 && idx <= doc.Shapes.Count)
+                doc.Shapes.InsertRange(idx, children);
+            else
+                doc.Shapes.AddRange(children);
+            result.AddRange(children);
+        }
+        return result;
+    }
+
+    public static List<ShapeItem> CreateGridArray(
+        LaserDocument doc,
+        IReadOnlyCollection<Guid> selectedIds,
+        int rows,
+        int columns,
+        double xGapMm,
+        double yGapMm,
+        UndoRedoManager undo)
+    {
+        var selected = GetSelectedShapes(doc, selectedIds);
+        var created = new List<ShapeItem>();
+        if (selected.Count == 0 || rows < 1 || columns < 1) return created;
+
+        var bounds = GetSelectionBounds(doc, selectedIds);
+        double stepX = bounds.Width + xGapMm;
+        double stepY = bounds.Height + yGapMm;
+
+        undo.PushCheckpoint("Grid Array", doc);
+        for (int r = 0; r < rows; r++)
+        {
+            for (int c = 0; c < columns; c++)
+            {
+                if (r == 0 && c == 0) continue;
+                foreach (var src in selected)
+                {
+                    var copy = src.CloneWithNewIds();
+                    copy.TranslateWorld(c * stepX, r * stepY);
+                    doc.Shapes.Add(copy);
+                    created.Add(copy);
+                }
+            }
+        }
+        return created;
+    }
+
+    public static bool AlignShapes(LaserDocument doc, IReadOnlyCollection<Guid> selectedIds, AlignMode mode, UndoRedoManager undo)
+    {
+        var selected = GetSelectedShapes(doc, selectedIds);
+        if (selected.Count < 2) return false;
+
+        var selBounds = GetSelectionBounds(doc, selectedIds);
+        undo.PushCheckpoint("Align", doc);
+
+        foreach (var s in selected)
+        {
+            var sb = s.GetWorldBounds();
+            if (sb.IsEmpty) continue;
+
+            var (dx, dy) = mode switch
+            {
+                AlignMode.Left => (selBounds.MinX - sb.MinX, 0.0),
+                AlignMode.Right => (selBounds.MaxX - sb.MaxX, 0.0),
+                AlignMode.CenterX => (selBounds.Center.X - sb.Center.X, 0.0),
+                AlignMode.Top => (0.0, selBounds.MaxY - sb.MaxY),
+                AlignMode.Bottom => (0.0, selBounds.MinY - sb.MinY),
+                AlignMode.CenterY => (0.0, selBounds.Center.Y - sb.Center.Y),
+                _ => (0.0, 0.0)
+            };
+
+            if (Math.Abs(dx) > 1e-6 || Math.Abs(dy) > 1e-6)
+            {
+                s.TranslateWorld(dx, dy);
+            }
+        }
+        return true;
+    }
+
+    public static bool CenterOnBed(LaserDocument doc, IReadOnlyCollection<Guid> selectedIds, MachineProfile machine, UndoRedoManager undo)
+    {
+        var selected = GetSelectedShapes(doc, selectedIds);
+        if (selected.Count == 0) return false;
+
+        var b = GetSelectionBounds(doc, selectedIds);
+        if (b.IsEmpty) return false;
+
+        double dx = machine.WorkAreaWidthMm * 0.5 - b.Center.X;
+        double dy = machine.WorkAreaHeightMm * 0.5 - b.Center.Y;
+        undo.PushCheckpoint("Center on Bed", doc);
+        foreach (var s in selected) s.TranslateWorld(dx, dy);
+        return true;
+    }
+
+    public static bool FlipShapes(LaserDocument doc, IReadOnlyCollection<Guid> selectedIds, bool horizontal, UndoRedoManager undo)
+    {
+        var selected = GetSelectedShapes(doc, selectedIds);
+        if (selected.Count == 0) return false;
+
+        var center = GetSelectionBounds(doc, selectedIds).Center;
+        undo.PushCheckpoint(horizontal ? "Flip Horizontal" : "Flip Vertical", doc);
+        foreach (var s in selected)
+        {
+            if (horizontal) s.FlipHorizontal(center.X);
+            else s.FlipVertical(center.Y);
+        }
+        return true;
+    }
+
+    public static bool NudgeShapes(LaserDocument doc, IReadOnlyCollection<Guid> selectedIds, double dx, double dy, UndoRedoManager undo)
+    {
+        var selected = GetSelectedShapes(doc, selectedIds);
+        if (selected.Count == 0 || (Math.Abs(dx) < 1e-6 && Math.Abs(dy) < 1e-6)) return false;
+
+        undo.PushCheckpoint("Nudge", doc);
+        foreach (var s in selected) s.TranslateWorld(dx, dy);
+        return true;
+    }
+
+    public static bool ApplyNumericTransform(
+        LaserDocument doc,
+        IReadOnlyCollection<Guid> selectedIds,
+        AnchorPoint anchor,
+        double targetX,
+        double targetY,
+        double targetW,
+        double targetH,
+        UndoRedoManager undo)
+    {
+        var selected = GetSelectedShapes(doc, selectedIds);
+        if (selected.Count == 0) return false;
+
+        targetW = Math.Max(0.1, targetW);
+        targetH = Math.Max(0.1, targetH);
+
+        var curBounds = GetSelectionBounds(doc, selectedIds);
+        if (curBounds.IsEmpty) return false;
+
+        undo.PushCheckpoint("Numeric Transform", doc);
+
+        if (Math.Abs(targetW - curBounds.Width) > 1e-3 || Math.Abs(targetH - curBounds.Height) > 1e-3)
+        {
+            if (selected.Count == 1)
+            {
+                selected[0].ScaleAroundAnchor(anchor, targetW, targetH);
+            }
+            else
+            {
+                var anchorPt = curBounds.GetAnchorPoint(anchor);
+                double sx = targetW / Math.Max(curBounds.Width, 1e-4);
+                double sy = targetH / Math.Max(curBounds.Height, 1e-4);
+                var scaleMat = Matrix2D.CreateScale(sx, sy, anchorPt.X, anchorPt.Y);
+                foreach (var s in selected)
+                {
+                    s.Transform = Matrix2D.Multiply(scaleMat, s.Transform);
+                }
+            }
+        }
+
+        var newBounds = GetSelectionBounds(doc, selectedIds);
+        var curAnchor = newBounds.GetAnchorPoint(anchor);
+        double dx = targetX - curAnchor.X;
+        double dy = targetY - curAnchor.Y;
+        if (Math.Abs(dx) > 1e-4 || Math.Abs(dy) > 1e-4)
+        {
+            foreach (var s in selected)
+            {
+                s.TranslateWorld(dx, dy);
+            }
+        }
+
+        return true;
+    }
+
+    public static bool ApplyNumericRotation(
+        LaserDocument doc,
+        IReadOnlyCollection<Guid> selectedIds,
+        double targetDeg,
+        UndoRedoManager undo)
+    {
+        var selected = GetSelectedShapes(doc, selectedIds);
+        if (selected.Count == 0) return false;
+
+        undo.PushCheckpoint("Rotate", doc);
+        if (selected.Count == 1)
+        {
+            double currentDeg = selected[0].Transform.GetRotationDegrees();
+            selected[0].RotateAroundCenter(targetDeg - currentDeg);
+        }
+        else
+        {
+            var center = GetSelectionBounds(doc, selectedIds).Center;
+            var rot = Matrix2D.CreateRotationDegrees(targetDeg, center.X, center.Y);
+            foreach (var s in selected)
+            {
+                s.Transform = Matrix2D.Multiply(rot, s.Transform);
+            }
+        }
+        return true;
+    }
+
+    public static bool ApplyCornerRadius(
+        LaserDocument doc,
+        IReadOnlyCollection<Guid> selectedIds,
+        double radius,
+        UndoRedoManager undo)
+    {
+        var selected = GetSelectedShapes(doc, selectedIds);
+        if (selected.Count != 1 || selected[0] is not RectangleShape rect) return false;
+
+        undo.PushCheckpoint("Corner Radius", doc);
+        rect.CornerRadius = Math.Clamp(radius, 0, Math.Min(rect.LocalWidth, rect.LocalHeight) * 0.5);
+        return true;
+    }
+
+    public static bool AssignLayer(
+        LaserDocument doc,
+        IReadOnlyCollection<Guid> selectedIds,
+        Guid layerId,
+        UndoRedoManager undo)
+    {
+        var selected = GetSelectedShapes(doc, selectedIds);
+        if (selected.Count == 0) return false;
+
+        undo.PushCheckpoint("Change Layer", doc);
+        foreach (var s in selected)
+        {
+            AssignLayerRecursive(s, layerId);
+        }
+        return true;
+    }
+
+    private static void AssignLayerRecursive(ShapeItem shape, Guid layerId)
+    {
+        shape.LayerId = layerId;
+        if (shape is GroupShape g)
+        {
+            foreach (var child in g.Children)
+                AssignLayerRecursive(child, layerId);
+        }
+    }
+
+    public static LaserLayer AddLayer(LaserDocument doc, UndoRedoManager undo)
+    {
+        undo.PushCheckpoint("Add Layer", doc);
+        int order = doc.Layers.Count > 0 ? doc.Layers.Max(l => l.Order) + 1 : 0;
+        var layer = new LaserLayer
+        {
+            Name = $"{order:00} - Layer",
+            ColorHex = LayerPalette[order % LayerPalette.Length],
+            Order = order
+        };
+        doc.Layers.Add(layer);
+        return layer;
+    }
+
+    public static LaserLayer? DeleteLayer(LaserDocument doc, LaserLayer? target, UndoRedoManager undo)
+    {
+        if (target == null || doc.Layers.Count <= 1) return null;
+        undo.PushCheckpoint("Delete Layer", doc);
+        doc.Layers.Remove(target);
+        var fallback = doc.EnsureDefaultLayer();
+        foreach (var s in doc.Shapes)
+        {
+            ReplaceLayerIdsInTree(s, target.Id, fallback.Id);
+        }
+        NormalizeLayerOrders(doc);
+        return fallback;
+    }
+
+    public static bool MoveLayer(LaserDocument doc, LaserLayer? target, int delta, UndoRedoManager undo)
+    {
+        if (target == null || delta == 0) return false;
+        var ordered = doc.Layers.OrderBy(l => l.Order).ToList();
+        int idx = ordered.IndexOf(target);
+        int swapIdx = idx + delta;
+        if (idx < 0 || swapIdx < 0 || swapIdx >= ordered.Count) return false;
+
+        undo.PushCheckpoint("Reorder Layer", doc);
+        (ordered[idx], ordered[swapIdx]) = (ordered[swapIdx], ordered[idx]);
+        for (int i = 0; i < ordered.Count; i++)
+        {
+            ordered[i].Order = i;
+        }
+        return true;
+    }
+
+    private static void NormalizeLayerOrders(LaserDocument doc)
+    {
+        int i = 0;
+        foreach (var l in doc.Layers.OrderBy(x => x.Order))
+        {
+            l.Order = i++;
+        }
+    }
+
+    private static void ReplaceLayerIdsInTree(ShapeItem item, Guid oldId, Guid newId)
+    {
+        if (item.LayerId == oldId) item.LayerId = newId;
+        if (item is GroupShape g)
+        {
+            foreach (var c in g.Children) ReplaceLayerIdsInTree(c, oldId, newId);
+        }
+    }
+}

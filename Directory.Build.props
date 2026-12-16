@@ -1,0 +1,35 @@
+<Project>
+	<PropertyGroup Label="Configurations">
+		<SuppressNETCoreSdkPreviewMessage>true</SuppressNETCoreSdkPreviewMessage>
+		<Configurations>Debug;Release</Configurations>
+		<Platforms>x64</Platforms>
+		<PlatformTargets>x64</PlatformTargets>
+		<TargetFrameworks>net10.0-windows10.0.19041</TargetFrameworks>
+		<RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+	</PropertyGroup>
+
+	<PropertyGroup Label="Code standards and quality">
+		<LangVersion>14.0</LangVersion>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+		<Features>strict</Features>
+		<Deterministic>true</Deterministic>
+		<NoWarn>$(NoWarn);CA1014;NU5124;NU5039;NU5104</NoWarn>
+		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+		<MSBuildTreatWarningsAsErrors>true</MSBuildTreatWarningsAsErrors>
+		<EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+	</PropertyGroup>
+
+	<PropertyGroup Label="NuGet dependencies management and auditing">
+		<NuGetAudit>true</NuGetAudit>
+		<NuGetAuditMode>all</NuGetAuditMode>
+		<NuGetAuditLevel>low</NuGetAuditLevel>
+		<WarningsNotAsErrors>$(WarningsNotAsErrors);NU1900;NU1901;NU1902;NU1903;NU1904;NU1905;NU1510;NU1603;NU5124;NU5039;NU5104</WarningsNotAsErrors>
+	</PropertyGroup>
+
+	<PropertyGroup Condition=" '$(Configuration)' == 'Debug' ">
+		<DefineConstants>$(DefineConstants);DEBUG;TRACE</DefineConstants>
+	</PropertyGroup>
+</Project>
+

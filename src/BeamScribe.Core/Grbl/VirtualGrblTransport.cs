@@ -1,0 +1,448 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace BeamScribe.Core.Grbl;
+
+/// <summary>
+/// In-memory GRBL 1.1h simulator for testing without hardware.
+/// Supports G0/G1/G90/G91/G92/G10/$H/$X/$J=/$$/M3/M4/M5/?/!/~/0x18/0x85.
+/// </summary>
+public sealed partial class VirtualGrblTransport : IGrblTransport
+{
+    private const int MaxPlannerBlocks = 12;
+
+    private readonly object _stateLock = new();
+    private readonly double _speedMultiplier;
+    private readonly Queue<(double X, double Y, double Feed, int S, bool IsRapid)> _motionQueue = new();
+    private readonly Queue<string> _pendingCommands = new();
+
+    private CancellationTokenSource? _simCts;
+    private Task? _simTask;
+
+    private GrblState _state = GrblState.Idle;
+    private double _mposX, _mposY;
+    private double _wcoX, _wcoY;
+    private bool _isAbsolute = true;
+    private double _modalFeed = 1000;
+    private int _modalS;
+    private int _laserMode; // 0=off, 3=M3, 4=M4
+    private double _activeFeed;
+    private int _activeS;
+    private bool _holdRequested;
+    private bool _jogActive;
+
+    // Active segment being interpolated
+    private bool _hasSegment;
+    private double _segStartX, _segStartY, _segTargetX, _segTargetY, _segLength, _segProgress, _segFeed;
+
+    public bool IsConnected { get; private set; }
+    public string PortName { get; private set; } = string.Empty;
+
+    public event Action<string>? LineReceived;
+#pragma warning disable CS0067
+    public event Action<string>? ErrorOccurred;
+#pragma warning restore CS0067
+
+    public VirtualGrblTransport(double speedMultiplier = 1.0)
+    {
+        _speedMultiplier = Math.Max(0.1, speedMultiplier);
+    }
+
+    public Task ConnectAsync(string port, int baudRate, CancellationToken ct = default)
+    {
+        IsConnected = true;
+        PortName = port;
+        _state = GrblState.Idle;
+        _simCts = new CancellationTokenSource();
+        _simTask = Task.Run(() => SimulationLoopAsync(_simCts.Token));
+        Task.Run(async () =>
+        {
+            await Task.Delay(30, ct).ConfigureAwait(false);
+            LineReceived?.Invoke("Grbl 1.1h ['$' for help] (Virtual Simulator)");
+        }, ct);
+        return Task.CompletedTask;
+    }
+
+    public async Task DisconnectAsync()
+    {
+        IsConnected = false;
+        lock (_stateLock)
+        {
+            _pendingCommands.Clear();
+            _motionQueue.Clear();
+        }
+        _simCts?.Cancel();
+        if (_simTask != null)
+        {
+            try { await _simTask.ConfigureAwait(false); } catch { }
+            _simTask = null;
+        }
+        _simCts?.Dispose();
+        _simCts = null;
+        PortName = string.Empty;
+    }
+
+    public Task SendLineAsync(string line, CancellationToken ct = default)
+    {
+        if (!IsConnected) throw new InvalidOperationException("Simulator not connected.");
+        string trimmed = line.Trim();
+        if (string.IsNullOrEmpty(trimmed) || trimmed.StartsWith(';'))
+        {
+            LineReceived?.Invoke("ok");
+            return Task.CompletedTask;
+        }
+
+        // Strip inline comments
+        int semi = trimmed.IndexOf(';');
+        if (semi >= 0) trimmed = trimmed[..semi].Trim();
+        int paren = trimmed.IndexOf('(');
+        if (paren >= 0)
+        {
+            int endP = trimmed.IndexOf(')', paren);
+            if (endP > paren) trimmed = (trimmed[..paren] + trimmed[(endP + 1)..]).Trim();
+        }
+
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            LineReceived?.Invoke("ok");
+            return Task.CompletedTask;
+        }
+
+        lock (_stateLock)
+        {
+            _pendingCommands.Enqueue(trimmed);
+        }
+        DrainPendingCommands();
+        return Task.CompletedTask;
+    }
+
+    public void SendRealtimeByte(byte value)
+    {
+        if (!IsConnected) return;
+
+        switch (value)
+        {
+            case (byte)'?':
+                EmitStatusReport();
+                break;
+
+            case (byte)'!':
+                lock (_stateLock)
+                {
+                    if (_state is GrblState.Run or GrblState.Jog)
+                    {
+                        _holdRequested = true;
+                        _state = GrblState.Hold;
+                        _activeS = 0;
+                    }
+                }
+                break;
+
+            case (byte)'~':
+                lock (_stateLock)
+                {
+                    if (_state == GrblState.Hold)
+                    {
+                        _holdRequested = false;
+                        _state = (_hasSegment || _motionQueue.Count > 0) ? GrblState.Run : GrblState.Idle;
+                    }
+                }
+                DrainPendingCommands();
+                break;
+
+            case 0x18: // Soft reset
+                lock (_stateLock)
+                {
+                    _pendingCommands.Clear();
+                    _motionQueue.Clear();
+                    _hasSegment = false;
+                    _holdRequested = false;
+                    _jogActive = false;
+                    _laserMode = 0;
+                    _modalS = 0;
+                    _activeS = 0;
+                    _activeFeed = 0;
+                    _isAbsolute = true;
+                    _state = GrblState.Idle;
+                }
+                LineReceived?.Invoke("Grbl 1.1h ['$' for help] (Reset)");
+                break;
+
+            case 0x85: // Jog cancel
+                lock (_stateLock)
+                {
+                    if (_jogActive)
+                    {
+                        _motionQueue.Clear();
+                        _hasSegment = false;
+                        _jogActive = false;
+                        _activeFeed = 0;
+                        _state = GrblState.Idle;
+                    }
+                }
+                break;
+        }
+    }
+
+    private void DrainPendingCommands()
+    {
+        while (IsConnected)
+        {
+            string? nextCmd = null;
+            lock (_stateLock)
+            {
+                if (_pendingCommands.Count == 0 || _holdRequested || _motionQueue.Count >= MaxPlannerBlocks)
+                {
+                    break;
+                }
+                nextCmd = _pendingCommands.Dequeue();
+            }
+            if (nextCmd != null)
+            {
+                ProcessCommand(nextCmd);
+            }
+        }
+    }
+
+    private void ProcessCommand(string cmd)
+    {
+        if (cmd.Equals("$$", StringComparison.Ordinal))
+        {
+            LineReceived?.Invoke("$0=10");
+            LineReceived?.Invoke("$30=1000");
+            LineReceived?.Invoke("$31=0");
+            LineReceived?.Invoke("$32=1");
+            LineReceived?.Invoke("$110=6000.000");
+            LineReceived?.Invoke("$111=6000.000");
+            LineReceived?.Invoke("$130=400.000");
+            LineReceived?.Invoke("$131=400.000");
+            LineReceived?.Invoke("ok");
+            return;
+        }
+
+        if (cmd.Equals("$H", StringComparison.OrdinalIgnoreCase))
+        {
+            lock (_stateLock)
+            {
+                _motionQueue.Clear();
+                _hasSegment = false;
+                _mposX = 0;
+                _mposY = 0;
+                _state = GrblState.Idle;
+            }
+            LineReceived?.Invoke("ok");
+            return;
+        }
+
+        if (cmd.Equals("$X", StringComparison.OrdinalIgnoreCase))
+        {
+            lock (_stateLock)
+            {
+                if (_state == GrblState.Alarm) _state = GrblState.Idle;
+            }
+            LineReceived?.Invoke("ok");
+            return;
+        }
+
+        if (cmd.StartsWith("$J=", StringComparison.OrdinalIgnoreCase))
+        {
+            EnqueueJog(cmd[3..]);
+            LineReceived?.Invoke("ok");
+            return;
+        }
+
+        if (cmd.StartsWith('$'))
+        {
+            // Accept $32=1 etc.
+            LineReceived?.Invoke("ok");
+            return;
+        }
+
+        if (cmd.StartsWith("G10", StringComparison.OrdinalIgnoreCase) ||
+            cmd.StartsWith("G92", StringComparison.OrdinalIgnoreCase))
+        {
+            lock (_stateLock)
+            {
+                double x = TryGetWord(cmd, 'X', out double wx) ? wx : _mposX - _wcoX;
+                double y = TryGetWord(cmd, 'Y', out double wy) ? wy : _mposY - _wcoY;
+                _wcoX = _mposX - x;
+                _wcoY = _mposY - y;
+            }
+            LineReceived?.Invoke("ok");
+            return;
+        }
+
+        lock (_stateLock)
+        {
+            if (_state == GrblState.Alarm)
+            {
+                LineReceived?.Invoke("error:9");
+                return;
+            }
+
+            if (Regex.IsMatch(cmd, @"\bG90\b", RegexOptions.IgnoreCase)) _isAbsolute = true;
+            if (Regex.IsMatch(cmd, @"\bG91\b", RegexOptions.IgnoreCase)) _isAbsolute = false;
+            if (Regex.IsMatch(cmd, @"\bM3\b", RegexOptions.IgnoreCase)) _laserMode = 3;
+            if (Regex.IsMatch(cmd, @"\bM4\b", RegexOptions.IgnoreCase)) _laserMode = 4;
+            if (Regex.IsMatch(cmd, @"\bM5\b", RegexOptions.IgnoreCase)) { _laserMode = 0; _modalS = 0; }
+
+            if (TryGetWord(cmd, 'F', out double f)) _modalFeed = Math.Max(1.0, f);
+            if (TryGetWord(cmd, 'S', out double s)) _modalS = Math.Max(0, (int)Math.Round(s));
+
+            bool isRapid = Regex.IsMatch(cmd, @"\bG0(?:\b|0)", RegexOptions.IgnoreCase);
+            bool hasX = TryGetWord(cmd, 'X', out double rx);
+            bool hasY = TryGetWord(cmd, 'Y', out double ry);
+
+            if (hasX || hasY)
+            {
+                var (lastX, lastY) = GetPlannedTailMachinePos();
+                double targetX = _isAbsolute
+                    ? (hasX ? rx + _wcoX : lastX)
+                    : (lastX + (hasX ? rx : 0));
+                double targetY = _isAbsolute
+                    ? (hasY ? ry + _wcoY : lastY)
+                    : (lastY + (hasY ? ry : 0));
+
+                int effectiveS = (!isRapid && _laserMode > 0) ? _modalS : 0;
+                double feed = isRapid ? 4000.0 : _modalFeed;
+                _motionQueue.Enqueue((targetX, targetY, feed, effectiveS, isRapid));
+                if (!_holdRequested) _state = GrblState.Run;
+            }
+        }
+
+        LineReceived?.Invoke("ok");
+    }
+
+    private void EnqueueJog(string body)
+    {
+        lock (_stateLock)
+        {
+            bool abs = Regex.IsMatch(body, @"\bG90\b", RegexOptions.IgnoreCase);
+            bool rel = Regex.IsMatch(body, @"\bG91\b", RegexOptions.IgnoreCase);
+            bool useAbs = abs || (!rel && _isAbsolute);
+            double feed = TryGetWord(body, 'F', out double f) ? Math.Max(10, f) : 2000;
+            bool hasX = TryGetWord(body, 'X', out double rx);
+            bool hasY = TryGetWord(body, 'Y', out double ry);
+
+            var (lastX, lastY) = GetPlannedTailMachinePos();
+            double tx = useAbs ? (hasX ? rx + _wcoX : lastX) : lastX + (hasX ? rx : 0);
+            double ty = useAbs ? (hasY ? ry + _wcoY : lastY) : lastY + (hasY ? ry : 0);
+
+            _motionQueue.Enqueue((tx, ty, feed, 0, false));
+            _jogActive = true;
+            if (!_holdRequested) _state = GrblState.Jog;
+        }
+    }
+
+    private (double X, double Y) GetPlannedTailMachinePos()
+    {
+        if (_motionQueue.Count > 0)
+        {
+            (double X, double Y, double, int, bool) last = default;
+            foreach (var item in _motionQueue) last = item;
+            return (last.X, last.Y);
+        }
+        return _hasSegment ? (_segTargetX, _segTargetY) : (_mposX, _mposY);
+    }
+
+    private async Task SimulationLoopAsync(CancellationToken ct)
+    {
+        const int tickMs = 20;
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(tickMs, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+
+            lock (_stateLock)
+            {
+                if (_holdRequested || _state == GrblState.Alarm) continue;
+
+                double dtSec = (tickMs / 1000.0) * _speedMultiplier;
+
+                if (!_hasSegment && _motionQueue.Count > 0)
+                {
+                    var next = _motionQueue.Dequeue();
+                    _segStartX = _mposX;
+                    _segStartY = _mposY;
+                    _segTargetX = next.X;
+                    _segTargetY = next.Y;
+                    _segFeed = next.Feed;
+                    _activeFeed = next.Feed;
+                    _activeS = next.S;
+                    double dx = _segTargetX - _segStartX;
+                    double dy = _segTargetY - _segStartY;
+                    _segLength = Math.Sqrt(dx * dx + dy * dy);
+                    _segProgress = 0;
+                    _hasSegment = true;
+                }
+
+                if (_hasSegment)
+                {
+                    double stepMm = (_segFeed / 60.0) * dtSec;
+                    _segProgress += stepMm;
+                    if (_segLength < 1e-5 || _segProgress >= _segLength)
+                    {
+                        _mposX = _segTargetX;
+                        _mposY = _segTargetY;
+                        _hasSegment = false;
+                        if (_motionQueue.Count == 0)
+                        {
+                            _state = GrblState.Idle;
+                            _jogActive = false;
+                            _activeFeed = 0;
+                            _activeS = _laserMode == 3 ? _modalS : 0;
+                        }
+                    }
+                    else
+                    {
+                        double t = _segProgress / _segLength;
+                        _mposX = _segStartX + (_segTargetX - _segStartX) * t;
+                        _mposY = _segStartY + (_segTargetY - _segStartY) * t;
+                    }
+                }
+                else
+                {
+                    _activeS = _laserMode > 0 ? _modalS : 0;
+                }
+            }
+
+            DrainPendingCommands();
+        }
+    }
+
+    private void EmitStatusReport()
+    {
+        string msg;
+        lock (_stateLock)
+        {
+            msg = string.Format(
+                CultureInfo.InvariantCulture,
+                "<{0}|MPos:{1:0.000},{2:0.000},0.000|FS:{3:0},{4}|WCO:{5:0.000},{6:0.000},0.000>",
+                _state, _mposX, _mposY, _activeFeed, _activeS, _wcoX, _wcoY);
+        }
+        LineReceived?.Invoke(msg);
+    }
+
+    private static bool TryGetWord(string cmd, char letter, out double value)
+    {
+        value = 0;
+        var m = Regex.Match(cmd, $@"{letter}\s*([+-]?(?:\d+\.?\d*|\.\d+))", RegexOptions.IgnoreCase);
+        return m.Success && double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+    }
+
+    public void Dispose()
+    {
+        _simCts?.Cancel();
+        _simCts?.Dispose();
+    }
+}

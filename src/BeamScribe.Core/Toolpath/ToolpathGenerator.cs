@@ -1,0 +1,165 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using BeamScribe.Core.Geometry;
+using BeamScribe.Core.Models;
+
+namespace BeamScribe.Core.Toolpath;
+
+public sealed class ToolpathGenerator
+{
+    public ToolpathJob Generate(LaserDocument document, MachineProfile profile)
+    {
+        var job = new ToolpathJob();
+        double tol = Math.Max(0.005, profile.CurveToleranceMm);
+
+        // Group visible leaf shapes by LayerId
+        var byLayer = new Dictionary<Guid, List<Polyline2D>>();
+        foreach (var shape in document.Shapes)
+        {
+            if (!shape.IsVisible) continue;
+            foreach (var leaf in shape.EnumerateLeafShapes())
+            {
+                if (!leaf.IsVisible) continue;
+                if (!byLayer.TryGetValue(leaf.LayerId, out var list))
+                {
+                    list = new List<Polyline2D>();
+                    byLayer[leaf.LayerId] = list;
+                }
+                list.AddRange(leaf.GetWorldPolylines(tol));
+            }
+        }
+
+        var headPos = Point2D.Zero;
+        var orderedLayers = document.Layers
+            .Where(l => l.IsVisible && l.IsOutputEnabled)
+            .OrderBy(l => l.Order)
+            .ToList();
+
+        foreach (var layer in orderedLayers)
+        {
+            if (!byLayer.TryGetValue(layer.Id, out var layerPolys) || layerPolys.Count == 0)
+                continue;
+
+            int passes = Math.Max(1, layer.Passes);
+            int powerS = (int)Math.Round(Math.Clamp(layer.PowerPercent, 0, 100) / 100.0 * profile.MaxSValue);
+            double feed = Math.Max(1.0, layer.SpeedMmPerMin);
+
+            if (layer.Mode == LaserOperationMode.Fill)
+            {
+                var closed = layerPolys.Where(p => p.IsClosed && p.Points.Count >= 3).ToList();
+                int openSkipped = layerPolys.Count(p => !p.IsClosed);
+                if (openSkipped > 0)
+                {
+                    job.Warnings.Add($"Layer '{layer.Name}' (Fill) skipped {openSkipped} open path(s); Fill requires closed shapes.");
+                }
+                if (closed.Count == 0) continue;
+
+                for (int pass = 0; pass < passes; pass++)
+                {
+                    var hatchMoves = HatchFillGenerator.GenerateHatchMoves(closed, layer, profile, ref headPos);
+                    job.Moves.AddRange(hatchMoves);
+                }
+            }
+            else
+            {
+                var closed = layerPolys.Where(p => p.IsClosed && p.Points.Count >= 3).ToList();
+                var open = layerPolys.Where(p => !p.IsClosed && p.Points.Count >= 2).ToList();
+
+                if (closed.Count > 0 && Math.Abs(layer.KerfOffsetMm) > 1e-5)
+                {
+                    var offsetPaths = Clipper2Helper.ApplyKerfOffset(
+                        Clipper2Helper.ToPaths64(closed),
+                        layer.KerfOffsetMm);
+                    closed = Clipper2Helper.ToPolylines2D(offsetPaths, isClosed: true);
+                }
+
+                for (int pass = 0; pass < passes; pass++)
+                {
+                    var optimized = PathOptimizer.OptimizeLineOrder(closed, open, headPos);
+                    foreach (var poly in optimized)
+                    {
+                        if (poly.Points.Count < 2) continue;
+
+                        var start = poly.Points[0];
+                        if (headPos.DistanceTo(start) > 1e-4)
+                        {
+                            job.Moves.Add(new ToolpathMove(
+                                headPos, start,
+                                IsTravel: true, IsOverscan: false,
+                                profile.TravelSpeedEstimateMmPerMin, 0, layer.Id));
+                        }
+
+                        var prev = start;
+                        for (int i = 1; i < poly.Points.Count; i++)
+                        {
+                            var next = poly.Points[i];
+                            if (prev.DistanceTo(next) > 1e-5)
+                            {
+                                job.Moves.Add(new ToolpathMove(
+                                    prev, next,
+                                    IsTravel: false, IsOverscan: false,
+                                    feed, powerS, layer.Id));
+                            }
+                            prev = next;
+                        }
+
+                        if (poly.IsClosed && prev.DistanceTo(start) > 1e-5)
+                        {
+                            job.Moves.Add(new ToolpathMove(
+                                prev, start,
+                                IsTravel: false, IsOverscan: false,
+                                feed, powerS, layer.Id));
+                            prev = start;
+                        }
+
+                        headPos = prev;
+                    }
+                }
+            }
+        }
+
+        // Compute bounds (excluding initial travel from (0,0)) and statistics
+        var bounds = Rect2D.Empty;
+        double cutDist = 0;
+        double travelDist = 0;
+        double totalMinutes = 0;
+
+        foreach (var m in job.Moves)
+        {
+            double len = m.Length;
+            if (!m.IsTravel)
+            {
+                bounds = bounds.Union(Rect2D.FromPoints(new[] { m.Start, m.End }));
+            }
+
+            if (m.IsTravel)
+            {
+                travelDist += len;
+                totalMinutes += len / Math.Max(1.0, profile.TravelSpeedEstimateMmPerMin);
+            }
+            else
+            {
+                cutDist += len;
+                totalMinutes += len / Math.Max(1.0, m.FeedRate);
+            }
+        }
+
+        job.Bounds = bounds;
+        job.TotalCutDistanceMm = cutDist;
+        job.TotalTravelDistanceMm = travelDist;
+        job.EstimatedDuration = TimeSpan.FromMinutes(totalMinutes * 1.12); // +12% acceleration overhead
+
+        if (document.OriginMode == OriginMode.AbsoluteCoords && !bounds.IsEmpty)
+        {
+            if (bounds.MinX < -1e-3 || bounds.MinY < -1e-3 ||
+                bounds.MaxX > profile.WorkAreaWidthMm + 1e-3 ||
+                bounds.MaxY > profile.WorkAreaHeightMm + 1e-3)
+            {
+                job.Warnings.Add($"Toolpath extends outside {profile.WorkAreaWidthMm:0.#}x{profile.WorkAreaHeightMm:0.#} mm work area.");
+            }
+        }
+
+        return job;
+    }
+}

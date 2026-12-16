@@ -1,0 +1,210 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using BeamScribe.Core.Models;
+
+namespace BeamScribe.Core.Storage;
+
+public sealed class JsonStore
+{
+    public string BaseDirectory { get; }
+
+    public string MachineProfilesPath => Path.Combine(BaseDirectory, "machine_profiles.json");
+    public string CuttingPresetsPath => Path.Combine(BaseDirectory, "cutting_presets.json");
+    public string AppSettingsPath => Path.Combine(BaseDirectory, "settings.json");
+
+    public List<string> LoadWarnings { get; } = new();
+
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() }
+    };
+
+    public JsonStore(string? baseDirectory = null)
+    {
+        BaseDirectory = baseDirectory ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "BeamScribe");
+        Directory.CreateDirectory(BaseDirectory);
+    }
+
+    public List<MachineProfile> LoadMachineProfiles() =>
+        LoadOrDefault(MachineProfilesPath, CreateDefaultMachineProfiles, SaveMachineProfiles, list => list is { Count: > 0 });
+
+    public void SaveMachineProfiles(IEnumerable<MachineProfile> profiles)
+    {
+        Directory.CreateDirectory(BaseDirectory);
+        File.WriteAllText(MachineProfilesPath, JsonSerializer.Serialize(profiles, JsonOptions));
+    }
+
+    public List<CuttingPreset> LoadCuttingPresets() =>
+        LoadOrDefault(CuttingPresetsPath, CreateDefaultCuttingPresets, SaveCuttingPresets, list => list is { Count: > 0 });
+
+    public void SaveCuttingPresets(IEnumerable<CuttingPreset> presets)
+    {
+        Directory.CreateDirectory(BaseDirectory);
+        File.WriteAllText(CuttingPresetsPath, JsonSerializer.Serialize(presets, JsonOptions));
+    }
+
+    public AppSettings LoadSettings() =>
+        LoadOrDefault(AppSettingsPath, () => new AppSettings(), SaveSettings, settings => settings != null);
+
+    private T LoadOrDefault<T>(string path, Func<T> defaultFactory, Action<T> saveAction, Func<T?, bool> isValid)
+    {
+        if (File.Exists(path))
+        {
+            try
+            {
+                var loaded = JsonSerializer.Deserialize<T>(File.ReadAllText(path), JsonOptions);
+                if (isValid(loaded)) return loaded!;
+            }
+            catch (Exception ex)
+            {
+                BackupCorruptFile(path, ex.Message);
+            }
+        }
+
+        var defaults = defaultFactory();
+        saveAction(defaults);
+        return defaults;
+    }
+
+    private void BackupCorruptFile(string path, string reason)
+    {
+        try
+        {
+            string stamp = DateTime.Now.ToString("yyyyMMddHHmmss");
+            string backupPath = $"{path}.corrupt.{stamp}.bak";
+            File.Move(path, backupPath, overwrite: true);
+            LoadWarnings.Add($"Corrupt config '{Path.GetFileName(path)}' backed up to '{Path.GetFileName(backupPath)}': {reason}");
+        }
+        catch (Exception backupEx)
+        {
+            LoadWarnings.Add($"Corrupt config '{Path.GetFileName(path)}' could not be backed up: {backupEx.Message}");
+        }
+    }
+
+    public void SaveSettings(AppSettings settings)
+    {
+        Directory.CreateDirectory(BaseDirectory);
+        File.WriteAllText(AppSettingsPath, JsonSerializer.Serialize(settings, JsonOptions));
+    }
+
+    public static void ExportPresets(string filePath, IEnumerable<CuttingPreset> presets)
+    {
+        File.WriteAllText(filePath, JsonSerializer.Serialize(presets, JsonOptions));
+    }
+
+    public static List<CuttingPreset> ImportPresets(string filePath)
+    {
+        return JsonSerializer.Deserialize<List<CuttingPreset>>(File.ReadAllText(filePath), JsonOptions)
+               ?? new List<CuttingPreset>();
+    }
+
+    public static void ExportMachineProfiles(string filePath, IEnumerable<MachineProfile> profiles)
+    {
+        File.WriteAllText(filePath, JsonSerializer.Serialize(profiles, JsonOptions));
+    }
+
+    public static List<MachineProfile> ImportMachineProfiles(string filePath)
+    {
+        return JsonSerializer.Deserialize<List<MachineProfile>>(File.ReadAllText(filePath), JsonOptions)
+               ?? new List<MachineProfile>();
+    }
+
+    public static List<MachineProfile> CreateDefaultMachineProfiles() => new()
+    {
+        new MachineProfile
+        {
+            Name = "Vevor 400x400 GRBL",
+            WorkAreaWidthMm = 400,
+            WorkAreaHeightMm = 400,
+            BaudRate = 115200,
+            MaxSValue = 1000,
+            LaserCommandMode = LaserCommandMode.M4Dynamic,
+            HasHoming = true,
+            DefaultOriginMode = OriginMode.AbsoluteCoords,
+            ReturnToOriginOnFinish = true,
+            FramePowerPercent = 1.5,
+            FrameSpeedMmPerMin = 3000,
+            FirePowerPercent = 1.5,
+            DefaultOverscanMm = 2.5,
+            CurveToleranceMm = 0.05
+        }
+    };
+
+    public static List<CuttingPreset> CreateDefaultCuttingPresets() => new()
+    {
+        new CuttingPreset
+        {
+            Name = "3mm Basswood / Plywood - Cut",
+            Material = "Plywood",
+            ThicknessMm = 3.0,
+            Mode = LaserOperationMode.Line,
+            SpeedMmPerMin = 350,
+            PowerPercent = 95,
+            Passes = 2,
+            KerfOffsetMm = 0.08,
+            Notes = "Air assist recommended"
+        },
+        new CuttingPreset
+        {
+            Name = "3mm Plywood - Line Score",
+            Material = "Plywood",
+            ThicknessMm = 3.0,
+            Mode = LaserOperationMode.Line,
+            SpeedMmPerMin = 1500,
+            PowerPercent = 35,
+            Passes = 1
+        },
+        new CuttingPreset
+        {
+            Name = "3mm Plywood - Fill Engrave",
+            Material = "Plywood",
+            ThicknessMm = 3.0,
+            Mode = LaserOperationMode.Fill,
+            SpeedMmPerMin = 2400,
+            PowerPercent = 50,
+            Passes = 1,
+            HatchIntervalMm = 0.12,
+            HatchAngleDeg = 0,
+            OverscanMm = 2.5
+        },
+        new CuttingPreset
+        {
+            Name = "Cardboard 2mm - Cut",
+            Material = "Cardboard",
+            ThicknessMm = 2.0,
+            Mode = LaserOperationMode.Line,
+            SpeedMmPerMin = 900,
+            PowerPercent = 75,
+            Passes = 1
+        },
+        new CuttingPreset
+        {
+            Name = "Leather - Fill Engrave",
+            Material = "Leather",
+            ThicknessMm = 2.0,
+            Mode = LaserOperationMode.Fill,
+            SpeedMmPerMin = 2500,
+            PowerPercent = 35,
+            Passes = 1,
+            HatchIntervalMm = 0.10,
+            OverscanMm = 2.5
+        },
+        new CuttingPreset
+        {
+            Name = "Black Acrylic 3mm - Cut",
+            Material = "Acrylic",
+            ThicknessMm = 3.0,
+            Mode = LaserOperationMode.Line,
+            SpeedMmPerMin = 220,
+            PowerPercent = 100,
+            Passes = 3,
+            KerfOffsetMm = 0.10
+        }
+    };
+}

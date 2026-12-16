@@ -1,0 +1,39 @@
+<Window x:Class="BeamScribe.App.Views.TextDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Add Vector Text"
+        Icon="/Assets/BeamScribe.ico"
+        Width="420" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize">
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="90"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <TextBlock Grid.Row="0" Grid.Column="0" Text="Text:" Margin="0,0,8,8"/>
+        <TextBox Grid.Row="0" Grid.Column="1" x:Name="PromptTextBox" Text="BeamScribe" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,0,8"/>
+
+        <TextBlock Grid.Row="1" Grid.Column="0" Text="Font:" Margin="0,0,8,8"/>
+        <ComboBox Grid.Row="1" Grid.Column="1" x:Name="FontCombo" Style="{StaticResource CompactComboBoxStyle}" Margin="0,0,0,8" IsEditable="False"/>
+
+        <TextBlock Grid.Row="2" Grid.Column="0" Text="Height (mm):" Margin="0,0,8,8"/>
+        <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,8">
+            <TextBox x:Name="SizeInput" Text="20" Style="{StaticResource CompactTextBoxStyle}" Width="75"/>
+            <CheckBox x:Name="BoldCheck" Content="Bold" Margin="14,0,12,0"/>
+            <CheckBox x:Name="ItalicCheck" Content="Italic"/>
+        </StackPanel>
+
+        <StackPanel Grid.Row="3" Grid.ColumnSpan="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+            <Button Content="Cancel" IsCancel="True" Style="{StaticResource CompactButtonStyle}" Width="80" Margin="0,0,8,0"/>
+            <Button Content="Add Text" IsDefault="True" Style="{StaticResource AccentButtonStyle}" Width="96" Click="OnOkClick"/>
+        </StackPanel>
+    </Grid>
+</Window>

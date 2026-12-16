@@ -1,0 +1,27 @@
+using System;
+using System.Collections.Generic;
+using BeamScribe.Core.Import;
+using BeamScribe.Core.Models;
+using BeamScribe.Core.Storage;
+using BeamScribe.Core.Toolpath;
+
+namespace BeamScribe.App.Services;
+
+public sealed record TextDialogResult(string Text, string FontFamily, double FontSizeMm, bool IsBold, bool IsItalic);
+
+public sealed record GridArrayDialogResult(int Rows, int Columns, double XGapMm, double YGapMm);
+
+public interface IDialogService
+{
+    void ShowInfo(string message, string title);
+    void ShowError(string message, string title);
+    bool ConfirmWarning(string message, string title);
+    string? OpenFile(string filter);
+    string? SaveFile(string filter, string defaultExt, string fileName);
+    TextDialogResult? ShowTextDialog();
+    GridArrayDialogResult? ShowGridArrayDialog();
+    void ShowPresetsDialog(JsonStore store, LaserLayer? targetLayer, Action onApplied, Action? onBeforeApply = null);
+    MachineProfile? ShowMachineSettingsDialog(JsonStore store, Guid? activeProfileId);
+    void ShowGCodePreview(ToolpathJob job, MachineProfile machine, IEnumerable<LaserLayer> layers, IReadOnlyList<string> gcode);
+    bool ShowImportValidationDialog(string fileName, ImportResult result);
+}

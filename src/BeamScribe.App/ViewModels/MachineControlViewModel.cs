@@ -1,0 +1,366 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Media;
+using BeamScribe.App.Services;
+using BeamScribe.Core.Geometry;
+using BeamScribe.Core.Grbl;
+using BeamScribe.Core.Models;
+using BeamScribe.Core.Storage;
+using BeamScribe.Core.Toolpath;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+
+namespace BeamScribe.App.ViewModels;
+
+public partial class MachineControlViewModel : ObservableObject, IDisposable
+{
+    private readonly GrblController _grbl = new();
+    private readonly ToolpathGenerator _toolpathGenerator = new();
+    private readonly Func<LaserDocument> _getDocument;
+    private readonly Func<MachineProfile> _getMachine;
+    private readonly AppSettings _settings;
+    private readonly JsonStore _store;
+    private readonly IDialogService _dialogs;
+    private readonly List<string> _consoleHistory = new();
+
+    private CancellationTokenSource? _jobRunCts;
+    private int _consoleHistoryIdx = -1;
+
+    public ObservableCollection<string> AvailablePorts { get; } = new();
+    public ObservableCollection<string> ConsoleLines { get; } = new();
+
+    [ObservableProperty] private string? _selectedPort;
+    [ObservableProperty] private bool _isConnected;
+    [ObservableProperty] private bool _isJobRunning;
+    [ObservableProperty] private bool _isJobPaused;
+    [ObservableProperty] private bool _isLaserFiring;
+    [ObservableProperty] private double _jogStepMm = 10.0;
+    [ObservableProperty] private double _jogSpeedMmPerMin = 2000.0;
+    [ObservableProperty] private double _jobProgressPercent;
+    [ObservableProperty] private string _jobProgressText = "Ready";
+    [ObservableProperty] private string _grblStateText = "Disconnected";
+    [ObservableProperty] private Brush _grblStateBrush = Brushes.Gray;
+    [ObservableProperty] private string _machinePosText = "MPos: 0.00, 0.00";
+    [ObservableProperty] private string _workPosText = "WPos: 0.00, 0.00";
+    [ObservableProperty] private string _consoleInput = string.Empty;
+
+    public double[] JogStepPresets { get; } = { 0.1, 1.0, 5.0, 10.0, 50.0 };
+
+    public event Action<Point2D?, bool>? LaserHeadMoved;
+
+    public MachineControlViewModel(
+        Func<LaserDocument> getDocument,
+        Func<MachineProfile> getMachine,
+        AppSettings settings,
+        JsonStore store,
+        IDialogService dialogs)
+    {
+        _getDocument = getDocument;
+        _getMachine = getMachine;
+        _settings = settings;
+        _store = store;
+        _dialogs = dialogs;
+
+        JogStepMm = settings.JogStepMm;
+        JogSpeedMmPerMin = settings.JogSpeedMmPerMin;
+
+        RefreshPorts();
+
+        _grbl.StatusUpdated += OnGrblStatusUpdated;
+        _grbl.LogAdded += OnGrblLogAdded;
+        _grbl.AlarmOrErrorReceived += msg => AppendConsole($"[ALERT] {msg}");
+    }
+
+    public void AppendConsole(string line)
+    {
+        void Add()
+        {
+            ConsoleLines.Add(line);
+            while (ConsoleLines.Count > 500) ConsoleLines.RemoveAt(0);
+        }
+
+        var disp = Application.Current?.Dispatcher;
+        if (disp != null && !disp.CheckAccess())
+            disp.BeginInvoke(Add);
+        else
+            Add();
+    }
+
+    [RelayCommand]
+    private void RefreshPorts()
+    {
+        var ports = SerialGrblTransport.GetAvailablePorts();
+        AvailablePorts.Clear();
+        foreach (var p in ports) AvailablePorts.Add(p);
+        if (SelectedPort == null || !AvailablePorts.Contains(SelectedPort))
+        {
+            SelectedPort = _settings.LastComPort != null && AvailablePorts.Contains(_settings.LastComPort)
+                ? _settings.LastComPort
+                : AvailablePorts.FirstOrDefault();
+        }
+    }
+
+    [RelayCommand]
+    private async Task ToggleConnectAsync()
+    {
+        if (IsConnected)
+        {
+            await _grbl.DisconnectAsync();
+            IsConnected = false;
+            IsLaserFiring = false;
+            LaserHeadMoved?.Invoke(null, false);
+            return;
+        }
+
+        if (string.IsNullOrEmpty(SelectedPort)) return;
+        try
+        {
+            await _grbl.ConnectAsync(SelectedPort, _getMachine().BaudRate);
+            IsConnected = true;
+            _settings.LastComPort = SelectedPort;
+            _store.SaveSettings(_settings);
+        }
+        catch (Exception ex)
+        {
+            _dialogs.ShowError($"Could not connect to {SelectedPort}: {ex.Message}", "Connection Error");
+        }
+    }
+
+    [RelayCommand]
+    private Task JogAsync(string dir)
+    {
+        if (!IsConnected) return Task.CompletedTask;
+        double s = Math.Max(0.05, JogStepMm);
+        var (dx, dy) = dir switch
+        {
+            "N" => (0.0, s),
+            "S" => (0.0, -s),
+            "E" => (s, 0.0),
+            "W" => (-s, 0.0),
+            "NE" => (s, s),
+            "NW" => (-s, s),
+            "SE" => (s, -s),
+            "SW" => (-s, -s),
+            _ => (0.0, 0.0)
+        };
+        return _grbl.JogAsync(dx, dy, JogSpeedMmPerMin);
+    }
+
+    [RelayCommand]
+    private Task HomeAsync() => IsConnected ? _grbl.HomeAsync() : Task.CompletedTask;
+
+    [RelayCommand]
+    private Task UnlockAsync() => IsConnected ? _grbl.UnlockAsync() : Task.CompletedTask;
+
+    [RelayCommand]
+    private Task SetOriginAsync() => IsConnected ? _grbl.SetOriginAsync() : Task.CompletedTask;
+
+    [RelayCommand]
+    private Task GoToOriginAsync() => IsConnected ? _grbl.GoToOriginAsync() : Task.CompletedTask;
+
+    [RelayCommand]
+    private async Task ToggleFireLaserAsync()
+    {
+        if (!IsConnected)
+        {
+            IsLaserFiring = false;
+            return;
+        }
+        await _grbl.SetFireLaserAsync(IsLaserFiring, _getMachine().FirePowerPercent, _getMachine());
+        LaserHeadMoved?.Invoke(null, IsLaserFiring);
+    }
+
+    [RelayCommand]
+    private async Task RunFrameAsync()
+    {
+        if (!IsConnected || IsJobRunning) return;
+        var doc = _getDocument();
+        var machine = _getMachine();
+        var job = _toolpathGenerator.Generate(doc, machine);
+        if (job.Bounds.IsEmpty)
+        {
+            _dialogs.ShowInfo("No enabled shapes to frame.", "Frame");
+            return;
+        }
+
+        var frameGcode = GCodeEmitter.GenerateFrameGCode(job.Bounds, machine, doc.OriginMode, doc.JobAnchor);
+        try
+        {
+            IsJobRunning = true;
+            JobProgressText = "Framing...";
+            await _grbl.RunFrameAsync(frameGcode);
+            JobProgressText = "Frame complete";
+        }
+        catch (Exception ex)
+        {
+            AppendConsole($"Frame error: {ex.Message}");
+        }
+        finally
+        {
+            IsJobRunning = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task StartJobAsync()
+    {
+        if (!IsConnected || IsJobRunning) return;
+        var doc = _getDocument();
+        var machine = _getMachine();
+        var job = _toolpathGenerator.Generate(doc, machine);
+        if (job.Moves.Count == 0)
+        {
+            _dialogs.ShowInfo("Nothing to cut/engrave.", "Start Job");
+            return;
+        }
+
+        if (job.Warnings.Count > 0 &&
+            !_dialogs.ConfirmWarning(string.Join(Environment.NewLine, job.Warnings) + "\n\nContinue anyway?", "Toolpath Warnings"))
+        {
+            return;
+        }
+
+        var gcode = GCodeEmitter.Emit(job, machine, doc.OriginMode, doc.JobAnchor);
+        _jobRunCts = new CancellationTokenSource();
+        IsJobRunning = true;
+        IsJobPaused = false;
+        JobProgressPercent = 0;
+
+        var progress = new Progress<JobProgress>(p =>
+        {
+            JobProgressPercent = p.Percent;
+            JobProgressText = string.Format(CultureInfo.InvariantCulture, "{0}/{1} ({2:0.0}%)", p.CompletedLines, p.TotalLines, p.Percent);
+        });
+
+        try
+        {
+            await _grbl.StreamJobAsync(gcode, progress, _jobRunCts.Token);
+            JobProgressText = "Job complete";
+        }
+        catch (OperationCanceledException)
+        {
+            JobProgressText = "Stopped";
+        }
+        catch (Exception ex)
+        {
+            JobProgressText = "Error";
+            _dialogs.ShowError($"Job stopped with error: {ex.Message}", "GRBL Error");
+        }
+        finally
+        {
+            IsJobRunning = false;
+            IsJobPaused = false;
+            _jobRunCts?.Dispose();
+            _jobRunCts = null;
+        }
+    }
+
+    [RelayCommand]
+    private void PauseResumeJob()
+    {
+        if (!IsConnected) return;
+        if (IsJobPaused)
+        {
+            _grbl.ResumeJob();
+            IsJobPaused = false;
+        }
+        else
+        {
+            _grbl.PauseJob();
+            IsJobPaused = true;
+        }
+    }
+
+    [RelayCommand]
+    private async Task EmergencyStopAsync()
+    {
+        _jobRunCts?.Cancel();
+        IsLaserFiring = false;
+        IsJobRunning = false;
+        IsJobPaused = false;
+        JobProgressText = "E-STOP";
+        await _grbl.EmergencyStopAsync();
+    }
+
+    [RelayCommand]
+    private async Task SendConsoleCommandAsync()
+    {
+        string cmd = ConsoleInput.Trim();
+        if (string.IsNullOrEmpty(cmd)) return;
+        _consoleHistory.Add(cmd);
+        _consoleHistoryIdx = _consoleHistory.Count;
+        ConsoleInput = string.Empty;
+        if (IsConnected)
+        {
+            await _grbl.SendRawCommandAsync(cmd);
+        }
+        else
+        {
+            AppendConsole("[Not connected]");
+        }
+    }
+
+    public void ConsoleHistoryUp()
+    {
+        if (_consoleHistory.Count == 0) return;
+        _consoleHistoryIdx = Math.Max(0, _consoleHistoryIdx - 1);
+        ConsoleInput = _consoleHistory[_consoleHistoryIdx];
+    }
+
+    public void ConsoleHistoryDown()
+    {
+        if (_consoleHistory.Count == 0) return;
+        _consoleHistoryIdx = Math.Min(_consoleHistory.Count, _consoleHistoryIdx + 1);
+        ConsoleInput = _consoleHistoryIdx < _consoleHistory.Count ? _consoleHistory[_consoleHistoryIdx] : string.Empty;
+    }
+
+    private void OnGrblStatusUpdated(GrblStatus s)
+    {
+        Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            GrblStateText = s.State.ToString();
+            GrblStateBrush = s.State switch
+            {
+                GrblState.Idle => Brushes.LimeGreen,
+                GrblState.Run or GrblState.Jog or GrblState.Home => Brushes.DodgerBlue,
+                GrblState.Hold => Brushes.Orange,
+                GrblState.Alarm or GrblState.Door => Brushes.Red,
+                _ => Brushes.Gray
+            };
+            MachinePosText = string.Format(CultureInfo.InvariantCulture, "MPos: {0:0.00}, {1:0.00}", s.MachinePos.X, s.MachinePos.Y);
+            WorkPosText = string.Format(CultureInfo.InvariantCulture, "WPos: {0:0.00}, {1:0.00}", s.WorkPos.X, s.WorkPos.Y);
+
+            Point2D? headPos = s.State == GrblState.Disconnected
+                ? null
+                : _getDocument().OriginMode == OriginMode.AbsoluteCoords
+                    ? new Point2D(s.MachinePos.X, s.MachinePos.Y)
+                    : new Point2D(s.WorkPos.X, s.WorkPos.Y);
+
+            LaserHeadMoved?.Invoke(headPos, s.SpindleS > 0 || IsLaserFiring);
+        });
+    }
+
+    private void OnGrblLogAdded(GrblLogEntry entry)
+    {
+        string prefix = entry.Direction switch
+        {
+            LogDirection.Tx => ">>",
+            LogDirection.Rx => "<<",
+            _ => "**"
+        };
+        AppendConsole($"{entry.Timestamp:HH:mm:ss} {prefix} {entry.Text}");
+    }
+
+    public void Dispose()
+    {
+        _jobRunCts?.Cancel();
+        _jobRunCts?.Dispose();
+        _grbl.Dispose();
+    }
+}

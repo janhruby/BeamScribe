@@ -1,0 +1,17 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+  </Configurations>
+  <Folder Name="/SolutionItems/">
+    <File Path="Directory.Build.props" />
+  </Folder>
+  <Project Path="src/BeamScribe.App/BeamScribe.App.csproj">
+    <Platform Project="x64" />
+  </Project>
+  <Project Path="src/BeamScribe.Core/BeamScribe.Core.csproj">
+    <Platform Project="x64" />
+  </Project>
+  <Project Path="tests/BeamScribe.Core.Tests/BeamScribe.Core.Tests.csproj">
+    <Platform Project="x64" />
+  </Project>
+</Solution>

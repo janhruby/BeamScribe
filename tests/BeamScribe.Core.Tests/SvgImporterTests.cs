@@ -1,0 +1,90 @@
+using System.Linq;
+using BeamScribe.Core.Geometry;
+using BeamScribe.Core.Import;
+using BeamScribe.Core.Models;
+using Xunit;
+
+namespace BeamScribe.Core.Tests;
+
+public class SvgImporterTests
+{
+    [Fact]
+    public void ImportXml_WithMillimeterViewBoxAndNestedGroup_PreservesSizeAndUprightOrientation()
+    {
+        const string svg = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="50mm" viewBox="0 0 100 50">
+              <g transform="translate(10, 5)">
+                <rect x="0" y="0" width="40" height="20" stroke="#FF0000" fill="none" />
+                <circle cx="70" cy="20" r="10" stroke="#0000FF" fill="none" />
+              </g>
+              <path d="M 10 35 L 90 35" stroke="#000000" fill="none" />
+            </svg>
+            """;
+
+        var doc = LaserDocument.CreateDefault();
+        var importer = new SvgImporter();
+        var result = importer.ImportXml(svg, "TestSvg", doc, new ImportOptions
+        {
+            AutoMapLayers = true,
+            PlaceAtOriginMm = new Point2D(10, 10)
+        });
+
+        Assert.Equal(3, result.RootGroup.Children.Count);
+        var bounds = result.RootGroup.GetWorldBounds();
+        Assert.Equal(10.0, bounds.MinX, 1);
+        Assert.Equal(10.0, bounds.MinY, 1);
+        Assert.Equal(80.0, bounds.Width, 1);
+        Assert.Equal(30.0, bounds.Height, 1);
+
+        // Verify Y-flip: in SVG, rect was at y=5..25 (top), path at y=35 (bottom).
+        // After Y-flip to world Y-up, rect should be ABOVE path (higher Y).
+        var rectBounds = result.RootGroup.Children[0].GetWorldBounds();
+        var pathBounds = result.RootGroup.Children[2].GetWorldBounds();
+        Assert.True(rectBounds.MinY > pathBounds.MaxY);
+    }
+
+    [Fact]
+    public void ImportXml_WithPxAndInches_ScalesCorrectly()
+    {
+        // 1in x 1in at 96 DPI viewBox 0..96
+        const string svg = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="1in" height="1in" viewBox="0 0 96 96">
+              <rect x="0" y="0" width="96" height="96" fill="#00AA00" />
+            </svg>
+            """;
+
+        var doc = LaserDocument.CreateDefault();
+        var res = new SvgImporter().ImportXml(svg, "Inch", doc, new ImportOptions { PlaceAtOriginMm = Point2D.Zero });
+        var b = res.RootGroup.GetWorldBounds();
+
+        Assert.Equal(25.4, b.Width, 2);
+        Assert.Equal(25.4, b.Height, 2);
+
+        // Element with fill and no stroke maps to Fill layer
+        var layer = doc.GetLayer(res.RootGroup.Children[0].LayerId);
+        Assert.NotNull(layer);
+        Assert.Equal(LaserOperationMode.Fill, layer!.Mode);
+    }
+
+    [Fact]
+    public void ImportXml_FlattenOption_AssignsTargetLayer()
+    {
+        const string svg = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 50 50">
+              <rect x="5" y="5" width="20" height="20" stroke="#123456" fill="none" />
+              <polygon points="30,5 45,5 40,25" stroke="#654321" fill="none" />
+            </svg>
+            """;
+
+        var doc = LaserDocument.CreateDefault();
+        var target = doc.Layers.Last();
+        var res = new SvgImporter().ImportXml(svg, "Flat", doc, new ImportOptions
+        {
+            AutoMapLayers = false,
+            TargetLayerId = target.Id
+        });
+
+        Assert.Empty(res.CreatedLayers);
+        Assert.All(res.RootGroup.Children, c => Assert.Equal(target.Id, c.LayerId));
+    }
+}

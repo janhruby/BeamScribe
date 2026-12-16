@@ -1,0 +1,376 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Windows;
+using BeamScribe.Core.Geometry;
+using BeamScribe.Core.Models;
+using BeamScribe.Core.Toolpath;
+using SkiaSharp;
+
+namespace BeamScribe.App.Controls;
+
+public sealed record CanvasRenderState(
+    LaserDocument Document,
+    MachineProfile Machine,
+    IReadOnlySet<Guid> SelectedIds,
+    Rect2D SelectionBounds,
+    bool ShowToolpathOverlay,
+    ToolpathJob? ToolpathOverlay,
+    Point2D? LaserHeadPosMm,
+    bool LaserIsFiring,
+    bool IsMarquee,
+    bool IsDrawPreview,
+    CanvasTool ActiveTool,
+    Point2D DragStartWorld,
+    Point2D DragCurrentWorld,
+    bool ShiftPressed);
+
+public sealed class CanvasRenderer : IDisposable
+{
+    private readonly SKPaint _bedFill = new() { Color = new SKColor(0xF4, 0xF5, 0xF7), Style = SKPaintStyle.Fill };
+    private readonly SKPaint _minorGrid = new() { Color = new SKColor(0xDF, 0xE3, 0xE8), StrokeWidth = 1f, Style = SKPaintStyle.Stroke };
+    private readonly SKPaint _majorGrid = new() { Color = new SKColor(0xC5, 0xCB, 0xD3), StrokeWidth = 1f, Style = SKPaintStyle.Stroke };
+    private readonly SKPaint _bedBorder = new() { Color = new SKColor(0x6B, 0x72, 0x80), StrokeWidth = 1.5f, Style = SKPaintStyle.Stroke };
+    private readonly SKPaint _xAxis = new() { Color = new SKColor(0xDC, 0x26, 0x26), StrokeWidth = 2f };
+    private readonly SKPaint _yAxis = new() { Color = new SKColor(0x16, 0xA3, 0x4A), StrokeWidth = 2f };
+
+    private readonly SKPaint _shapeFill = new() { Style = SKPaintStyle.Fill, IsAntialias = true };
+    private readonly SKPaint _shapeStroke = new() { Style = SKPaintStyle.Stroke, IsAntialias = true };
+
+    private readonly SKPathEffect _travelDashEffect = SKPathEffect.CreateDash(new[] { 4f, 4f }, 0);
+    private readonly SKPaint _travelPaint;
+    private readonly SKPaint _cutOverlayPaint = new() { Color = new SKColor(0x0F, 0x76, 0x6E, 180), StrokeWidth = 1.2f, IsAntialias = true };
+    private readonly SKPaint _overscanOverlayPaint = new() { Color = new SKColor(0x9C, 0xA3, 0xAF, 130), StrokeWidth = 1f, IsAntialias = true };
+
+    private readonly SKPathEffect _selectionDashEffect = SKPathEffect.CreateDash(new[] { 5f, 3f }, 0);
+    private readonly SKPaint _selectionDashPaint;
+    private readonly SKPaint _selectionLinePaint = new() { Color = new SKColor(0x25, 0x63, 0xEB), StrokeWidth = 1.3f };
+    private readonly SKPaint _handleFill = new() { Color = SKColors.White, Style = SKPaintStyle.Fill, IsAntialias = true };
+    private readonly SKPaint _handleStroke = new() { Color = new SKColor(0x25, 0x63, 0xEB), StrokeWidth = 1.5f, Style = SKPaintStyle.Stroke, IsAntialias = true };
+
+    private readonly SKPaint _marqueeFill = new() { Color = new SKColor(0x3B, 0x82, 0xF6, 40), Style = SKPaintStyle.Fill };
+    private readonly SKPaint _marqueeStroke = new() { Color = new SKColor(0x3B, 0x82, 0xF6), StrokeWidth = 1f, Style = SKPaintStyle.Stroke };
+    private readonly SKPaint _drawPreviewStroke = new() { Color = new SKColor(0x25, 0x63, 0xEB), StrokeWidth = 1.5f, Style = SKPaintStyle.Stroke, IsAntialias = true };
+
+    private readonly SKPaint _crosshairIdle = new() { Color = new SKColor(0xDC, 0x26, 0x26), StrokeWidth = 1.6f, IsAntialias = true, Style = SKPaintStyle.Stroke };
+    private readonly SKPaint _crosshairFiring = new() { Color = new SKColor(0xEF, 0x44, 0x44), StrokeWidth = 1.6f, IsAntialias = true, Style = SKPaintStyle.Stroke };
+
+    private readonly SKPaint _rulerBg = new() { Color = new SKColor(0x27, 0x27, 0x27), Style = SKPaintStyle.Fill };
+    private readonly SKPaint _rulerLine = new() { Color = new SKColor(0x52, 0x58, 0x66), StrokeWidth = 1f };
+    private readonly SKPaint _rulerText = new() { Color = new SKColor(0xB8, 0xBF, 0xCC), IsAntialias = true };
+    private readonly SKFont _rulerFont = new(SKTypeface.Default, 10f);
+
+    public CanvasRenderer()
+    {
+        _travelPaint = new SKPaint
+        {
+            Color = new SKColor(0xDC, 0x26, 0x26, 140),
+            StrokeWidth = 1f,
+            PathEffect = _travelDashEffect,
+            IsAntialias = true
+        };
+        _selectionDashPaint = new SKPaint
+        {
+            Color = new SKColor(0x25, 0x63, 0xEB),
+            StrokeWidth = 1.3f,
+            Style = SKPaintStyle.Stroke,
+            PathEffect = _selectionDashEffect
+        };
+    }
+
+    public void Render(SKCanvas canvas, int pixelWidth, float viewW, float viewH, CanvasViewport viewport, CanvasRenderState state)
+    {
+        canvas.Clear(new SKColor(0x1C, 0x1C, 0x1C));
+
+        double dpiX = viewW > 0 ? pixelWidth / (double)viewW : 1.0;
+        canvas.Save();
+        canvas.Scale((float)dpiX, (float)dpiX);
+
+        canvas.Save();
+        canvas.ClipRect(new SKRect(CanvasViewport.RulerPx, CanvasViewport.RulerPx, viewW, viewH));
+        DrawWorkBed(canvas, viewport, state.Machine);
+        DrawShapes(canvas, viewport, state.Document, state.SelectedIds);
+        DrawToolpathOverlay(canvas, viewport, state);
+        DrawSelectionGizmo(canvas, viewport, state.SelectionBounds);
+        DrawInteractivePreview(canvas, viewport, state);
+        DrawLaserHeadCrosshair(canvas, viewport, state);
+        canvas.Restore();
+
+        DrawRulers(canvas, viewW, viewH, viewport);
+        canvas.Restore();
+    }
+
+    private void DrawWorkBed(SKCanvas canvas, CanvasViewport viewport, MachineProfile machine)
+    {
+        var bl = viewport.WorldToScreen(new Point2D(0, 0));
+        var tr = viewport.WorldToScreen(new Point2D(machine.WorkAreaWidthMm, machine.WorkAreaHeightMm));
+        var bedRect = new SKRect(bl.X, tr.Y, tr.X, bl.Y);
+
+        canvas.DrawRect(bedRect, _bedFill);
+
+        if (viewport.ShowGrid && viewport.GridSpacingMm > 0)
+        {
+            double step = viewport.GridSpacingMm;
+            while (step * viewport.Zoom < 8.0) step *= 2.0;
+
+            int i = 0;
+            for (double x = 0; x <= machine.WorkAreaWidthMm + 1e-4; x += step, i++)
+            {
+                float sx = viewport.WorldToScreen(new Point2D(x, 0)).X;
+                canvas.DrawLine(sx, bedRect.Top, sx, bedRect.Bottom, (i % 5 == 0) ? _majorGrid : _minorGrid);
+            }
+
+            i = 0;
+            for (double y = 0; y <= machine.WorkAreaHeightMm + 1e-4; y += step, i++)
+            {
+                float sy = viewport.WorldToScreen(new Point2D(0, y)).Y;
+                canvas.DrawLine(bedRect.Left, sy, bedRect.Right, sy, (i % 5 == 0) ? _majorGrid : _minorGrid);
+            }
+        }
+
+        canvas.DrawRect(bedRect, _bedBorder);
+
+        float axisLen = (float)Math.Min(25.0 * viewport.Zoom, 45.0);
+        canvas.DrawLine(bl.X, bl.Y, bl.X + axisLen, bl.Y, _xAxis);
+        canvas.DrawLine(bl.X, bl.Y, bl.X, bl.Y - axisLen, _yAxis);
+    }
+
+    private void DrawShapes(SKCanvas canvas, CanvasViewport viewport, LaserDocument doc, IReadOnlySet<Guid> selectedIds)
+    {
+        var layerMap = doc.Layers.ToDictionary(l => l.Id);
+
+        foreach (var shape in doc.Shapes)
+        {
+            if (!shape.IsVisible) continue;
+            bool isSelected = selectedIds.Contains(shape.Id);
+
+            foreach (var leaf in shape.EnumerateLeafShapes())
+            {
+                if (!leaf.IsVisible) continue;
+                layerMap.TryGetValue(leaf.LayerId, out var layer);
+                if (layer is { IsVisible: false }) continue;
+
+                var color = ParseSkColor(layer?.ColorHex ?? "#2563EB");
+                bool isFill = layer?.Mode == LaserOperationMode.Fill;
+
+                var polys = leaf.GetWorldPolylines(0.08);
+                if (polys.Count == 0) continue;
+
+                var builder = new SKPathBuilder();
+                foreach (var poly in polys)
+                {
+                    if (poly.Points.Count < 2) continue;
+                    builder.MoveTo(viewport.WorldToScreen(poly.Points[0]));
+                    for (int i = 1; i < poly.Points.Count; i++)
+                    {
+                        builder.LineTo(viewport.WorldToScreen(poly.Points[i]));
+                    }
+                    if (poly.IsClosed) builder.Close();
+                }
+
+                using var skPath = builder.Detach();
+                if (isFill)
+                {
+                    skPath.FillType = SKPathFillType.EvenOdd;
+                    _shapeFill.Color = color.WithAlpha(65);
+                    canvas.DrawPath(skPath, _shapeFill);
+                }
+
+                _shapeStroke.Color = color;
+                _shapeStroke.StrokeWidth = isSelected ? 2.0f : 1.4f;
+                canvas.DrawPath(skPath, _shapeStroke);
+            }
+        }
+    }
+
+    private void DrawToolpathOverlay(SKCanvas canvas, CanvasViewport viewport, CanvasRenderState state)
+    {
+        if (!state.ShowToolpathOverlay || state.ToolpathOverlay == null) return;
+
+        foreach (var move in state.ToolpathOverlay.Moves)
+        {
+            var a = viewport.WorldToScreen(move.Start);
+            var b = viewport.WorldToScreen(move.End);
+            var p = move.IsTravel ? _travelPaint : move.IsOverscan ? _overscanOverlayPaint : _cutOverlayPaint;
+            canvas.DrawLine(a, b, p);
+        }
+    }
+
+    private void DrawSelectionGizmo(SKCanvas canvas, CanvasViewport viewport, Rect2D bounds)
+    {
+        if (bounds.IsEmpty) return;
+
+        var bl = viewport.WorldToScreen(new Point2D(bounds.MinX, bounds.MinY));
+        var tr = viewport.WorldToScreen(new Point2D(bounds.MaxX, bounds.MaxY));
+        var rect = new SKRect(bl.X, tr.Y, tr.X, bl.Y);
+
+        canvas.DrawRect(rect, _selectionDashPaint);
+
+        var topMid = new SKPoint((rect.Left + rect.Right) * 0.5f, rect.Top);
+        var rotPx = GetRotateHandleScreenPos(viewport, bounds);
+        canvas.DrawLine(topMid.X, topMid.Y, (float)rotPx.X, (float)rotPx.Y, _selectionLinePaint);
+
+        canvas.DrawCircle((float)rotPx.X, (float)rotPx.Y, 5f, _handleFill);
+        canvas.DrawCircle((float)rotPx.X, (float)rotPx.Y, 5f, _handleStroke);
+
+        foreach (var h in GetResizeHandleScreenPositions(viewport, bounds))
+        {
+            var hr = new SKRect((float)h.X - 4f, (float)h.Y - 4f, (float)h.X + 4f, (float)h.Y + 4f);
+            canvas.DrawRect(hr, _handleFill);
+            canvas.DrawRect(hr, _handleStroke);
+        }
+    }
+
+    private void DrawInteractivePreview(SKCanvas canvas, CanvasViewport viewport, CanvasRenderState state)
+    {
+        if (state.IsMarquee)
+        {
+            var a = viewport.WorldToScreen(state.DragStartWorld);
+            var b = viewport.WorldToScreen(state.DragCurrentWorld);
+            var r = new SKRect(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Max(a.X, b.X), Math.Max(a.Y, b.Y));
+            canvas.DrawRect(r, _marqueeFill);
+            canvas.DrawRect(r, _marqueeStroke);
+        }
+        else if (state.IsDrawPreview)
+        {
+            var a = viewport.WorldToScreen(state.DragStartWorld);
+            var b = viewport.WorldToScreen(state.DragCurrentWorld);
+
+            if (state.ActiveTool == CanvasTool.Line)
+            {
+                canvas.DrawLine(a, b, _drawPreviewStroke);
+                return;
+            }
+
+            var r = new SKRect(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Max(a.X, b.X), Math.Max(a.Y, b.Y));
+            if (state.ShiftPressed)
+            {
+                float side = Math.Max(r.Width, r.Height);
+                r.Right = state.DragCurrentWorld.X < state.DragStartWorld.X ? a.X : a.X + side;
+                r.Left = state.DragCurrentWorld.X < state.DragStartWorld.X ? a.X - side : a.X;
+                r.Bottom = state.DragCurrentWorld.Y < state.DragStartWorld.Y ? a.Y + side : a.Y;
+                r.Top = state.DragCurrentWorld.Y < state.DragStartWorld.Y ? a.Y : a.Y - side;
+            }
+
+            if (state.ActiveTool == CanvasTool.Ellipse)
+                canvas.DrawOval(r, _drawPreviewStroke);
+            else if (state.ActiveTool == CanvasTool.RoundedRectangle)
+            {
+                float rad = Math.Min(r.Width, r.Height) * 0.15f;
+                canvas.DrawRoundRect(r, rad, rad, _drawPreviewStroke);
+            }
+            else
+                canvas.DrawRect(r, _drawPreviewStroke);
+        }
+    }
+
+    private void DrawLaserHeadCrosshair(SKCanvas canvas, CanvasViewport viewport, CanvasRenderState state)
+    {
+        if (state.LaserHeadPosMm == null) return;
+        var pt = viewport.WorldToScreen(state.LaserHeadPosMm.Value);
+        var paint = state.LaserIsFiring ? _crosshairFiring : _crosshairIdle;
+        canvas.DrawLine(pt.X - 10, pt.Y, pt.X + 10, pt.Y, paint);
+        canvas.DrawLine(pt.X, pt.Y - 10, pt.X, pt.Y + 10, paint);
+        canvas.DrawCircle(pt.X, pt.Y, 5f, paint);
+    }
+
+    private void DrawRulers(SKCanvas canvas, float viewW, float viewH, CanvasViewport viewport)
+    {
+        float ruler = CanvasViewport.RulerPx;
+        canvas.DrawRect(new SKRect(0, 0, viewW, ruler), _rulerBg);
+        canvas.DrawRect(new SKRect(0, 0, ruler, viewH), _rulerBg);
+        canvas.DrawLine(ruler, ruler, viewW, ruler, _rulerLine);
+        canvas.DrawLine(ruler, ruler, ruler, viewH, _rulerLine);
+
+        double stepMm = viewport.PickRulerStepMm();
+        double minWorldX = viewport.ScreenToWorld(new Point(ruler, 0)).X;
+        double maxWorldX = viewport.ScreenToWorld(new Point(viewW, 0)).X;
+        double startX = Math.Floor(minWorldX / stepMm) * stepMm;
+
+        for (double x = startX; x <= maxWorldX; x += stepMm)
+        {
+            float sx = viewport.WorldToScreen(new Point2D(x, 0)).X;
+            if (sx < ruler) continue;
+            canvas.DrawLine(sx, ruler - 6, sx, ruler, _rulerLine);
+            canvas.DrawText(x.ToString("0", CultureInfo.InvariantCulture), sx + 2, ruler - 8, SKTextAlign.Left, _rulerFont, _rulerText);
+        }
+
+        double minWorldY = viewport.ScreenToWorld(new Point(0, viewH)).Y;
+        double maxWorldY = viewport.ScreenToWorld(new Point(0, ruler)).Y;
+        double startY = Math.Floor(minWorldY / stepMm) * stepMm;
+
+        for (double y = startY; y <= maxWorldY; y += stepMm)
+        {
+            float sy = viewport.WorldToScreen(new Point2D(0, y)).Y;
+            if (sy < ruler) continue;
+            canvas.DrawLine(ruler - 6, sy, ruler, sy, _rulerLine);
+            canvas.Save();
+            canvas.Translate(ruler - 8, sy - 2);
+            canvas.RotateDegrees(-90);
+            canvas.DrawText(y.ToString("0", CultureInfo.InvariantCulture), 0, 0, SKTextAlign.Left, _rulerFont, _rulerText);
+            canvas.Restore();
+        }
+    }
+
+    public static Point GetRotateHandleScreenPos(CanvasViewport viewport, Rect2D bounds)
+    {
+        var topCenter = viewport.WorldToScreen(new Point2D(bounds.Center.X, bounds.MaxY));
+        return new Point(topCenter.X, topCenter.Y - 22.0);
+    }
+
+    public static Point[] GetResizeHandleScreenPositions(CanvasViewport viewport, Rect2D b)
+    {
+        Point ToPt(double x, double y)
+        {
+            var sp = viewport.WorldToScreen(new Point2D(x, y));
+            return new Point(sp.X, sp.Y);
+        }
+        return new[]
+        {
+            ToPt(b.MinX, b.MinY),
+            ToPt(b.Center.X, b.MinY),
+            ToPt(b.MaxX, b.MinY),
+            ToPt(b.MinX, b.Center.Y),
+            ToPt(b.MaxX, b.Center.Y),
+            ToPt(b.MinX, b.MaxY),
+            ToPt(b.Center.X, b.MaxY),
+            ToPt(b.MaxX, b.MaxY)
+        };
+    }
+
+    private static SKColor ParseSkColor(string hex)
+    {
+        return SKColor.TryParse(hex, out var c) ? c : new SKColor(0x25, 0x63, 0xEB);
+    }
+
+    public void Dispose()
+    {
+        _bedFill.Dispose();
+        _minorGrid.Dispose();
+        _majorGrid.Dispose();
+        _bedBorder.Dispose();
+        _xAxis.Dispose();
+        _yAxis.Dispose();
+        _shapeFill.Dispose();
+        _shapeStroke.Dispose();
+        _travelDashEffect.Dispose();
+        _travelPaint.Dispose();
+        _cutOverlayPaint.Dispose();
+        _overscanOverlayPaint.Dispose();
+        _selectionDashEffect.Dispose();
+        _selectionDashPaint.Dispose();
+        _selectionLinePaint.Dispose();
+        _handleFill.Dispose();
+        _handleStroke.Dispose();
+        _marqueeFill.Dispose();
+        _marqueeStroke.Dispose();
+        _drawPreviewStroke.Dispose();
+        _crosshairIdle.Dispose();
+        _crosshairFiring.Dispose();
+        _rulerBg.Dispose();
+        _rulerLine.Dispose();
+        _rulerText.Dispose();
+        _rulerFont.Dispose();
+    }
+}
