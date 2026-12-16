@@ -89,6 +89,11 @@
                             <MenuItem Header="Snap to Grid" IsCheckable="True" IsChecked="{Binding SnapToGrid}"/>
                             <MenuItem Header="Show _Toolpath Overlay" IsCheckable="True" IsChecked="{Binding ShowToolpathOverlay}"/>
                         </MenuItem>
+                        <MenuItem Header="_Help" Style="{StaticResource ChromeTopMenuItemStyle}">
+                            <MenuItem Header="Check for _Updates..." Command="{Binding CheckForUpdatesCommand}"/>
+                            <Separator/>
+                            <MenuItem Header="_About BeamScribe" Command="{Binding ShowAboutCommand}"/>
+                        </MenuItem>
                     </Menu>
                 </StackPanel>
 

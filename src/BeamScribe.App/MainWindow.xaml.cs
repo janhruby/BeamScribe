@@ -20,6 +20,7 @@ public partial class MainWindow : Window
 
         ViewModel.AttachCanvas(CanvasControl);
         ViewModel.Machine.ConsoleLines.CollectionChanged += OnConsoleLinesChanged;
+        Loaded += async (_, _) => await ViewModel.CheckForUpdatesInBackgroundAsync();
         StateChanged += OnWindowStateChanged;
         Closed += (_, _) => ViewModel.Dispose();
     }

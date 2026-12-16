@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using BeamScribe.App.Controls;
 using BeamScribe.App.Services;
 using BeamScribe.Core.Editing;
@@ -20,6 +21,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 {
     private readonly JsonStore _store;
     private readonly IDialogService _dialogs;
+    private readonly IAppUpdateService _updateService;
     private readonly SvgImporter _svgImporter = new();
     private readonly DxfImporter _dxfImporter = new();
     private readonly ToolpathGenerator _toolpathGenerator = new();
@@ -49,14 +51,21 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _cursorCoordsText = "X: 0.00  Y: 0.00 mm";
     [ObservableProperty] private string _zoomText = "100%";
     [ObservableProperty] private string _windowTitle = "BeamScribe - Untitled";
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CheckForUpdatesCommand))]
+    private bool _isCheckingForUpdates;
 
     public string? CurrentProjectPath { get; private set; }
     public Array OriginModes => Enum.GetValues<OriginMode>();
 
-    public MainViewModel(IDialogService? dialogs = null, JsonStore? store = null)
+    public MainViewModel(
+        IDialogService? dialogs = null,
+        JsonStore? store = null,
+        IAppUpdateService? updateService = null)
     {
         _store = store ?? new JsonStore();
         _dialogs = dialogs ?? new WpfDialogService();
+        _updateService = updateService ?? new VelopackUpdateService();
 
         Settings = _store.LoadSettings();
         var profiles = _store.LoadMachineProfiles();
@@ -563,6 +572,97 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var job = _toolpathGenerator.Generate(Document, ActiveMachine);
         var gcode = GCodeEmitter.Emit(job, ActiveMachine, OriginMode, JobAnchor);
         _dialogs.ShowGCodePreview(job, ActiveMachine, Document.Layers, gcode);
+    }
+
+    private bool CanCheckForUpdates() => !IsCheckingForUpdates;
+
+    [RelayCommand(CanExecute = nameof(CanCheckForUpdates))]
+    private async Task CheckForUpdatesAsync()
+    {
+        IsCheckingForUpdates = true;
+        try
+        {
+            var result = await _updateService.CheckForUpdatesAsync();
+            switch (result.Status)
+            {
+                case AppUpdateStatus.NotInstalled:
+                    _dialogs.ShowInfo(
+                        $"BeamScribe v{_updateService.CurrentVersion} is running in development/uninstalled mode.\n\nAutomatic updates are available when installed via the Velopack Windows installer.",
+                        "Updates Unavailable");
+                    break;
+
+                case AppUpdateStatus.UpToDate:
+                    _dialogs.ShowInfo(
+                        $"BeamScribe v{_updateService.CurrentVersion} is up to date.",
+                        "No Updates Available");
+                    break;
+
+                case AppUpdateStatus.Error:
+                    Machine.AppendConsole($"[WARN] Update check failed: {result.ErrorMessage}");
+                    _dialogs.ShowError(
+                        $"Unable to check for updates:\n{result.ErrorMessage}",
+                        "Update Check Failed");
+                    break;
+
+                case AppUpdateStatus.UpdateAvailable:
+                    if (Machine.IsJobRunning || Machine.IsLaserFiring)
+                    {
+                        _dialogs.ShowInfo(
+                            $"BeamScribe v{result.TargetVersion} is available.\n\nPlease stop the active laser job before installing the update.",
+                            "Update Available");
+                        return;
+                    }
+
+                    bool confirmed = _dialogs.ConfirmInfo(
+                        $"BeamScribe v{result.TargetVersion} is available (current: v{_updateService.CurrentVersion}).\n\nDownload and restart BeamScribe now to install?",
+                        "Update Available");
+                    if (!confirmed)
+                    {
+                        return;
+                    }
+
+                    Machine.AppendConsole($"[INFO] Downloading BeamScribe v{result.TargetVersion}...");
+                    try
+                    {
+                        await _updateService.DownloadAndApplyUpdateAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        Machine.AppendConsole($"[WARN] Update download/install failed: {ex.Message}");
+                        _dialogs.ShowError(
+                            $"Failed to download or install update:\n{ex.Message}",
+                            "Update Failed");
+                    }
+                    break;
+            }
+        }
+        finally
+        {
+            IsCheckingForUpdates = false;
+        }
+    }
+
+    public async Task CheckForUpdatesInBackgroundAsync()
+    {
+        if (!_updateService.IsInstalled)
+        {
+            return;
+        }
+
+        var result = await _updateService.CheckForUpdatesAsync();
+        if (result.Status == AppUpdateStatus.UpdateAvailable)
+        {
+            Machine.AppendConsole(
+                $"[INFO] Update available: BeamScribe v{result.TargetVersion} (Help -> Check for Updates...)");
+        }
+    }
+
+    [RelayCommand]
+    private void ShowAbout()
+    {
+        _dialogs.ShowInfo(
+            $"BeamScribe v{_updateService.CurrentVersion}\n\nWindows desktop laser cutting and engraving controller for GRBL 1.1 machines.\n\n{_updateService.RepositoryUrl}",
+            "About BeamScribe");
     }
 
     private void RefreshCanExecute()

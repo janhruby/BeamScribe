@@ -8,6 +8,15 @@
 		<RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
 	</PropertyGroup>
 
+	<PropertyGroup Label="Packaging and Metadata">
+		<Version Condition="'$(Version)' == ''">0.1.0</Version>
+		<Product>BeamScribe</Product>
+		<Authors>Jan Hruby</Authors>
+		<Company>BeamScribe</Company>
+		<Description>Windows desktop laser cutting and engraving controller for GRBL 1.1 machines.</Description>
+		<RepositoryUrl>https://github.com/janhruby/BeamScribe</RepositoryUrl>
+	</PropertyGroup>
+
 	<PropertyGroup Label="Code standards and quality">
 		<LangVersion>14.0</LangVersion>
 		<Nullable>enable</Nullable>

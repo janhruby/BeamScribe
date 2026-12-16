@@ -1,0 +1,119 @@
+name: Release Windows Installer
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'SemVer version to package (e.g. 1.0.0)'
+        required: true
+        type: string
+      publish:
+        description: 'Publish GitHub Release immediately (otherwise leaves as draft)'
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Resolve version and release metadata
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $rawVersion = "${{ inputs.version }}"
+            $publish = "${{ inputs.publish }}".ToLowerInvariant()
+          } else {
+            $rawVersion = "${{ github.ref_name }}"
+            $publish = "true"
+          }
+
+          $version = $rawVersion.Trim().TrimStart('v', 'V')
+          if ($version -notmatch '^\d+\.\d+\.\d+([\-+][0-9A-Za-z\.\-]+)?$') {
+            throw "Invalid SemVer 2.0 version: '$rawVersion'"
+          }
+
+          $tag = "v$version"
+          Add-Content -Path $env:GITHUB_ENV -Value "VERSION=$version"
+          Add-Content -Path $env:GITHUB_ENV -Value "TAG=$tag"
+          Add-Content -Path $env:GITHUB_ENV -Value "SHOULD_PUBLISH=$publish"
+          Write-Host "Packaging BeamScribe $version (tag: $tag, publish: $publish)"
+
+      - name: Run tests
+        run: dotnet test BeamScribe.slnx -c Release
+
+      - name: Publish self-contained win-x64 app
+        run: |
+          dotnet publish src/BeamScribe.App/BeamScribe.App.csproj `
+            -c Release `
+            -f net10.0-windows10.0.19041 `
+            -r win-x64 `
+            --self-contained true `
+            -p:Version=$env:VERSION `
+            -p:IncludeSourceRevisionInInformationalVersion=false `
+            -o publish/win-x64
+
+      - name: Restore local Velopack CLI tool
+        run: dotnet tool restore
+
+      - name: Download previous release for delta updates
+        continue-on-error: true
+        run: |
+          dotnet vpk download github `
+            --repoUrl "https://github.com/${{ github.repository }}" `
+            --token "${{ secrets.GITHUB_TOKEN }}" `
+            --outputDir "Releases"
+
+      - name: Pack Velopack installer and update packages
+        run: |
+          dotnet vpk pack `
+            --packId BeamScribe `
+            --packTitle BeamScribe `
+            --packAuthors "Jan Hruby" `
+            --packVersion "$env:VERSION" `
+            --packDir "publish/win-x64" `
+            --runtime win-x64 `
+            --mainExe "BeamScribe.App.exe" `
+            --icon "src/BeamScribe.App/Assets/BeamScribe.ico" `
+            --outputDir "Releases"
+
+      - name: Upload workflow release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: BeamScribe-win-x64-${{ env.TAG }}
+          path: Releases/
+
+      - name: Upload to GitHub Releases
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $uploadArgs = @(
+            "vpk", "upload", "github",
+            "--repoUrl", "https://github.com/${{ github.repository }}",
+            "--token", $env:GITHUB_TOKEN,
+            "--outputDir", "Releases",
+            "--tag", $env:TAG,
+            "--releaseName", "BeamScribe $env:TAG"
+          )
+          if ($env:SHOULD_PUBLISH -eq "true") {
+            $uploadArgs += "--publish"
+          }
+          & dotnet @uploadArgs
+          if ($LASTEXITCODE -ne 0) {
+            throw "vpk upload github failed with exit code $LASTEXITCODE."
+          }

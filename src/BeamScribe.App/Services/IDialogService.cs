@@ -15,6 +15,7 @@ public interface IDialogService
 {
     void ShowInfo(string message, string title);
     void ShowError(string message, string title);
+    bool ConfirmInfo(string message, string title);
     bool ConfirmWarning(string message, string title);
     string? OpenFile(string filter);
     string? SaveFile(string filter, string defaultExt, string fileName);
