@@ -692,6 +692,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    public Task InitializeOnStartupAsync()
+        => Task.WhenAll(
+            Machine.TryAutoConnectOnStartupAsync(),
+            CheckForUpdatesInBackgroundAsync());
+
     public async Task CheckForUpdatesInBackgroundAsync()
     {
         if (!CheckForUpdatesOnStartup || IsCheckingForUpdates || IsDownloadingUpdate)

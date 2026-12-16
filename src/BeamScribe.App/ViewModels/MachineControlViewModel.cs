@@ -139,6 +139,39 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
         }
     }
 
+    public async Task TryAutoConnectOnStartupAsync()
+    {
+        if (IsConnected) return;
+        var machine = _getMachine();
+        if (!machine.AutoConnectOnStartup) return;
+
+        RefreshPorts();
+        string? targetPort = SerialGrblTransport.ResolveAutoConnectPort(AvailablePorts, _settings.LastComPort);
+        if (string.IsNullOrEmpty(targetPort))
+        {
+            int realCount = AvailablePorts.Count(p =>
+                !string.Equals(p, SerialGrblTransport.VirtualPortName, StringComparison.OrdinalIgnoreCase));
+            if (realCount > 1)
+            {
+                AppendConsole("[INFO] Auto-connect skipped: multiple COM ports detected and last port not found.");
+            }
+            return;
+        }
+
+        SelectedPort = targetPort;
+        try
+        {
+            await _grbl.ConnectAsync(targetPort, machine.BaudRate, GrblConnectionOptions.FromProfile(machine));
+            IsConnected = true;
+            _settings.LastComPort = targetPort;
+            _store.SaveSettings(_settings);
+        }
+        catch (Exception ex)
+        {
+            AppendConsole($"[INFO] Auto-connect to {targetPort} failed: {ex.Message}");
+        }
+    }
+
     [RelayCommand]
     private Task JogAsync(string dir)
     {
@@ -254,6 +287,12 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
 
         try
         {
+            if (machine.HasHoming && machine.HomeBeforeStart)
+            {
+                JobProgressText = "Homing...";
+                await _grbl.HomeAndWaitAsync(_jobRunCts.Token);
+            }
+
             await _grbl.StreamJobAsync(gcode, progress, _jobRunCts.Token);
             JobProgressText = "Job complete";
         }

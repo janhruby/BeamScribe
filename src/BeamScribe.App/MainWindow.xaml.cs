@@ -34,11 +34,11 @@ public partial class MainWindow : Window
         Loaded -= OnWindowLoaded;
         try
         {
-            await ViewModel.CheckForUpdatesInBackgroundAsync();
+            await ViewModel.InitializeOnStartupAsync();
         }
         catch
         {
-            // Never crash startup on background update check errors
+            // Never crash startup on background initialization errors
         }
     }
 

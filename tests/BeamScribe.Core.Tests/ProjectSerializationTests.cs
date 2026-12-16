@@ -135,7 +135,9 @@ public class ProjectSerializationTests
             RtsEnable = false,
             UseCrLfLineEndings = true,
             CommandAckTimeoutSeconds = 30,
-            UseCompactGCode = false
+            UseCompactGCode = false,
+            HomeBeforeStart = false,
+            AutoConnectOnStartup = false
         };
 
         string json = JsonSerializer.Serialize(profile, options);
@@ -151,6 +153,8 @@ public class ProjectSerializationTests
         Assert.True(roundTripped.UseCrLfLineEndings);
         Assert.Equal(30, roundTripped.CommandAckTimeoutSeconds);
         Assert.False(roundTripped.UseCompactGCode);
+        Assert.False(roundTripped.HomeBeforeStart);
+        Assert.False(roundTripped.AutoConnectOnStartup);
 
         const string legacyJson = """{"Name":"Legacy","WorkAreaWidthMm":300,"WorkAreaHeightMm":300}""";
         var legacy = JsonSerializer.Deserialize<MachineProfile>(legacyJson, options);
@@ -165,6 +169,8 @@ public class ProjectSerializationTests
         Assert.False(legacy.UseCrLfLineEndings);
         Assert.Equal(60, legacy.CommandAckTimeoutSeconds);
         Assert.True(legacy.UseCompactGCode);
+        Assert.True(legacy.HomeBeforeStart);
+        Assert.True(legacy.AutoConnectOnStartup);
     }
 
     [Fact]

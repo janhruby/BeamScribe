@@ -295,6 +295,71 @@ public class GrblProtocolAndStreamerTests
         await grbl.DisconnectAsync();
     }
 
+    [Fact]
+    public async Task HomeAndWaitAsync_SendsHomeCommandAndWaitsForAck()
+    {
+        var fake = new FakeGrblTransport();
+        string? sentCmd = null;
+        bool ackEmitted = false;
+        fake.OnSendLine = line =>
+        {
+            sentCmd = line;
+            Task.Run(async () =>
+            {
+                await Task.Delay(40);
+                ackEmitted = true;
+                fake.EmitLine("ok");
+            });
+        };
+
+        using var grbl = new GrblController(transportFactory: _ => fake);
+        await grbl.ConnectAsync("COM5", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 0));
+
+        var homeTask = grbl.HomeAndWaitAsync();
+        Assert.False(homeTask.IsCompleted);
+
+        await homeTask;
+
+        Assert.Equal("$H", sentCmd);
+        Assert.True(ackEmitted);
+        Assert.Equal(0, grbl.CurrentRxBufferBytes);
+        await grbl.DisconnectAsync();
+    }
+
+    [Fact]
+    public async Task HomeAndWaitAsync_ThrowsWhenControllerRejectsHoming()
+    {
+        var fake = new FakeGrblTransport();
+        fake.OnSendLine = _ => fake.EmitLine("error:5");
+
+        using var grbl = new GrblController(transportFactory: _ => fake);
+        await grbl.ConnectAsync("COM5", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 0));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => grbl.HomeAndWaitAsync());
+
+        Assert.Contains("$22=1", ex.Message);
+        await grbl.DisconnectAsync();
+    }
+
+    [Fact]
+    public void ResolveAutoConnectPort_SelectsLastOrSingleRealPortAndSkipsVirtual()
+    {
+        Assert.Equal("COM5", SerialGrblTransport.ResolveAutoConnectPort(
+            new[] { SerialGrblTransport.VirtualPortName, "COM3", "COM5" }, "com5"));
+
+        Assert.Equal("COM5", SerialGrblTransport.ResolveAutoConnectPort(
+            new[] { SerialGrblTransport.VirtualPortName, "COM5" }, null));
+
+        Assert.Equal("COM6", SerialGrblTransport.ResolveAutoConnectPort(
+            new[] { SerialGrblTransport.VirtualPortName, "COM6" }, "COM5"));
+
+        Assert.Null(SerialGrblTransport.ResolveAutoConnectPort(
+            new[] { SerialGrblTransport.VirtualPortName }, SerialGrblTransport.VirtualPortName));
+
+        Assert.Null(SerialGrblTransport.ResolveAutoConnectPort(
+            new[] { SerialGrblTransport.VirtualPortName, "COM3", "COM5" }, "COM9"));
+    }
+
     private sealed class FakeGrblTransport : IGrblTransport
     {
         public bool IsConnected { get; private set; }
