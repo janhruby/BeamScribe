@@ -15,6 +15,12 @@ public enum LaserCommandMode
     M3Constant
 }
 
+public enum GrblStreamingMode
+{
+    Synchronous,
+    Buffered
+}
+
 public sealed class MachineProfile
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -33,6 +39,15 @@ public sealed class MachineProfile
     public double DefaultOverscanMm { get; set; } = 2.5;
     public double CurveToleranceMm { get; set; } = 0.05;
     public double TravelSpeedEstimateMmPerMin { get; set; } = 4000.0;
+    public GrblStreamingMode StreamingMode { get; set; } = GrblStreamingMode.Synchronous;
+    public int RxBufferSizeBytes { get; set; } = 64;
+    public int StatusPollIntervalMs { get; set; } = 250;
+    public bool PollStatusDuringJob { get; set; } = true;
+    public bool DtrEnable { get; set; } = true;
+    public bool RtsEnable { get; set; } = true;
+    public bool UseCrLfLineEndings { get; set; }
+    public int CommandAckTimeoutSeconds { get; set; } = 60;
+    public bool UseCompactGCode { get; set; } = true;
 
     public MachineProfile Clone() => new()
     {
@@ -51,6 +66,15 @@ public sealed class MachineProfile
         FirePowerPercent = FirePowerPercent,
         DefaultOverscanMm = DefaultOverscanMm,
         CurveToleranceMm = CurveToleranceMm,
-        TravelSpeedEstimateMmPerMin = TravelSpeedEstimateMmPerMin
+        TravelSpeedEstimateMmPerMin = TravelSpeedEstimateMmPerMin,
+        StreamingMode = StreamingMode,
+        RxBufferSizeBytes = RxBufferSizeBytes,
+        StatusPollIntervalMs = StatusPollIntervalMs,
+        PollStatusDuringJob = PollStatusDuringJob,
+        DtrEnable = DtrEnable,
+        RtsEnable = RtsEnable,
+        UseCrLfLineEndings = UseCrLfLineEndings,
+        CommandAckTimeoutSeconds = CommandAckTimeoutSeconds,
+        UseCompactGCode = UseCompactGCode
     };
 }

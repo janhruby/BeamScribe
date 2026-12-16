@@ -9,7 +9,7 @@
 	</PropertyGroup>
 
 	<PropertyGroup Label="Packaging and Metadata">
-		<Version Condition="'$(Version)' == ''">0.1.0</Version>
+		<Version Condition="'$(Version)' == ''">0.2.0</Version>
 		<Product>BeamScribe</Product>
 		<Authors>Jan Hruby</Authors>
 		<Company>BeamScribe</Company>

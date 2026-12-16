@@ -127,7 +127,8 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
         if (string.IsNullOrEmpty(SelectedPort)) return;
         try
         {
-            await _grbl.ConnectAsync(SelectedPort, _getMachine().BaudRate);
+            var machine = _getMachine();
+            await _grbl.ConnectAsync(SelectedPort, machine.BaudRate, GrblConnectionOptions.FromProfile(machine));
             IsConnected = true;
             _settings.LastComPort = SelectedPort;
             _store.SaveSettings(_settings);
@@ -182,12 +183,18 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
         LaserHeadMoved?.Invoke(null, IsLaserFiring);
     }
 
+    public void ApplyMachineProfile(MachineProfile profile)
+    {
+        _grbl.UpdateOptions(GrblConnectionOptions.FromProfile(profile));
+    }
+
     [RelayCommand]
     private async Task RunFrameAsync()
     {
         if (!IsConnected || IsJobRunning) return;
         var doc = _getDocument();
         var machine = _getMachine();
+        _grbl.UpdateOptions(GrblConnectionOptions.FromProfile(machine));
         var job = _toolpathGenerator.Generate(doc, machine);
         if (job.Bounds.IsEmpty)
         {
@@ -219,6 +226,7 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
         if (!IsConnected || IsJobRunning) return;
         var doc = _getDocument();
         var machine = _getMachine();
+        _grbl.UpdateOptions(GrblConnectionOptions.FromProfile(machine));
         var job = _toolpathGenerator.Generate(doc, machine);
         if (job.Moves.Count == 0)
         {

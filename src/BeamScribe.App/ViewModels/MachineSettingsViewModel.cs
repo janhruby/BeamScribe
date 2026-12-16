@@ -19,6 +19,7 @@ public partial class MachineSettingsViewModel : ObservableObject
 
     public Array LaserModes => Enum.GetValues<LaserCommandMode>();
     public Array OriginModes => Enum.GetValues<OriginMode>();
+    public Array StreamingModes => Enum.GetValues<GrblStreamingMode>();
     public int[] BaudRates { get; } = { 9600, 38400, 57600, 115200, 230400, 250000 };
 
     public MachineSettingsViewModel(JsonStore store, Guid? activeProfileId)

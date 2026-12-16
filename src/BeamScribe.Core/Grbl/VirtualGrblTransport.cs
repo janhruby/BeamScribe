@@ -27,6 +27,7 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
     private double _mposX, _mposY;
     private double _wcoX, _wcoY;
     private bool _isAbsolute = true;
+    private bool _modalIsRapid;
     private double _modalFeed = 1000;
     private int _modalS;
     private int _laserMode; // 0=off, 3=M3, 4=M4
@@ -52,18 +53,19 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
         _speedMultiplier = Math.Max(0.1, speedMultiplier);
     }
 
+    public Task ConnectAsync(string port, int baudRate, GrblConnectionOptions? options, CancellationToken ct = default)
+        => ConnectAsync(port, baudRate, ct);
+
     public Task ConnectAsync(string port, int baudRate, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         IsConnected = true;
         PortName = port;
         _state = GrblState.Idle;
+        _modalIsRapid = false;
         _simCts = new CancellationTokenSource();
         _simTask = Task.Run(() => SimulationLoopAsync(_simCts.Token));
-        Task.Run(async () =>
-        {
-            await Task.Delay(30, ct).ConfigureAwait(false);
-            LineReceived?.Invoke("Grbl 1.1h ['$' for help] (Virtual Simulator)");
-        }, ct);
+        LineReceived?.Invoke("Grbl 1.1h ['$' for help] (Virtual Simulator)");
         return Task.CompletedTask;
     }
 
@@ -167,6 +169,7 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
                     _activeS = 0;
                     _activeFeed = 0;
                     _isAbsolute = true;
+                    _modalIsRapid = false;
                     _state = GrblState.Idle;
                 }
                 LineReceived?.Invoke("Grbl 1.1h ['$' for help] (Reset)");
@@ -284,16 +287,18 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
                 return;
             }
 
-            if (Regex.IsMatch(cmd, @"\bG90\b", RegexOptions.IgnoreCase)) _isAbsolute = true;
-            if (Regex.IsMatch(cmd, @"\bG91\b", RegexOptions.IgnoreCase)) _isAbsolute = false;
-            if (Regex.IsMatch(cmd, @"\bM3\b", RegexOptions.IgnoreCase)) _laserMode = 3;
-            if (Regex.IsMatch(cmd, @"\bM4\b", RegexOptions.IgnoreCase)) _laserMode = 4;
-            if (Regex.IsMatch(cmd, @"\bM5\b", RegexOptions.IgnoreCase)) { _laserMode = 0; _modalS = 0; }
+            if (Regex.IsMatch(cmd, @"(?:^|[^A-Z0-9])G90(?![0-9])", RegexOptions.IgnoreCase)) _isAbsolute = true;
+            if (Regex.IsMatch(cmd, @"(?:^|[^A-Z0-9])G91(?![0-9])", RegexOptions.IgnoreCase)) _isAbsolute = false;
+            if (Regex.IsMatch(cmd, @"(?:^|[^A-Z0-9])M3(?![0-9])", RegexOptions.IgnoreCase)) _laserMode = 3;
+            if (Regex.IsMatch(cmd, @"(?:^|[^A-Z0-9])M4(?![0-9])", RegexOptions.IgnoreCase)) _laserMode = 4;
+            if (Regex.IsMatch(cmd, @"(?:^|[^A-Z0-9])M5(?![0-9])", RegexOptions.IgnoreCase)) { _laserMode = 0; _modalS = 0; }
+            if (Regex.IsMatch(cmd, @"(?:^|[^A-Z0-9])G0(?![0-9])", RegexOptions.IgnoreCase)) _modalIsRapid = true;
+            if (Regex.IsMatch(cmd, @"(?:^|[^A-Z0-9])G1(?![0-9])", RegexOptions.IgnoreCase)) _modalIsRapid = false;
 
             if (TryGetWord(cmd, 'F', out double f)) _modalFeed = Math.Max(1.0, f);
             if (TryGetWord(cmd, 'S', out double s)) _modalS = Math.Max(0, (int)Math.Round(s));
 
-            bool isRapid = Regex.IsMatch(cmd, @"\bG0(?:\b|0)", RegexOptions.IgnoreCase);
+            bool isRapid = _modalIsRapid;
             bool hasX = TryGetWord(cmd, 'X', out double rx);
             bool hasY = TryGetWord(cmd, 'Y', out double ry);
 

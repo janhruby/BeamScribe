@@ -17,6 +17,7 @@ public sealed class SerialGrblTransport : IGrblTransport
     private CancellationTokenSource? _readCts;
     private Task? _readTask;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private string _lineEnding = "\n";
 
     public bool IsConnected => _port is { IsOpen: true };
     public string PortName { get; private set; } = string.Empty;
@@ -42,16 +43,22 @@ public sealed class SerialGrblTransport : IGrblTransport
     }
 
     public Task ConnectAsync(string port, int baudRate, CancellationToken ct = default)
+        => ConnectAsync(port, baudRate, options: null, ct);
+
+    public Task ConnectAsync(string port, int baudRate, GrblConnectionOptions? options, CancellationToken ct = default)
     {
         if (IsConnected) throw new InvalidOperationException("Already connected.");
+
+        var opts = options ?? new GrblConnectionOptions();
+        _lineEnding = opts.UseCrLfLineEndings ? "\r\n" : "\n";
 
         var sp = new SerialPort(port, baudRate, Parity.None, 8, StopBits.One)
         {
             NewLine = "\n",
             Encoding = Encoding.ASCII,
-            DtrEnable = true,
-            RtsEnable = true,
-            ReadTimeout = 500,
+            DtrEnable = opts.DtrEnable,
+            RtsEnable = opts.RtsEnable,
+            ReadTimeout = SerialPort.InfiniteTimeout,
             WriteTimeout = 2000
         };
 
@@ -100,7 +107,7 @@ public sealed class SerialGrblTransport : IGrblTransport
         await _writeLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            byte[] bytes = Encoding.ASCII.GetBytes(sanitized + "\n");
+            byte[] bytes = Encoding.ASCII.GetBytes(sanitized + _lineEnding);
             await sp.BaseStream.WriteAsync(bytes, ct).ConfigureAwait(false);
             await sp.BaseStream.FlushAsync(ct).ConfigureAwait(false);
         }
@@ -160,7 +167,7 @@ public sealed class SerialGrblTransport : IGrblTransport
                             continue;
                         }
 
-                        string line = sb.ToString().Trim('\r', '\n');
+                        string line = sb.ToString().Trim();
                         sb.Clear();
                         if (line.Length > 0)
                         {
