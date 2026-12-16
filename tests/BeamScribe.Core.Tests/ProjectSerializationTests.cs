@@ -166,4 +166,24 @@ public class ProjectSerializationTests
         Assert.Equal(60, legacy.CommandAckTimeoutSeconds);
         Assert.True(legacy.UseCompactGCode);
     }
+
+    [Fact]
+    public void AppSettings_CheckForUpdatesOnStartup_DefaultsTrueAndRoundTrips()
+    {
+        var options = new JsonSerializerOptions
+        {
+            Converters = { new JsonStringEnumConverter() }
+        };
+
+        const string legacyJson = """{"GridSpacingMm":10.0}""";
+        var legacy = JsonSerializer.Deserialize<AppSettings>(legacyJson, options);
+        Assert.NotNull(legacy);
+        Assert.True(legacy.CheckForUpdatesOnStartup);
+
+        var disabled = new AppSettings { CheckForUpdatesOnStartup = false };
+        string json = JsonSerializer.Serialize(disabled, options);
+        var roundTripped = JsonSerializer.Deserialize<AppSettings>(json, options);
+        Assert.NotNull(roundTripped);
+        Assert.False(roundTripped.CheckForUpdatesOnStartup);
+    }
 }

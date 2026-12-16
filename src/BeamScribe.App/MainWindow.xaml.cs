@@ -24,9 +24,22 @@ public partial class MainWindow : Window
         ViewModel.AttachCanvas(CanvasControl);
         CanvasControl.ShapeContextMenuRequested += OnCanvasShapeContextMenuRequested;
         ViewModel.Machine.ConsoleLines.CollectionChanged += OnConsoleLinesChanged;
-        Loaded += async (_, _) => await ViewModel.CheckForUpdatesInBackgroundAsync();
+        Loaded += OnWindowLoaded;
         StateChanged += OnWindowStateChanged;
         Closed += (_, _) => ViewModel.Dispose();
+    }
+
+    private async void OnWindowLoaded(object sender, RoutedEventArgs e)
+    {
+        Loaded -= OnWindowLoaded;
+        try
+        {
+            await ViewModel.CheckForUpdatesInBackgroundAsync();
+        }
+        catch
+        {
+            // Never crash startup on background update check errors
+        }
     }
 
     private void OnWindowStateChanged(object? sender, EventArgs e)

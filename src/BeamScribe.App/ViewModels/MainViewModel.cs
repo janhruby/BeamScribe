@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using System.Windows;
 using BeamScribe.App.Controls;
 using BeamScribe.App.Services;
 using BeamScribe.Core.Editing;
@@ -28,6 +30,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private LaserCanvasControl? _canvas;
     private List<ShapeItem> _clipboard = new();
+    private string? _availableUpdateVersion;
+    private string? _availableReleaseUrl;
 
     public UndoRedoManager UndoRedo { get; } = new();
     public SelectionState Selection { get; } = new();
@@ -47,13 +51,22 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool ShowGrid { get; set; }
     [ObservableProperty] public partial bool ShowToolpathOverlay { get; set; }
     [ObservableProperty] public partial bool AutoMapImportLayers { get; set; }
+    [ObservableProperty] public partial bool CheckForUpdatesOnStartup { get; set; }
+    [ObservableProperty] public partial bool IsUpdateBannerVisible { get; set; }
+    [ObservableProperty] public partial string UpdateBannerMessage { get; set; }
+    [ObservableProperty] public partial string UpdateBannerActionText { get; set; }
     [ObservableProperty] public partial double GridSpacingMm { get; set; }
     [ObservableProperty] public partial string CursorCoordsText { get; set; }
     [ObservableProperty] public partial string ZoomText { get; set; }
     [ObservableProperty] public partial string WindowTitle { get; set; }
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(CheckForUpdatesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ApplyBannerUpdateCommand))]
     public partial bool IsCheckingForUpdates { get; set; }
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CheckForUpdatesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ApplyBannerUpdateCommand))]
+    public partial bool IsDownloadingUpdate { get; set; }
 
     public string? CurrentProjectPath { get; private set; }
     public Array OriginModes => Enum.GetValues<OriginMode>();
@@ -81,6 +94,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         ShowGrid = Settings.ShowGrid;
         ShowToolpathOverlay = Settings.ShowToolpathOverlay;
         AutoMapImportLayers = Settings.AutoMapImportLayers;
+        CheckForUpdatesOnStartup = Settings.CheckForUpdatesOnStartup;
+        UpdateBannerMessage = string.Empty;
+        UpdateBannerActionText = string.Empty;
         GridSpacingMm = Settings.GridSpacingMm;
         ActiveTool = CanvasTool.Select;
         CursorCoordsText = "X: 0.00  Y: 0.00 mm";
@@ -187,6 +203,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
     partial void OnAutoMapImportLayersChanged(bool value)
     {
         Settings.AutoMapImportLayers = value;
+        _store.SaveSettings(Settings);
+    }
+
+    partial void OnCheckForUpdatesOnStartupChanged(bool value)
+    {
+        Settings.CheckForUpdatesOnStartup = value;
         _store.SaveSettings(Settings);
     }
 
@@ -593,7 +615,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _dialogs.ShowGCodePreview(job, ActiveMachine, Document.Layers, gcode);
     }
 
-    private bool CanCheckForUpdates() => !IsCheckingForUpdates;
+    private bool CanCheckForUpdates() => !IsCheckingForUpdates && !IsDownloadingUpdate;
+
+    private bool CanApplyBannerUpdate() => !IsDownloadingUpdate;
 
     [RelayCommand(CanExecute = nameof(CanCheckForUpdates))]
     private async Task CheckForUpdatesAsync()
@@ -624,33 +648,40 @@ public partial class MainViewModel : ObservableObject, IDisposable
                     break;
 
                 case AppUpdateStatus.UpdateAvailable:
-                    if (Machine.IsJobRunning || Machine.IsLaserFiring)
+                    if (!string.IsNullOrWhiteSpace(result.TargetVersion))
                     {
-                        _dialogs.ShowInfo(
-                            $"BeamScribe v{result.TargetVersion} is available.\n\nPlease stop the active laser job before installing the update.",
+                        ShowUpdateBanner(result.TargetVersion, result.ReleaseUrl);
+                    }
+
+                    if (_updateService.IsInstalled)
+                    {
+                        if (Machine.IsJobRunning || Machine.IsLaserFiring)
+                        {
+                            _dialogs.ShowInfo(
+                                $"BeamScribe v{result.TargetVersion} is available.\n\nPlease stop the active laser job before installing the update.",
+                                "Update Available");
+                            return;
+                        }
+
+                        bool confirmed = _dialogs.ConfirmInfo(
+                            $"BeamScribe v{result.TargetVersion} is available (current: v{_updateService.CurrentVersion}).\n\nDownload and restart BeamScribe now to install?",
                             "Update Available");
-                        return;
-                    }
+                        if (!confirmed)
+                        {
+                            return;
+                        }
 
-                    bool confirmed = _dialogs.ConfirmInfo(
-                        $"BeamScribe v{result.TargetVersion} is available (current: v{_updateService.CurrentVersion}).\n\nDownload and restart BeamScribe now to install?",
-                        "Update Available");
-                    if (!confirmed)
-                    {
-                        return;
+                        await DownloadAndInstallUpdateAsync(result.TargetVersion);
                     }
-
-                    Machine.AppendConsole($"[INFO] Downloading BeamScribe v{result.TargetVersion}...");
-                    try
+                    else
                     {
-                        await _updateService.DownloadAndApplyUpdateAsync();
-                    }
-                    catch (Exception ex)
-                    {
-                        Machine.AppendConsole($"[WARN] Update download/install failed: {ex.Message}");
-                        _dialogs.ShowError(
-                            $"Failed to download or install update:\n{ex.Message}",
-                            "Update Failed");
+                        bool openRelease = _dialogs.ConfirmInfo(
+                            $"BeamScribe v{result.TargetVersion} is available (current: v{_updateService.CurrentVersion}).\n\nOpen the GitHub Releases page to download it?",
+                            "Update Available");
+                        if (openRelease)
+                        {
+                            OpenExternalUrl(result.ReleaseUrl ?? $"{_updateService.RepositoryUrl.TrimEnd('/')}/releases/latest");
+                        }
                     }
                     break;
             }
@@ -663,16 +694,108 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public async Task CheckForUpdatesInBackgroundAsync()
     {
-        if (!_updateService.IsInstalled)
+        if (!CheckForUpdatesOnStartup || IsCheckingForUpdates || IsDownloadingUpdate)
         {
             return;
         }
 
-        var result = await _updateService.CheckForUpdatesAsync();
-        if (result.Status == AppUpdateStatus.UpdateAvailable)
+        IsCheckingForUpdates = true;
+        try
         {
-            Machine.AppendConsole(
-                $"[INFO] Update available: BeamScribe v{result.TargetVersion} (Help -> Check for Updates...)");
+            var result = await _updateService.CheckForUpdatesAsync();
+            if (result.Status == AppUpdateStatus.UpdateAvailable &&
+                !string.IsNullOrWhiteSpace(result.TargetVersion))
+            {
+                ShowUpdateBanner(result.TargetVersion, result.ReleaseUrl);
+                Machine.AppendConsole($"[INFO] Update available: BeamScribe v{result.TargetVersion}");
+            }
+        }
+        catch
+        {
+            // Startup check should fail silently when offline or unreachable
+        }
+        finally
+        {
+            IsCheckingForUpdates = false;
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanApplyBannerUpdate))]
+    private async Task ApplyBannerUpdateAsync()
+    {
+        if (_updateService.IsInstalled)
+        {
+            if (Machine.IsJobRunning || Machine.IsLaserFiring)
+            {
+                _dialogs.ShowInfo(
+                    $"BeamScribe v{_availableUpdateVersion} is available.\n\nPlease stop the active laser job before installing the update.",
+                    "Update Available");
+                return;
+            }
+
+            await DownloadAndInstallUpdateAsync(_availableUpdateVersion);
+            return;
+        }
+
+        OpenExternalUrl(_availableReleaseUrl ?? $"{_updateService.RepositoryUrl.TrimEnd('/')}/releases/latest");
+    }
+
+    [RelayCommand]
+    private void DismissUpdateBanner() => IsUpdateBannerVisible = false;
+
+    private void ShowUpdateBanner(string targetVersion, string? releaseUrl)
+    {
+        _availableUpdateVersion = targetVersion;
+        _availableReleaseUrl = releaseUrl;
+        UpdateBannerMessage = $"BeamScribe v{targetVersion} is available (current: v{_updateService.CurrentVersion}).";
+        UpdateBannerActionText = _updateService.IsInstalled ? "Update & Restart" : "Download Release";
+        IsUpdateBannerVisible = true;
+    }
+
+    private async Task DownloadAndInstallUpdateAsync(string? targetVersion)
+    {
+        IsDownloadingUpdate = true;
+        UpdateBannerActionText = "Downloading...";
+        Machine.AppendConsole($"[INFO] Downloading BeamScribe v{targetVersion}...");
+        try
+        {
+            await _updateService.DownloadAndApplyUpdateAsync(pct =>
+                Application.Current?.Dispatcher.BeginInvoke(() =>
+                    UpdateBannerActionText = $"Downloading {pct}%..."));
+        }
+        catch (Exception ex)
+        {
+            UpdateBannerActionText = "Update & Restart";
+            Machine.AppendConsole($"[WARN] Update download/install failed: {ex.Message}");
+            _dialogs.ShowError(
+                $"Failed to download or install update:\n{ex.Message}",
+                "Update Failed");
+        }
+        finally
+        {
+            IsDownloadingUpdate = false;
+        }
+    }
+
+    private void OpenExternalUrl(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+        {
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(uri.AbsoluteUri)
+            {
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            Machine.AppendConsole($"[WARN] Could not open release page: {ex.Message}");
+            _dialogs.ShowError($"Could not open link:\n{ex.Message}", "Open Link");
         }
     }
 
