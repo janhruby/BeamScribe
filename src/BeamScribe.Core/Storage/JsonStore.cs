@@ -144,7 +144,16 @@ public sealed class JsonStore
             FrameSpeedMmPerMin = 3000,
             FirePowerPercent = 1.5,
             DefaultOverscanMm = 2.5,
-            CurveToleranceMm = 0.05
+            CurveToleranceMm = 0.05,
+            StreamingMode = GrblStreamingMode.Synchronous,
+            RxBufferSizeBytes = 64,
+            StatusPollIntervalMs = 250,
+            PollStatusDuringJob = true,
+            DtrEnable = true,
+            RtsEnable = true,
+            UseCrLfLineEndings = false,
+            CommandAckTimeoutSeconds = 60,
+            UseCompactGCode = true
         }
     };
 

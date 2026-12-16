@@ -578,6 +578,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         var profile = _dialogs.ShowMachineSettingsDialog(_store, ActiveMachine.Id);
         if (profile == null) return;
         ActiveMachine = profile;
+        Machine.ApplyMachineProfile(ActiveMachine);
         Settings.SelectedMachineProfileId = ActiveMachine.Id;
         _store.SaveSettings(Settings);
         RefreshCanvas();

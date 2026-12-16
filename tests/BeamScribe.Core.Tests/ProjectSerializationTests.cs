@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using BeamScribe.Core.Geometry;
 using BeamScribe.Core.Models;
 using BeamScribe.Core.Storage;
@@ -112,5 +114,56 @@ public class ProjectSerializationTests
             if (Directory.Exists(tempDir))
                 Directory.Delete(tempDir, recursive: true);
         }
+    }
+
+    [Fact]
+    public void MachineProfile_SerializesGrblCommunicationOptions_AndLegacyJsonUsesSafeDefaults()
+    {
+        var options = new JsonSerializerOptions
+        {
+            Converters = { new JsonStringEnumConverter() }
+        };
+
+        var profile = new MachineProfile
+        {
+            Name = "Custom GRBL",
+            StreamingMode = GrblStreamingMode.Buffered,
+            RxBufferSizeBytes = 96,
+            StatusPollIntervalMs = 400,
+            PollStatusDuringJob = false,
+            DtrEnable = false,
+            RtsEnable = false,
+            UseCrLfLineEndings = true,
+            CommandAckTimeoutSeconds = 30,
+            UseCompactGCode = false
+        };
+
+        string json = JsonSerializer.Serialize(profile, options);
+        var roundTripped = JsonSerializer.Deserialize<MachineProfile>(json, options);
+
+        Assert.NotNull(roundTripped);
+        Assert.Equal(GrblStreamingMode.Buffered, roundTripped.StreamingMode);
+        Assert.Equal(96, roundTripped.RxBufferSizeBytes);
+        Assert.Equal(400, roundTripped.StatusPollIntervalMs);
+        Assert.False(roundTripped.PollStatusDuringJob);
+        Assert.False(roundTripped.DtrEnable);
+        Assert.False(roundTripped.RtsEnable);
+        Assert.True(roundTripped.UseCrLfLineEndings);
+        Assert.Equal(30, roundTripped.CommandAckTimeoutSeconds);
+        Assert.False(roundTripped.UseCompactGCode);
+
+        const string legacyJson = """{"Name":"Legacy","WorkAreaWidthMm":300,"WorkAreaHeightMm":300}""";
+        var legacy = JsonSerializer.Deserialize<MachineProfile>(legacyJson, options);
+
+        Assert.NotNull(legacy);
+        Assert.Equal(GrblStreamingMode.Synchronous, legacy.StreamingMode);
+        Assert.Equal(64, legacy.RxBufferSizeBytes);
+        Assert.Equal(250, legacy.StatusPollIntervalMs);
+        Assert.True(legacy.PollStatusDuringJob);
+        Assert.True(legacy.DtrEnable);
+        Assert.True(legacy.RtsEnable);
+        Assert.False(legacy.UseCrLfLineEndings);
+        Assert.Equal(60, legacy.CommandAckTimeoutSeconds);
+        Assert.True(legacy.UseCompactGCode);
     }
 }

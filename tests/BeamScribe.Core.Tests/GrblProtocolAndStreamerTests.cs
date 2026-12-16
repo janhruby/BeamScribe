@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using BeamScribe.Core.Geometry;
 using BeamScribe.Core.Grbl;
@@ -131,5 +132,203 @@ public class GrblProtocolAndStreamerTests
 
         Assert.DoesNotContain(lines, l => l.Contains('\r') || l.Contains('\n'));
         Assert.DoesNotContain(lines, l => l.Trim() == "M3 S1000");
+    }
+
+    [Fact]
+    public async Task StreamJob_SynchronousMode_KeepsAtMostOneLineInFlight()
+    {
+        using var grbl = new GrblController(simSpeedMultiplier: 20.0);
+        await grbl.ConnectAsync(
+            SerialGrblTransport.VirtualPortName,
+            115200,
+            new GrblConnectionOptions(StreamingMode: GrblStreamingMode.Synchronous));
+
+        var lines = new List<string> { "G21", "G90", "M4 S0" };
+        for (int i = 0; i < 30; i++)
+        {
+            lines.Add($"G1 X{i * 2.0:0.00} Y{(i % 2) * 5:0.00} F3000 S500");
+        }
+        lines.Add("M5");
+
+        await grbl.StreamJobAsync(lines);
+
+        Assert.Equal(1, grbl.PeakInFlightLines);
+        Assert.Equal(0, grbl.CurrentRxBufferBytes);
+        await grbl.DisconnectAsync();
+    }
+
+    [Fact]
+    public async Task StreamJob_BufferedMode_RespectsConfiguredRxBufferSize()
+    {
+        using var grbl = new GrblController(simSpeedMultiplier: 20.0);
+        await grbl.ConnectAsync(
+            SerialGrblTransport.VirtualPortName,
+            115200,
+            new GrblConnectionOptions(StreamingMode: GrblStreamingMode.Buffered, RxBufferSizeBytes: 64));
+
+        var lines = new List<string> { "G21", "G90", "M4 S0" };
+        for (int i = 0; i < 40; i++)
+        {
+            lines.Add($"G1 X{i * 2.5:0.00} Y{(i % 2) * 10:0.00} F3000 S500");
+        }
+        lines.Add("M5");
+
+        await grbl.StreamJobAsync(lines);
+
+        Assert.InRange(grbl.PeakRxBufferBytes, 1, 64);
+        Assert.Equal(0, grbl.CurrentRxBufferBytes);
+        await grbl.DisconnectAsync();
+    }
+
+    [Fact]
+    public async Task StreamJob_DetectsUnexpectedControllerResetDuringJob()
+    {
+        var fake = new FakeGrblTransport();
+        int sent = 0;
+        fake.OnSendLine = _ =>
+        {
+            sent++;
+            if (sent == 1)
+            {
+                fake.EmitLine("ok");
+            }
+            else if (sent == 2)
+            {
+                fake.EmitLine("Grbl 1.1h ['$' for help]");
+            }
+        };
+
+        using var grbl = new GrblController(transportFactory: _ => fake);
+        await grbl.ConnectAsync("COM1", 115200, new GrblConnectionOptions(StreamingMode: GrblStreamingMode.Synchronous, StatusPollIntervalMs: 0));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            grbl.StreamJobAsync(new[] { "G21", "G90", "G0 X10 Y10" }));
+
+        Assert.Contains("reset", ex.Message, StringComparison.OrdinalIgnoreCase);
+        await grbl.DisconnectAsync();
+    }
+
+    [Fact]
+    public async Task StreamJob_WakesAndFailsOnTransportError()
+    {
+        var fake = new FakeGrblTransport();
+        fake.OnSendLine = _ => fake.EmitError("Serial read error: Port disconnected");
+
+        using var grbl = new GrblController(transportFactory: _ => fake);
+        await grbl.ConnectAsync("COM1", 115200, new GrblConnectionOptions(StreamingMode: GrblStreamingMode.Synchronous, StatusPollIntervalMs: 0));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            grbl.StreamJobAsync(new[] { "G21", "G90" }));
+
+        Assert.Contains("Port disconnected", ex.Message);
+        await grbl.DisconnectAsync();
+    }
+
+    [Fact]
+    public async Task StreamJob_HandlesPaddedAndStatusInterleavedOk()
+    {
+        var fake = new FakeGrblTransport();
+        int idx = 0;
+        fake.OnSendLine = _ =>
+        {
+            idx++;
+            if (idx == 1)
+            {
+                fake.EmitLine("ok ");
+            }
+            else if (idx == 2)
+            {
+                fake.EmitLine("<Run|MPos:1.000,2.000,0.000|FS:1000,500>ok");
+            }
+            else
+            {
+                fake.EmitLine("ok<Idle|MPos:1.000,2.000,0.000|FS:0,0>");
+            }
+        };
+
+        using var grbl = new GrblController(transportFactory: _ => fake);
+        await grbl.ConnectAsync("COM1", 115200, new GrblConnectionOptions(StreamingMode: GrblStreamingMode.Synchronous, StatusPollIntervalMs: 0));
+
+        await grbl.StreamJobAsync(new[] { "G21", "G1 X1 Y2 F1000 S500", "M5" });
+
+        Assert.Equal(0, grbl.CurrentRxBufferBytes);
+        Assert.Equal(GrblState.Idle, grbl.CurrentStatus.State);
+        await grbl.DisconnectAsync();
+    }
+
+    [Fact]
+    public async Task StreamJob_RespectsPollStatusDuringJobFalse()
+    {
+        var fake = new FakeGrblTransport();
+        int pollsDuringJob = 0;
+        bool inJob = false;
+        fake.OnRealtimeByte = b =>
+        {
+            if (b == (byte)'?' && inJob)
+            {
+                Interlocked.Increment(ref pollsDuringJob);
+            }
+        };
+        fake.OnSendLine = _ =>
+        {
+            Task.Run(async () =>
+            {
+                await Task.Delay(30);
+                fake.EmitLine("ok");
+            });
+        };
+
+        using var grbl = new GrblController(transportFactory: _ => fake);
+        await grbl.ConnectAsync(
+            "COM1",
+            115200,
+            new GrblConnectionOptions(
+                StreamingMode: GrblStreamingMode.Synchronous,
+                StatusPollIntervalMs: 100,
+                PollStatusDuringJob: false));
+
+        inJob = true;
+        await grbl.StreamJobAsync(new[] { "G21", "G90", "G0 X10 Y10", "G1 X20 Y20 F1000 S500", "M5" });
+        inJob = false;
+
+        Assert.Equal(0, pollsDuringJob);
+        await grbl.DisconnectAsync();
+    }
+
+    private sealed class FakeGrblTransport : IGrblTransport
+    {
+        public bool IsConnected { get; private set; }
+        public string PortName { get; private set; } = string.Empty;
+        public Action<string>? OnSendLine { get; set; }
+        public Action<byte>? OnRealtimeByte { get; set; }
+
+        public event Action<string>? LineReceived;
+        public event Action<string>? ErrorOccurred;
+
+        public Task ConnectAsync(string port, int baudRate, CancellationToken ct = default)
+        {
+            IsConnected = true;
+            PortName = port;
+            return Task.CompletedTask;
+        }
+
+        public Task DisconnectAsync()
+        {
+            IsConnected = false;
+            return Task.CompletedTask;
+        }
+
+        public Task SendLineAsync(string line, CancellationToken ct = default)
+        {
+            OnSendLine?.Invoke(line);
+            return Task.CompletedTask;
+        }
+
+        public void SendRealtimeByte(byte value) => OnRealtimeByte?.Invoke(value);
+
+        public void EmitLine(string line) => LineReceived?.Invoke(line);
+        public void EmitError(string error) => ErrorOccurred?.Invoke(error);
+
+        public void Dispose() => IsConnected = false;
     }
 }

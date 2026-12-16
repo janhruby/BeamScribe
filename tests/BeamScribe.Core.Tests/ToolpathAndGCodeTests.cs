@@ -65,19 +65,22 @@ public class ToolpathAndGCodeTests
         var job = new ToolpathGenerator().Generate(doc, machine);
         var gcode = GCodeEmitter.Emit(job, machine, OriginMode.CurrentPosition, AnchorPoint.BottomLeft);
 
-        Assert.Contains("G91 ; Relative positioning from current laser head", gcode);
+        Assert.Contains("G91", gcode);
         Assert.Contains("M4 S0", gcode);
 
-        // Sum all G0/G1 X and Y deltas in G91 block; net displacement with ReturnToOriginOnFinish must be 0
+        // Sum all G0/G1/modal X and Y deltas in G91 block; net displacement with ReturnToOriginOnFinish must be 0
         double sumX = 0, sumY = 0;
         bool inRel = false;
+        string? firstMotionLine = null;
         foreach (var line in gcode)
         {
-            if (line.StartsWith("G91")) { inRel = true; continue; }
-            if (line.StartsWith("G90")) { inRel = false; continue; }
+            if (line.StartsWith(';')) continue;
+            if (line == "G91") { inRel = true; continue; }
+            if (line == "G90") { inRel = false; continue; }
             if (!inRel) continue;
-            if (!line.StartsWith("G0") && !line.StartsWith("G1")) continue;
+            if (!line.StartsWith("G0") && !line.StartsWith("G1") && !line.StartsWith('X') && !line.StartsWith('Y')) continue;
 
+            firstMotionLine ??= line;
             foreach (var token in line.Split(' '))
             {
                 if (token.StartsWith('X')) sumX += double.Parse(token[1..], CultureInfo.InvariantCulture);
@@ -85,8 +88,75 @@ public class ToolpathAndGCodeTests
             }
         }
 
+        Assert.NotNull(firstMotionLine);
+        Assert.DoesNotContain("X-100", firstMotionLine);
+        Assert.DoesNotContain("Y-150", firstMotionLine);
         Assert.InRange(sumX, -0.002, 0.002);
         Assert.InRange(sumY, -0.002, 0.002);
+    }
+
+    [Fact]
+    public void GCodeEmitter_CompactMode_UsesModalG1NoBareS0AndNoRedundantOriginRapid()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var cutLayer = doc.Layers[0];
+        doc.Shapes.Add(new EllipseShape
+        {
+            LayerId = cutLayer.Id,
+            LocalWidth = 30,
+            LocalHeight = 20,
+            Transform = Matrix2D.CreateTranslation(20, 20)
+        });
+        doc.Shapes.Add(new RectangleShape
+        {
+            LayerId = cutLayer.Id,
+            LocalWidth = 15,
+            LocalHeight = 10,
+            Transform = Matrix2D.CreateTranslation(70, 20)
+        });
+
+        var machine = new MachineProfile
+        {
+            UseCompactGCode = true,
+            ReturnToOriginOnFinish = true,
+            LaserCommandMode = LaserCommandMode.M4Dynamic
+        };
+        var job = new ToolpathGenerator().Generate(doc, machine);
+        var gcode = GCodeEmitter.Emit(job, machine, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+
+        Assert.DoesNotContain(gcode, l => l.Trim() == "S0");
+        Assert.DoesNotContain(gcode, l => !l.StartsWith(';') && l.Contains(';'));
+        Assert.Contains(gcode, l => l.StartsWith('X'));
+
+        int g90Index = gcode.IndexOf("G90");
+        Assert.True(g90Index >= 0 && g90Index + 1 < gcode.Count);
+        Assert.NotEqual("G0 X0 Y0", gcode[g90Index + 1]);
+
+        int m5Index = gcode.LastIndexOf("M5");
+        Assert.True(m5Index > 0);
+        Assert.Equal("G1 S0", gcode[m5Index - 1]);
+    }
+
+    [Fact]
+    public void GCodeEmitter_UserOriginMode_DoesNotRapidNegativeToOrigin()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var cutLayer = doc.Layers[0];
+        doc.Shapes.Add(new RectangleShape
+        {
+            LayerId = cutLayer.Id,
+            LocalWidth = 30,
+            LocalHeight = 20,
+            Transform = Matrix2D.CreateTranslation(100, 150)
+        });
+
+        var machine = new MachineProfile { ReturnToOriginOnFinish = true };
+        var job = new ToolpathGenerator().Generate(doc, machine);
+        var gcode = GCodeEmitter.Emit(job, machine, OriginMode.UserOrigin, AnchorPoint.BottomLeft);
+
+        var rapidLines = gcode.Where(l => l.StartsWith("G0 ")).ToList();
+        Assert.NotEmpty(rapidLines);
+        Assert.DoesNotContain(rapidLines, l => l.Contains("X-") || l.Contains("Y-"));
     }
 
     [Fact]

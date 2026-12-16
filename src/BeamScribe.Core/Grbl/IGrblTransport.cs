@@ -13,6 +13,8 @@ public interface IGrblTransport : IDisposable
     event Action<string>? ErrorOccurred;
 
     Task ConnectAsync(string port, int baudRate, CancellationToken ct = default);
+    Task ConnectAsync(string port, int baudRate, GrblConnectionOptions? options, CancellationToken ct = default)
+        => ConnectAsync(port, baudRate, ct);
     Task DisconnectAsync();
     Task SendLineAsync(string line, CancellationToken ct = default);
     void SendRealtimeByte(byte value);

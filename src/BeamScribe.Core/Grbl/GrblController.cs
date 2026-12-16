@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Threading;
@@ -19,17 +20,20 @@ public sealed class GrblController : IDisposable
 
     private IGrblTransport? _transport;
     private Timer? _pollTimer;
+    private GrblConnectionOptions _options = new();
     private int _rxBufferUsed;
     private TaskCompletionSource<bool>? _ackSignal;
     private CancellationTokenSource? _jobCts;
     private string? _lastStreamError;
-    private bool _isStreaming;
+    private volatile bool _isStreaming;
     private volatile bool _disposed;
 
     public bool IsConnected => _transport is { IsConnected: true };
     public bool IsStreaming => _isStreaming;
+    public GrblConnectionOptions ActiveOptions => _options;
     public int CurrentRxBufferBytes { get { lock (_streamLock) return _rxBufferUsed; } }
     public int PeakRxBufferBytes { get; private set; }
+    public int PeakInFlightLines { get; private set; }
 
     public GrblStatus CurrentStatus { get; private set; } = new(
         GrblState.Disconnected, default, default, default, 0, 0);
@@ -46,31 +50,70 @@ public sealed class GrblController : IDisposable
                 : new SerialGrblTransport());
     }
 
-    public async Task ConnectAsync(string port, int baudRate, CancellationToken ct = default)
+    public Task ConnectAsync(string port, int baudRate, CancellationToken ct = default)
+        => ConnectAsync(port, baudRate, options: null, ct);
+
+    public async Task ConnectAsync(
+        string port,
+        int baudRate,
+        GrblConnectionOptions? options,
+        CancellationToken ct = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         await DisconnectAsync().ConfigureAwait(false);
 
+        _options = NormalizeOptions(options ?? new GrblConnectionOptions());
         IGrblTransport transport = _transportFactory(port);
 
         transport.LineReceived += OnTransportLineReceived;
         transport.ErrorOccurred += OnTransportError;
 
         _transport = transport;
-        await transport.ConnectAsync(port, baudRate, ct).ConfigureAwait(false);
+        await transport.ConnectAsync(port, baudRate, _options, ct).ConfigureAwait(false);
 
         CurrentStatus = CurrentStatus with { State = GrblState.Idle };
         StatusUpdated?.Invoke(CurrentStatus);
-        Log(LogDirection.System, $"Connected to {port} @ {baudRate} baud.");
+        Log(LogDirection.System, $"Connected to {port} @ {baudRate} baud ({_options.StreamingMode}, RX {_options.RxBufferSizeBytes} B).");
 
+        ConfigurePollTimer();
+    }
+
+    public void UpdateOptions(GrblConnectionOptions options)
+    {
+        _options = NormalizeOptions(options);
+        if (IsConnected && !_disposed)
+        {
+            ConfigurePollTimer();
+        }
+    }
+
+    private void ConfigurePollTimer()
+    {
+        _pollTimer?.Dispose();
+        _pollTimer = null;
+
+        if (_disposed || _options.StatusPollIntervalMs <= 0)
+        {
+            return;
+        }
+
+        int interval = _options.StatusPollIntervalMs;
         _pollTimer = new Timer(_ =>
         {
             if (_disposed) return;
+            if (_isStreaming && !_options.PollStatusDuringJob) return;
             var t = _transport;
             if (t is not { IsConnected: true }) return;
             try { t.SendRealtimeByte((byte)'?'); } catch { }
-        }, null, dueTime: 200, period: 200);
+        }, null, dueTime: interval, period: interval);
     }
+
+    private static GrblConnectionOptions NormalizeOptions(GrblConnectionOptions options) => options with
+    {
+        RxBufferSizeBytes = Math.Clamp(options.RxBufferSizeBytes, 32, MaxRxBufferBytes),
+        StatusPollIntervalMs = options.StatusPollIntervalMs <= 0 ? 0 : Math.Clamp(options.StatusPollIntervalMs, 100, 5000),
+        CommandAckTimeoutSeconds = options.CommandAckTimeoutSeconds <= 0 ? 0 : Math.Clamp(options.CommandAckTimeoutSeconds, 5, 600)
+    };
 
     public async Task DisconnectAsync()
     {
@@ -180,7 +223,7 @@ public sealed class GrblController : IDisposable
     }
 
     /// <summary>
-    /// Streams G-code lines using GRBL's 127-byte character-counting protocol.
+    /// Streams G-code lines using either Synchronous (ok-per-line) or Buffered character-counting protocol.
     /// </summary>
     public async Task StreamJobAsync(
         IReadOnlyList<string> rawLines,
@@ -208,11 +251,18 @@ public sealed class GrblController : IDisposable
 
         if (lines.Count == 0) return;
 
+        var opts = _options;
+        int eolBytes = opts.UseCrLfLineEndings ? 2 : 1;
+        int rxLimit = opts.StreamingMode == GrblStreamingMode.Buffered
+            ? Math.Clamp(opts.RxBufferSizeBytes, 32, MaxRxBufferBytes)
+            : MaxRxBufferBytes;
+
         _jobCts = CancellationTokenSource.CreateLinkedTokenSource(externalCt);
         var ct = _jobCts.Token;
         _isStreaming = true;
         _lastStreamError = null;
         PeakRxBufferBytes = 0;
+        PeakInFlightLines = 0;
 
         lock (_streamLock)
         {
@@ -234,60 +284,51 @@ public sealed class GrblController : IDisposable
                     throw new InvalidOperationException(_lastStreamError);
                 }
 
-                int byteLen = Encoding.ASCII.GetByteCount(line) + 1; // + '\n'
-                if (byteLen > MaxRxBufferBytes)
+                int byteLen = Encoding.ASCII.GetByteCount(line) + eolBytes;
+                if (byteLen > rxLimit)
                 {
-                    throw new InvalidOperationException($"G-code line exceeds 127-byte GRBL buffer: {line}");
+                    throw new InvalidOperationException(
+                        $"G-code line ({byteLen} bytes) exceeds configured RX buffer ({rxLimit} bytes): {line}");
                 }
 
-                // Wait until RX buffer has room for this line
-                while (true)
+                if (opts.StreamingMode == GrblStreamingMode.Buffered)
                 {
-                    ct.ThrowIfCancellationRequested();
-                    if (_lastStreamError != null)
-                    {
-                        throw new InvalidOperationException(_lastStreamError);
-                    }
+                    await WaitUntilAsync(
+                        () => _rxBufferUsed + byteLen <= rxLimit,
+                        opts.CommandAckTimeoutSeconds,
+                        opts.StreamingMode,
+                        ct).ConfigureAwait(false);
+                }
 
-                    Task waitTask;
-                    lock (_streamLock)
-                    {
-                        if (_rxBufferUsed + byteLen <= MaxRxBufferBytes)
-                        {
-                            _pendingLineBytes.Enqueue(byteLen);
-                            _rxBufferUsed += byteLen;
-                            if (_rxBufferUsed > PeakRxBufferBytes) PeakRxBufferBytes = _rxBufferUsed;
-                            break;
-                        }
-                        waitTask = _ackSignal!.Task;
-                    }
-
-                    await waitTask.WaitAsync(ct).ConfigureAwait(false);
+                lock (_streamLock)
+                {
+                    _pendingLineBytes.Enqueue(byteLen);
+                    _rxBufferUsed += byteLen;
+                    if (_rxBufferUsed > PeakRxBufferBytes) PeakRxBufferBytes = _rxBufferUsed;
+                    if (_pendingLineBytes.Count > PeakInFlightLines) PeakInFlightLines = _pendingLineBytes.Count;
                 }
 
                 Log(LogDirection.Tx, line);
                 await transport.SendLineAsync(line, ct).ConfigureAwait(false);
                 sentCount++;
                 progress?.Report(new JobProgress(sentCount, total, sentCount * 100.0 / total));
+
+                if (opts.StreamingMode == GrblStreamingMode.Synchronous)
+                {
+                    await WaitUntilAsync(
+                        () => _pendingLineBytes.Count == 0,
+                        opts.CommandAckTimeoutSeconds,
+                        opts.StreamingMode,
+                        ct).ConfigureAwait(false);
+                }
             }
 
             // Wait for remaining queued lines to be acknowledged
-            while (true)
-            {
-                ct.ThrowIfCancellationRequested();
-                if (_lastStreamError != null)
-                {
-                    throw new InvalidOperationException(_lastStreamError);
-                }
-
-                Task waitTask;
-                lock (_streamLock)
-                {
-                    if (_pendingLineBytes.Count == 0) break;
-                    waitTask = _ackSignal!.Task;
-                }
-                await waitTask.WaitAsync(ct).ConfigureAwait(false);
-            }
+            await WaitUntilAsync(
+                () => _pendingLineBytes.Count == 0,
+                opts.CommandAckTimeoutSeconds,
+                opts.StreamingMode,
+                ct).ConfigureAwait(false);
 
             progress?.Report(new JobProgress(total, total, 100.0));
         }
@@ -299,27 +340,130 @@ public sealed class GrblController : IDisposable
         }
     }
 
+    private async Task WaitUntilAsync(
+        Func<bool> condition,
+        int timeoutSeconds,
+        GrblStreamingMode mode,
+        CancellationToken ct)
+    {
+        var sw = Stopwatch.StartNew();
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (_lastStreamError != null)
+            {
+                throw new InvalidOperationException(_lastStreamError);
+            }
+
+            Task waitTask;
+            lock (_streamLock)
+            {
+                if (condition()) return;
+                waitTask = _ackSignal!.Task;
+            }
+
+            if (timeoutSeconds <= 0)
+            {
+                await waitTask.WaitAsync(ct).ConfigureAwait(false);
+                continue;
+            }
+
+            if (CurrentStatus.State is GrblState.Hold or GrblState.Door)
+            {
+                sw.Restart();
+            }
+
+            int remainingMs = (int)Math.Max(1, timeoutSeconds * 1000L - sw.ElapsedMilliseconds);
+            int sliceMs = Math.Min(1000, remainingMs);
+            var delayTask = Task.Delay(sliceMs, ct);
+            var completed = await Task.WhenAny(waitTask, delayTask).ConfigureAwait(false);
+            if (completed == waitTask)
+            {
+                await waitTask.ConfigureAwait(false);
+                sw.Restart();
+                continue;
+            }
+
+            if (CurrentStatus.State is GrblState.Hold or GrblState.Door)
+            {
+                sw.Restart();
+                continue;
+            }
+
+            if (sw.Elapsed.TotalSeconds >= timeoutSeconds)
+            {
+                if (_transport is { IsConnected: true })
+                {
+                    try { await _transport.SendLineAsync("M5", CancellationToken.None).ConfigureAwait(false); } catch { }
+                }
+                throw new TimeoutException(
+                    $"Timed out after {timeoutSeconds}s waiting for GRBL 'ok' response ({mode} mode). Try Synchronous mode or check the serial connection.");
+            }
+        }
+    }
+
     private void OnTransportLineReceived(string line)
     {
-        if (_statusParser.TryParse(line, out var status))
+        string trimmed = line.Trim();
+        if (string.IsNullOrEmpty(trimmed)) return;
+
+        if (_statusParser.TryParse(trimmed, out var status))
         {
             CurrentStatus = status;
             StatusUpdated?.Invoke(status);
             return;
         }
 
-        Log(LogDirection.Rx, line);
+        if (trimmed.StartsWith('<'))
+        {
+            int end = trimmed.IndexOf('>');
+            if (end > 0 && _statusParser.TryParse(trimmed[..(end + 1)], out var splitStatus))
+            {
+                CurrentStatus = splitStatus;
+                StatusUpdated?.Invoke(splitStatus);
+                string rest = trimmed[(end + 1)..].Trim();
+                if (string.IsNullOrEmpty(rest)) return;
+                trimmed = rest;
+            }
+        }
+        else if (trimmed.StartsWith("ok", StringComparison.OrdinalIgnoreCase))
+        {
+            int angle = trimmed.IndexOf('<');
+            if (angle >= 2 && trimmed[..angle].Trim().Equals("ok", StringComparison.OrdinalIgnoreCase))
+            {
+                Log(LogDirection.Rx, "ok");
+                ReleaseOnePendingLine();
+                string rest = trimmed[angle..].Trim();
+                if (_statusParser.TryParse(rest, out var trailingStatus))
+                {
+                    CurrentStatus = trailingStatus;
+                    StatusUpdated?.Invoke(trailingStatus);
+                }
+                return;
+            }
+        }
 
-        if (line.Equals("ok", StringComparison.OrdinalIgnoreCase))
+        Log(LogDirection.Rx, trimmed);
+
+        if (trimmed.Equals("ok", StringComparison.OrdinalIgnoreCase))
         {
             ReleaseOnePendingLine();
             return;
         }
 
-        if (line.StartsWith("error:", StringComparison.OrdinalIgnoreCase) ||
-            line.StartsWith("ALARM:", StringComparison.OrdinalIgnoreCase))
+        if (_isStreaming && trimmed.StartsWith("Grbl ", StringComparison.OrdinalIgnoreCase))
         {
-            string described = GrblErrorCatalog.Describe(line);
+            _lastStreamError = $"Controller reset unexpectedly during job ({trimmed}).";
+            SignalStreamWakeup();
+            AlarmOrErrorReceived?.Invoke(_lastStreamError);
+            Log(LogDirection.System, _lastStreamError);
+            return;
+        }
+
+        if (trimmed.StartsWith("error:", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("ALARM:", StringComparison.OrdinalIgnoreCase))
+        {
+            string described = GrblErrorCatalog.Describe(trimmed);
             _lastStreamError = described;
             ReleaseOnePendingLine();
             AlarmOrErrorReceived?.Invoke(described);
@@ -342,9 +486,20 @@ public sealed class GrblController : IDisposable
         }
     }
 
+    private void SignalStreamWakeup()
+    {
+        lock (_streamLock)
+        {
+            var old = _ackSignal;
+            _ackSignal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            old?.TrySetResult(true);
+        }
+    }
+
     private void OnTransportError(string msg)
     {
         _lastStreamError = msg;
+        SignalStreamWakeup();
         Log(LogDirection.System, msg);
         AlarmOrErrorReceived?.Invoke(msg);
     }

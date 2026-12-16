@@ -3,8 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Machine Profiles &amp; GRBL Settings"
         Icon="/Assets/BeamScribe.ico"
-        Width="760" Height="550"
-        MinWidth="680" MinHeight="460"
+        Width="780" Height="640"
+        MinWidth="680" MinHeight="500"
         WindowStartupLocation="CenterOwner">
     <Grid Margin="12">
         <Grid.ColumnDefinitions>
@@ -64,6 +64,16 @@
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="175"/>
@@ -107,8 +117,46 @@
                         <TextBlock Grid.Row="10" Grid.Column="0" Text="Fire Focus Power (%):" Margin="0,0,8,6"/>
                         <TextBox Grid.Row="10" Grid.Column="1" Text="{Binding FirePowerPercent, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,0,6"/>
 
-                        <TextBlock Grid.Row="11" Grid.Column="0" Text="Curve Tolerance (mm):" Margin="0,0,8,0"/>
-                        <TextBox Grid.Row="11" Grid.Column="1" Text="{Binding CurveToleranceMm, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}"/>
+                        <TextBlock Grid.Row="11" Grid.Column="0" Text="Curve Tolerance (mm):" Margin="0,0,8,6"/>
+                        <TextBox Grid.Row="11" Grid.Column="1" Text="{Binding CurveToleranceMm, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,0,6"/>
+
+                        <Border Grid.Row="12" Grid.ColumnSpan="2" Height="1" Background="{StaticResource BorderBrushDark}" Margin="0,6,0,8"/>
+                        <TextBlock Grid.Row="13" Grid.ColumnSpan="2" Text="GRBL Communication &amp; G-Code"
+                                   Foreground="{StaticResource TextMutedBrush}" FontWeight="SemiBold" Margin="0,0,0,8"/>
+
+                        <TextBlock Grid.Row="14" Grid.Column="0" Text="Streaming Mode:" Margin="0,0,8,6"/>
+                        <ComboBox Grid.Row="14" Grid.Column="1" SelectedItem="{Binding StreamingMode}" Style="{StaticResource CompactComboBoxStyle}"
+                                  ItemsSource="{Binding DataContext.StreamingModes, RelativeSource={RelativeSource AncestorType=Window}}" Margin="0,0,0,6"
+                                  ToolTip="Synchronous waits for 'ok' after each line (safest, prevents RX buffer overflow). Buffered pipelines lines up to RX Buffer Size."/>
+
+                        <TextBlock Grid.Row="15" Grid.Column="0" Text="RX Buffer Size (bytes):" Margin="0,0,8,6"/>
+                        <TextBox Grid.Row="15" Grid.Column="1" Text="{Binding RxBufferSizeBytes, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,0,6"
+                                 ToolTip="Max in-flight serial bytes in Buffered mode (32-127). 64 is safest for USB-CDC / clone GRBL boards."/>
+
+                        <TextBlock Grid.Row="16" Grid.Column="0" Text="Status Poll Interval (ms):" Margin="0,0,8,6"/>
+                        <TextBox Grid.Row="16" Grid.Column="1" Text="{Binding StatusPollIntervalMs, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,0,6"
+                                 ToolTip="Interval for '?' status queries in milliseconds (100-5000, or 0 to disable)."/>
+
+                        <TextBlock Grid.Row="17" Grid.Column="0" Text="Command ACK Timeout (s):" Margin="0,0,8,6"/>
+                        <TextBox Grid.Row="17" Grid.Column="1" Text="{Binding CommandAckTimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,0,6"
+                                 ToolTip="Seconds to wait for GRBL 'ok' before aborting (5-600, or 0 to disable; paused during Feed Hold)."/>
+
+                        <CheckBox Grid.Row="18" Grid.Column="1" Content="Poll status (?) during active job" IsChecked="{Binding PollStatusDuringJob}" Margin="0,0,0,6"
+                                  ToolTip="Uncheck if your controller drops '?' polls or echoes extra bytes while streaming."/>
+
+                        <TextBlock Grid.Row="19" Grid.Column="0" Text="Serial Control Lines:" Margin="0,0,8,6"/>
+                        <StackPanel Grid.Row="19" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,6">
+                            <CheckBox Content="Enable DTR" IsChecked="{Binding DtrEnable}" Margin="0,0,16,0"
+                                      ToolTip="Takes effect on next serial connect."/>
+                            <CheckBox Content="Enable RTS" IsChecked="{Binding RtsEnable}"
+                                      ToolTip="Takes effect on next serial connect."/>
+                        </StackPanel>
+
+                        <CheckBox Grid.Row="20" Grid.Column="1" Content="Use CRLF (\r\n) line endings" IsChecked="{Binding UseCrLfLineEndings}" Margin="0,0,0,6"
+                                  ToolTip="Some serial bridges or firmwares expect CR+LF instead of LF. Takes effect on next connect."/>
+
+                        <CheckBox Grid.Row="21" Grid.Column="1" Content="Compact modal G-code (2 decimals, omit repeated G1)" IsChecked="{Binding UseCompactGCode}" Margin="0,0,0,0"
+                                  ToolTip="Produces shorter lines matching LightBurn/LaserGRBL style (recommended)."/>
                     </Grid>
                 </ScrollViewer>
             </Border>
