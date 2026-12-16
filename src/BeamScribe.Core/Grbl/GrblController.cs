@@ -231,6 +231,10 @@ public sealed class GrblController : IDisposable
         CancellationToken externalCt = default)
     {
         var transport = _transport ?? throw new InvalidOperationException("Not connected to GRBL.");
+        if (!transport.IsConnected)
+        {
+            throw new InvalidOperationException("Serial connection is no longer active. Please reconnect.");
+        }
         if (_isStreaming) throw new InvalidOperationException("Another job is already streaming.");
 
         // Filter comments/empty lines
