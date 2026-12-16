@@ -250,7 +250,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void OpenProject()
     {
-        string? path = _dialogs.OpenFile("BeamScribe Project (*.bsproj.json;*.ldproj.json)|*.bsproj.json;*.ldproj.json|JSON Files (*.json)|*.json");
+        string? path = _dialogs.OpenFile("BeamScribe Project (*.bsproj)|*.bsproj");
         if (path == null) return;
 
         try
@@ -294,7 +294,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void SaveProjectAs()
     {
-        string? path = _dialogs.SaveFile("BeamScribe Project (*.bsproj.json)|*.bsproj.json", ".bsproj.json", "project.bsproj.json");
+        string? path = _dialogs.SaveFile("BeamScribe Project (*.bsproj)|*.bsproj", ".bsproj", "project.bsproj");
         if (path == null) return;
         CurrentProjectPath = path;
         SaveProject();

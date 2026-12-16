@@ -32,7 +32,17 @@ public partial class LaserCanvasControl : UserControl
     public SelectionState Selection { get; private set; } = new();
     public Guid ActiveLayerId { get; set; }
 
-    public CanvasTool ActiveTool { get; set; } = CanvasTool.Select;
+    private CanvasTool _activeTool = CanvasTool.Select;
+    public CanvasTool ActiveTool
+    {
+        get => _activeTool;
+        set
+        {
+            if (_activeTool == value) return;
+            _activeTool = value;
+            UpdateCursorForIdleTool();
+        }
+    }
     public bool ShowGrid
     {
         get => _viewport.ShowGrid;
@@ -78,6 +88,7 @@ public partial class LaserCanvasControl : UserControl
     public event Action<double>? ZoomChanged;
     public event Action<Point2D>? TextToolRequested;
     public event Action<CanvasTool>? ToolCompleted;
+    public event Action<LaserCanvasControl>? ShapeContextMenuRequested;
 
     public LaserCanvasControl()
     {
@@ -131,12 +142,20 @@ public partial class LaserCanvasControl : UserControl
 
     private void OnControlKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Space) _spacePanDown = true;
+        if (e.Key == Key.Space && !_spacePanDown)
+        {
+            _spacePanDown = true;
+            if (_dragMode == DragMode.None) UpdateCursorForCurrentMouse();
+        }
     }
 
     private void OnControlKeyUp(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Space) _spacePanDown = false;
+        if (e.Key == Key.Space && _spacePanDown)
+        {
+            _spacePanDown = false;
+            if (_dragMode == DragMode.None) UpdateCursorForCurrentMouse();
+        }
     }
 
     private void OnCanvasMouseWheel(object sender, MouseWheelEventArgs e)
@@ -157,7 +176,30 @@ public partial class LaserCanvasControl : UserControl
             (e.ChangedButton == MouseButton.Left && (_spacePanDown || ActiveTool == CanvasTool.Pan)))
         {
             _dragMode = DragMode.Pan;
+            SkCanvas.Cursor = Cursors.SizeAll;
             SkCanvas.CaptureMouse();
+            return;
+        }
+
+        if (e.ChangedButton == MouseButton.Right)
+        {
+            var rightHit = HitTestShape(world);
+            if (rightHit != null)
+            {
+                if (!Selection.SelectedIds.Contains(rightHit.Id))
+                {
+                    Selection.SelectSingle(rightHit.Id);
+                    InvalidateCanvas();
+                }
+                e.Handled = true;
+                return;
+            }
+
+            var rightBounds = Selection.GetSelectionBounds(Document);
+            if (Selection.SelectedIds.Count > 1 && !rightBounds.IsEmpty && rightBounds.Contains(world))
+            {
+                e.Handled = true;
+            }
             return;
         }
 
@@ -174,6 +216,7 @@ public partial class LaserCanvasControl : UserControl
             _dragMode = DragMode.DrawShape;
             _dragStartWorld = _viewport.SnapIfEnabled(world);
             _dragCurrentWorld = _dragStartWorld;
+            SkCanvas.Cursor = Cursors.Cross;
             SkCanvas.CaptureMouse();
             InvalidateCanvas();
             return;
@@ -188,6 +231,7 @@ public partial class LaserCanvasControl : UserControl
                 BeginMutationDrag("Rotate", selBounds);
                 _dragMode = DragMode.RotateHandle;
                 _dragStartWorld = world;
+                SkCanvas.Cursor = Cursors.SizeAll;
                 SkCanvas.CaptureMouse();
                 return;
             }
@@ -199,23 +243,13 @@ public partial class LaserCanvasControl : UserControl
                 _dragMode = DragMode.ResizeHandle;
                 _activeHandleIndex = handleIdx;
                 _dragStartWorld = world;
+                SkCanvas.Cursor = GetResizeHandleCursor(handleIdx);
                 SkCanvas.CaptureMouse();
                 return;
             }
         }
 
-        double hitTolMm = Math.Max(1.5, 6.0 / _viewport.Zoom);
-        ShapeItem? hit = null;
-        for (int i = Document.Shapes.Count - 1; i >= 0; i--)
-        {
-            var s = Document.Shapes[i];
-            if (!s.IsVisible || !IsShapeLayerVisible(s)) continue;
-            if (s.HitTest(world, hitTolMm))
-            {
-                hit = s;
-                break;
-            }
-        }
+        ShapeItem? hit = HitTestShape(world);
 
         bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
         if (hit != null)
@@ -231,6 +265,7 @@ public partial class LaserCanvasControl : UserControl
                 _dragMode = DragMode.MoveShapes;
                 _dragStartWorld = world;
                 _dragCurrentWorld = world;
+                SkCanvas.Cursor = Cursors.SizeAll;
                 SkCanvas.CaptureMouse();
             }
             InvalidateCanvas();
@@ -251,7 +286,11 @@ public partial class LaserCanvasControl : UserControl
         var world = _viewport.ScreenToWorld(px);
         CursorMovedMm?.Invoke(world);
 
-        if (_dragMode == DragMode.None) return;
+        if (_dragMode == DragMode.None)
+        {
+            UpdateHoverCursor(px, world);
+            return;
+        }
 
         switch (_dragMode)
         {
@@ -376,7 +415,144 @@ public partial class LaserCanvasControl : UserControl
 
         _pendingUndoLabel = null;
         _undoPushedForDrag = false;
+        var upPx = e.GetPosition(SkCanvas);
+        UpdateHoverCursor(upPx, _viewport.ScreenToWorld(upPx));
         InvalidateCanvas();
+    }
+
+    private void OnCanvasMouseLeave(object sender, MouseEventArgs e)
+    {
+        if (_dragMode == DragMode.None)
+        {
+            SkCanvas.Cursor = Cursors.Arrow;
+        }
+    }
+
+    private void OnCanvasMouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_dragMode != DragMode.None) return;
+
+        var world = _viewport.ScreenToWorld(e.GetPosition(SkCanvas));
+        var hit = HitTestShape(world);
+        if (hit != null)
+        {
+            if (!Selection.SelectedIds.Contains(hit.Id))
+            {
+                Selection.SelectSingle(hit.Id);
+                InvalidateCanvas();
+            }
+            ShapeContextMenuRequested?.Invoke(this);
+            e.Handled = true;
+            return;
+        }
+
+        var selBounds = Selection.GetSelectionBounds(Document);
+        if (Selection.SelectedIds.Count > 1 && !selBounds.IsEmpty && selBounds.Contains(world))
+        {
+            ShapeContextMenuRequested?.Invoke(this);
+            e.Handled = true;
+        }
+    }
+
+    private ShapeItem? HitTestShape(Point2D world)
+    {
+        double hitTolMm = Math.Max(1.5, 6.0 / _viewport.Zoom);
+        for (int i = Document.Shapes.Count - 1; i >= 0; i--)
+        {
+            var s = Document.Shapes[i];
+            if (!s.IsVisible || !IsShapeLayerVisible(s)) continue;
+            if (s.HitTest(world, hitTolMm))
+            {
+                return s;
+            }
+        }
+        return null;
+    }
+
+    private static Cursor GetResizeHandleCursor(int handleIndex) => handleIndex switch
+    {
+        0 or 7 => Cursors.SizeNESW,
+        2 or 5 => Cursors.SizeNWSE,
+        1 or 6 => Cursors.SizeNS,
+        3 or 4 => Cursors.SizeWE,
+        _ => Cursors.Arrow
+    };
+
+    private void UpdateCursorForIdleTool()
+    {
+        if (_dragMode != DragMode.None) return;
+        if (IsMouseOver)
+        {
+            UpdateCursorForCurrentMouse();
+        }
+        else
+        {
+            SkCanvas.Cursor = _spacePanDown || ActiveTool == CanvasTool.Pan
+                ? Cursors.SizeAll
+                : ActiveTool is CanvasTool.Line or CanvasTool.Rectangle or CanvasTool.RoundedRectangle or CanvasTool.Ellipse or CanvasTool.Text
+                    ? Cursors.Cross
+                    : Cursors.Arrow;
+        }
+    }
+
+    private void UpdateCursorForCurrentMouse()
+    {
+        var px = Mouse.GetPosition(SkCanvas);
+        UpdateHoverCursor(px, _viewport.ScreenToWorld(px));
+    }
+
+    private void UpdateHoverCursor(Point px, Point2D world)
+    {
+        if (_spacePanDown || ActiveTool == CanvasTool.Pan)
+        {
+            SkCanvas.Cursor = Cursors.SizeAll;
+            return;
+        }
+
+        if (ActiveTool is CanvasTool.Line or CanvasTool.Rectangle or CanvasTool.RoundedRectangle or CanvasTool.Ellipse or CanvasTool.Text)
+        {
+            SkCanvas.Cursor = Cursors.Cross;
+            return;
+        }
+
+        var selBounds = Selection.GetSelectionBounds(Document);
+        if (!selBounds.IsEmpty)
+        {
+            var rotHandlePx = CanvasRenderer.GetRotateHandleScreenPos(_viewport, selBounds);
+            if (Distance(px, rotHandlePx) <= 9.0)
+            {
+                SkCanvas.Cursor = Cursors.SizeAll;
+                return;
+            }
+
+            int handleIdx = HitTestResizeHandle(px, selBounds);
+            if (handleIdx >= 0)
+            {
+                SkCanvas.Cursor = GetResizeHandleCursor(handleIdx);
+                return;
+            }
+        }
+
+        var hit = HitTestShape(world);
+        if (hit is { IsLocked: false })
+        {
+            SkCanvas.Cursor = Cursors.SizeAll;
+            return;
+        }
+
+        if (!selBounds.IsEmpty && selBounds.Contains(world))
+        {
+            foreach (var selected in Selection.GetSelectedShapes(Document))
+            {
+                if (!selected.IsLocked)
+                {
+                    SkCanvas.Cursor = Cursors.SizeAll;
+                    return;
+                }
+            }
+        }
+
+        SkCanvas.Cursor = Cursors.Arrow;
     }
 
     private void BeginMutationDrag(string label, Rect2D bounds)

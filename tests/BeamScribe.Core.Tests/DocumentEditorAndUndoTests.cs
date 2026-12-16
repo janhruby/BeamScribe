@@ -71,8 +71,7 @@ public class DocumentEditorAndUndoTests
     {
         var doc = LaserDocument.CreateDefault();
         var undo = new UndoRedoManager();
-        var layer0 = doc.Layers[0];
-        var layer1 = doc.Layers[1];
+        var layer1 = DocumentEditor.AddLayer(doc, undo);
 
         var a = new RectangleShape { LayerId = layer1.Id, LocalWidth = 10, LocalHeight = 10 };
         var b = new EllipseShape { LayerId = layer1.Id, LocalWidth = 10, LocalHeight = 10, Transform = Matrix2D.CreateTranslation(20, 0) };

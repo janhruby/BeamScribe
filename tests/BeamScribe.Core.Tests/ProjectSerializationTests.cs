@@ -14,9 +14,17 @@ public class ProjectSerializationTests
     public void LaserDocument_RoundTripJson_PreservesAllShapeTypesAndLayers()
     {
         var doc = LaserDocument.CreateDefault();
+        Assert.Single(doc.Layers);
         doc.OriginMode = OriginMode.UserOrigin;
         doc.JobAnchor = AnchorPoint.Center;
         var layerId = doc.Layers[0].Id;
+        var secondLayer = new LaserLayer
+        {
+            Name = "01 - Engrave",
+            ColorHex = "#2563EB",
+            Order = 1
+        };
+        doc.Layers.Add(secondLayer);
 
         doc.Shapes.Add(new LineShape { LayerId = layerId, X1 = 0, Y1 = 0, X2 = 25, Y2 = 15 });
         doc.Shapes.Add(new RectangleShape { LayerId = layerId, LocalWidth = 40, LocalHeight = 30, CornerRadius = 5 });
@@ -29,7 +37,7 @@ public class ProjectSerializationTests
             {
                 new PathShape
                 {
-                    LayerId = doc.Layers[1].Id,
+                    LayerId = secondLayer.Id,
                     SubPaths = { new Polyline2D(new[] { new Point2D(0, 0), new Point2D(10, 0), new Point2D(10, 10) }, true) }
                 }
             }
@@ -40,7 +48,7 @@ public class ProjectSerializationTests
 
         Assert.Equal(OriginMode.UserOrigin, loaded.OriginMode);
         Assert.Equal(AnchorPoint.Center, loaded.JobAnchor);
-        Assert.Equal(3, loaded.Layers.Count);
+        Assert.Equal(2, loaded.Layers.Count);
         Assert.Equal(5, loaded.Shapes.Count);
 
         var rect = Assert.IsType<RectangleShape>(loaded.Shapes[1]);

@@ -9,6 +9,8 @@
                     MouseDown="OnCanvasMouseDown"
                     MouseMove="OnCanvasMouseMove"
                     MouseUp="OnCanvasMouseUp"
+                    MouseRightButtonUp="OnCanvasMouseRightButtonUp"
+                    MouseLeave="OnCanvasMouseLeave"
                     MouseWheel="OnCanvasMouseWheel"
                     SizeChanged="OnCanvasSizeChanged"/>
 </UserControl>

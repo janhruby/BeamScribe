@@ -484,6 +484,7 @@
                                                 <Setter Property="Content" Value="Disconnect"/>
                                                 <Setter Property="Background" Value="{StaticResource SuccessBrush}"/>
                                                 <Setter Property="Foreground" Value="White"/>
+                                                <Setter Property="Template" Value="{StaticResource SuccessButtonTemplate}"/>
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>

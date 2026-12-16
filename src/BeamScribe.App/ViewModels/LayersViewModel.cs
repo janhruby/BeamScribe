@@ -118,10 +118,28 @@ public partial class LayersViewModel : ObservableObject
     private void AssignSelectedToLayer()
     {
         if (SelectedLayer == null) return;
-        if (DocumentEditor.AssignLayer(_getDocument(), _selection.SelectedIds, SelectedLayer.Id, _undoRedo))
+        AssignSelectedToLayer(SelectedLayer.Id);
+    }
+
+    public void AssignSelectedToLayer(Guid layerId)
+    {
+        if (DocumentEditor.AssignLayer(_getDocument(), _selection.SelectedIds, layerId, _undoRedo))
         {
             _onLayersOrCanvasChanged();
         }
+    }
+
+    public void AddLayerAndAssignSelected()
+    {
+        var doc = _getDocument();
+        var layer = DocumentEditor.AddLayer(doc, _undoRedo);
+        if (_selection.SelectedIds.Count > 0)
+        {
+            DocumentEditor.AssignLayer(doc, _selection.SelectedIds, layer.Id, _undoRedo);
+        }
+        SyncFromDocument();
+        SelectedLayer = layer;
+        _onLayersOrCanvasChanged();
     }
 
     [RelayCommand]

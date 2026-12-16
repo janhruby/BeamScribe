@@ -118,7 +118,7 @@ Outputs in `Releases/` include `BeamScribe-win-Setup.exe`, `BeamScribe-<version>
   - `machine_profiles.json` — work area, baud rate, max `S` (`$30`), homing, frame/fire power
   - `cutting_presets.json` — reusable material/layer presets
   - Corrupt JSON files are automatically backed up (`*.corrupt.<timestamp>.bak`) with a console warning before defaults are restored.
-- **Project Files**: Saved as `.bsproj.json` containing layers, shapes, and job settings.
+- **Project Files**: Saved as `.bsproj` containing layers, shapes, and job settings.
 
 ---
 

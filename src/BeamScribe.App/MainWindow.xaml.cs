@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Specialized;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using BeamScribe.App.Controls;
 using BeamScribe.App.ViewModels;
+using BeamScribe.Core.Models;
 
 namespace BeamScribe.App;
 
@@ -19,6 +22,7 @@ public partial class MainWindow : Window
         DataContext = ViewModel;
 
         ViewModel.AttachCanvas(CanvasControl);
+        CanvasControl.ShapeContextMenuRequested += OnCanvasShapeContextMenuRequested;
         ViewModel.Machine.ConsoleLines.CollectionChanged += OnConsoleLinesChanged;
         Loaded += async (_, _) => await ViewModel.CheckForUpdatesInBackgroundAsync();
         StateChanged += OnWindowStateChanged;
@@ -166,6 +170,105 @@ public partial class MainWindow : Window
                 case Key.Down: ViewModel.NudgeCommand.Execute("D"); e.Handled = true; return;
             }
         }
+    }
+
+    private void OnCanvasShapeContextMenuRequested(LaserCanvasControl canvas)
+    {
+        var selected = ViewModel.Selection.GetSelectedShapes(ViewModel.Document);
+        if (selected.Count == 0) return;
+
+        var menu = new ContextMenu { PlacementTarget = canvas };
+
+        if (selected.Count >= 2)
+        {
+            var alignMenu = new MenuItem { Header = "Align" };
+            alignMenu.Items.Add(new MenuItem { Header = "Align Left", Command = ViewModel.AlignLeftCommand });
+            alignMenu.Items.Add(new MenuItem { Header = "Align Center X", Command = ViewModel.AlignCenterXCommand });
+            alignMenu.Items.Add(new MenuItem { Header = "Align Right", Command = ViewModel.AlignRightCommand });
+            alignMenu.Items.Add(new Separator());
+            alignMenu.Items.Add(new MenuItem { Header = "Align Top", Command = ViewModel.AlignTopCommand });
+            alignMenu.Items.Add(new MenuItem { Header = "Align Center Y", Command = ViewModel.AlignCenterYCommand });
+            alignMenu.Items.Add(new MenuItem { Header = "Align Bottom", Command = ViewModel.AlignBottomCommand });
+            menu.Items.Add(alignMenu);
+            menu.Items.Add(new Separator());
+        }
+
+        menu.Items.Add(new MenuItem
+        {
+            Header = "Group",
+            InputGestureText = "Ctrl+G",
+            Command = ViewModel.GroupSelectedCommand,
+            IsEnabled = selected.Count >= 2
+        });
+        menu.Items.Add(new MenuItem
+        {
+            Header = "Ungroup",
+            InputGestureText = "Ctrl+Shift+G",
+            Command = ViewModel.UngroupSelectedCommand,
+            IsEnabled = selected.OfType<GroupShape>().Any()
+        });
+        menu.Items.Add(new Separator());
+
+        var distinctLayerIds = selected
+            .SelectMany(s => s.EnumerateLeafShapes())
+            .Select(s => s.LayerId)
+            .Distinct()
+            .ToList();
+
+        var layerMenu = new MenuItem { Header = "Assign to Layer" };
+        foreach (var layer in ViewModel.Layers.Layers)
+        {
+            var headerPanel = new StackPanel { Orientation = Orientation.Horizontal };
+            headerPanel.Children.Add(new Border
+            {
+                Width = 12,
+                Height = 12,
+                CornerRadius = new CornerRadius(2),
+                Background = ParseLayerBrush(layer.ColorHex),
+                Margin = new Thickness(0, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            headerPanel.Children.Add(new TextBlock
+            {
+                Text = layer.Name,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+
+            var layerId = layer.Id;
+            var layerItem = new MenuItem
+            {
+                Header = headerPanel,
+                IsChecked = distinctLayerIds.Count == 1 && distinctLayerIds[0] == layerId
+            };
+            layerItem.Click += (_, _) => ViewModel.Layers.AssignSelectedToLayer(layerId);
+            layerMenu.Items.Add(layerItem);
+        }
+
+        layerMenu.Items.Add(new Separator());
+        var newLayerItem = new MenuItem { Header = "+ New Layer & Assign" };
+        newLayerItem.Click += (_, _) => ViewModel.Layers.AddLayerAndAssignSelected();
+        layerMenu.Items.Add(newLayerItem);
+
+        menu.Items.Add(layerMenu);
+
+        canvas.ContextMenu = menu;
+        menu.IsOpen = true;
+    }
+
+    private static SolidColorBrush ParseLayerBrush(string hex)
+    {
+        try
+        {
+            if (ColorConverter.ConvertFromString(hex) is Color color)
+            {
+                return new SolidColorBrush(color);
+            }
+        }
+        catch
+        {
+            // Fall back to default accent blue if layer color string is invalid
+        }
+        return new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB));
     }
 
     private void OnExitClick(object sender, RoutedEventArgs e) => Close();

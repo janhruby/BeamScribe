@@ -33,32 +33,10 @@ public sealed class LaserDocument
             PowerPercent = 90,
             Passes = 1
         };
-        var engraveLayer = new LaserLayer
-        {
-            Name = "01 - Line Engrave",
-            ColorHex = "#2563EB",
-            Order = 1,
-            Mode = LaserOperationMode.Line,
-            SpeedMmPerMin = 1500,
-            PowerPercent = 40,
-            Passes = 1
-        };
-        var fillLayer = new LaserLayer
-        {
-            Name = "02 - Fill Engrave",
-            ColorHex = "#059669",
-            Order = 2,
-            Mode = LaserOperationMode.Fill,
-            SpeedMmPerMin = 2000,
-            PowerPercent = 45,
-            Passes = 1,
-            HatchIntervalMm = 0.12,
-            OverscanMm = 2.5
-        };
 
         return new LaserDocument
         {
-            Layers = new List<LaserLayer> { cutLayer, engraveLayer, fillLayer }
+            Layers = new List<LaserLayer> { cutLayer }
         };
     }
 
