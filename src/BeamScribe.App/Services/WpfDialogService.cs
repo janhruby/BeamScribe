@@ -85,4 +85,14 @@ public sealed class WpfDialogService : IDialogService
         var dlg = new ImportValidationDialog(vm) { Owner = Owner };
         return dlg.ShowDialog() == true;
     }
+
+    public void ShowAboutDialog(AboutDialogInfo info, Action? onCheckForUpdates = null)
+    {
+        var dlg = new AboutDialog(info, onCheckForUpdates != null) { Owner = Owner };
+        dlg.ShowDialog();
+        if (dlg.CheckForUpdatesRequested)
+        {
+            onCheckForUpdates?.Invoke();
+        }
+    }
 }

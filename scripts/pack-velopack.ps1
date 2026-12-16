@@ -58,7 +58,7 @@ try {
         "-c", "Release",
         "-f", "net10.0-windows10.0.19041",
         "-r", "win-x64",
-        "--self-contained", "true",
+        "--self-contained", "false",
         "-p:Version=$cleanVersion",
         "-p:IncludeSourceRevisionInInformationalVersion=false",
         "-o", $resolvedPublishDir
@@ -91,6 +91,8 @@ try {
         "--packVersion", $cleanVersion,
         "--packDir", $resolvedPublishDir,
         "--runtime", "win-x64",
+        "--framework", "net10.0-x64-desktop",
+        "--noPortable",
         "--mainExe", "BeamScribe.App.exe",
         "--icon", $iconPath,
         "--outputDir", $resolvedOutputDir

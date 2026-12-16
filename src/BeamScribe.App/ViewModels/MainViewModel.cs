@@ -660,9 +660,18 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ShowAbout()
     {
-        _dialogs.ShowInfo(
-            $"BeamScribe v{_updateService.CurrentVersion}\n\nWindows desktop laser cutting and engraving controller for GRBL 1.1 machines.\n\n{_updateService.RepositoryUrl}",
-            "About BeamScribe");
+        var info = new AboutDialogInfo(
+            _updateService.CurrentVersion,
+            _updateService.RepositoryUrl,
+            _updateService.IsInstalled);
+
+        _dialogs.ShowAboutDialog(info, () =>
+        {
+            if (CheckForUpdatesCommand.CanExecute(null))
+            {
+                CheckForUpdatesCommand.Execute(null);
+            }
+        });
     }
 
     private void RefreshCanExecute()

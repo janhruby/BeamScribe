@@ -73,14 +73,14 @@ dotnet run --project src/BeamScribe.App/BeamScribe.App.csproj -c Release
 
 ### Windows Installer & Releases (Velopack)
 
-BeamScribe uses [Velopack](https://velopack.io/) to build a self-contained Windows `Setup.exe` installer, portable `.zip`, and delta update packages hosted on GitHub Releases (`Help -> Check for Updates...`).
+BeamScribe uses [Velopack](https://velopack.io/) to build a framework-dependent Windows `Setup.exe` installer (which automatically checks for and installs the `.NET 10 Desktop Runtime (x64)` if missing) and delta update packages hosted on GitHub Releases (`Help -> Check for Updates...`).
 
 ```powershell
-# Build tests, publish self-contained win-x64, and package into Releases/
+# Build tests, publish framework-dependent win-x64, and package into Releases/
 .\scripts\pack-velopack.ps1 -Version 1.0.0
 ```
 
-Outputs in `Releases/` include `BeamScribe-win-Setup.exe`, `BeamScribe-win-Portable.zip`, `BeamScribe-<version>-full.nupkg`, and `releases.win.json`. Pushing a version tag (e.g., `git tag v1.0.0 && git push origin v1.0.0`) automatically builds and publishes the GitHub Release via [`.github/workflows/release.yml`](.github/workflows/release.yml).
+Outputs in `Releases/` include `BeamScribe-win-Setup.exe`, `BeamScribe-<version>-full.nupkg`, and `releases.win.json`. Pushing a version tag (e.g., `git tag v1.0.0 && git push origin v1.0.0`) automatically builds and publishes the GitHub Release via [`.github/workflows/release.yml`](.github/workflows/release.yml).
 
 ---
 

@@ -11,6 +11,11 @@ public sealed record TextDialogResult(string Text, string FontFamily, double Fon
 
 public sealed record GridArrayDialogResult(int Rows, int Columns, double XGapMm, double YGapMm);
 
+public sealed record AboutDialogInfo(
+    string Version,
+    string RepositoryUrl,
+    bool IsVelopackInstalled);
+
 public interface IDialogService
 {
     void ShowInfo(string message, string title);
@@ -25,4 +30,5 @@ public interface IDialogService
     MachineProfile? ShowMachineSettingsDialog(JsonStore store, Guid? activeProfileId);
     void ShowGCodePreview(ToolpathJob job, MachineProfile machine, IEnumerable<LaserLayer> layers, IReadOnlyList<string> gcode);
     bool ShowImportValidationDialog(string fileName, ImportResult result);
+    void ShowAboutDialog(AboutDialogInfo info, Action? onCheckForUpdates = null);
 }
