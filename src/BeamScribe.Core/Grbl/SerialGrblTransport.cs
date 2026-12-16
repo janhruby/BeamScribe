@@ -15,11 +15,12 @@ public sealed class SerialGrblTransport : IGrblTransport
 
     private SerialPort? _port;
     private CancellationTokenSource? _readCts;
-    private Task? _readTask;
+    private Thread? _readThread;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private string _lineEnding = "\n";
+    private volatile bool _isReadLoopAlive;
 
-    public bool IsConnected => _port is { IsOpen: true };
+    public bool IsConnected => _port is { IsOpen: true } && _isReadLoopAlive;
     public string PortName { get; private set; } = string.Empty;
 
     public event Action<string>? LineReceived;
@@ -58,7 +59,7 @@ public sealed class SerialGrblTransport : IGrblTransport
             Encoding = Encoding.ASCII,
             DtrEnable = opts.DtrEnable,
             RtsEnable = opts.RtsEnable,
-            ReadTimeout = SerialPort.InfiniteTimeout,
+            ReadTimeout = 100,
             WriteTimeout = 2000
         };
 
@@ -66,38 +67,58 @@ public sealed class SerialGrblTransport : IGrblTransport
         _port = sp;
         PortName = port;
         _readCts = new CancellationTokenSource();
-        _readTask = Task.Run(() => ReadLoopAsync(_readCts.Token));
+        _isReadLoopAlive = true;
+
+        var token = _readCts.Token;
+        _readThread = new Thread(() => ReadLoop(sp, token))
+        {
+            IsBackground = true,
+            Name = $"BeamScribe Serial Reader ({port})"
+        };
+        _readThread.Start();
         return Task.CompletedTask;
     }
 
     public async Task DisconnectAsync()
     {
-        _readCts?.Cancel();
-        if (_port != null)
+        var port = _port;
+        var thread = _readThread;
+        var cts = _readCts;
+
+        _isReadLoopAlive = false;
+        _port = null;
+        _readThread = null;
+        _readCts = null;
+        PortName = string.Empty;
+
+        cts?.Cancel();
+
+        if (port != null)
         {
             try
             {
-                if (_port.IsOpen) _port.Close();
+                if (port.IsOpen) port.Close();
             }
             catch { }
-            _port.Dispose();
-            _port = null;
+            port.Dispose();
         }
 
-        if (_readTask != null)
+        if (thread != null && thread.IsAlive)
         {
-            try { await _readTask.ConfigureAwait(false); } catch { }
-            _readTask = null;
+            await Task.Run(() => thread.Join(1000)).ConfigureAwait(false);
         }
 
-        _readCts?.Dispose();
-        _readCts = null;
-        PortName = string.Empty;
+        cts?.Dispose();
     }
 
     public async Task SendLineAsync(string line, CancellationToken ct = default)
     {
-        var sp = _port ?? throw new InvalidOperationException("Serial port is not connected.");
+        var sp = _port;
+        if (sp is not { IsOpen: true } || !_isReadLoopAlive)
+        {
+            throw new InvalidOperationException("Serial port is not connected.");
+        }
+
         string sanitized = line.TrimEnd('\r', '\n');
         if (sanitized.AsSpan().IndexOfAny('\r', '\n', '\0') >= 0)
         {
@@ -107,9 +128,13 @@ public sealed class SerialGrblTransport : IGrblTransport
         await _writeLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            if (sp is not { IsOpen: true } || !_isReadLoopAlive)
+            {
+                throw new InvalidOperationException("Serial port is not connected.");
+            }
+
             byte[] bytes = Encoding.ASCII.GetBytes(sanitized + _lineEnding);
-            await sp.BaseStream.WriteAsync(bytes, ct).ConfigureAwait(false);
-            await sp.BaseStream.FlushAsync(ct).ConfigureAwait(false);
+            sp.Write(bytes, 0, bytes.Length);
         }
         finally
         {
@@ -120,14 +145,13 @@ public sealed class SerialGrblTransport : IGrblTransport
     public void SendRealtimeByte(byte value)
     {
         var sp = _port;
-        if (sp is not { IsOpen: true }) return;
+        if (sp is not { IsOpen: true } || !_isReadLoopAlive) return;
         if (!_writeLock.Wait(500)) return;
         try
         {
-            if (sp is not { IsOpen: true }) return;
+            if (sp is not { IsOpen: true } || !_isReadLoopAlive) return;
             byte[] buf = { value };
-            sp.BaseStream.Write(buf, 0, 1);
-            sp.BaseStream.Flush();
+            sp.Write(buf, 0, 1);
         }
         catch (Exception ex)
         {
@@ -139,75 +163,87 @@ public sealed class SerialGrblTransport : IGrblTransport
         }
     }
 
-    private async Task ReadLoopAsync(CancellationToken ct)
+    private void ReadLoop(SerialPort sp, CancellationToken ct)
     {
-        var sp = _port;
-        if (sp == null) return;
-
         var buffer = new byte[1024];
         var sb = new StringBuilder();
         bool discardingOversizedLine = false;
 
-        while (!ct.IsCancellationRequested && sp.IsOpen)
+        try
         {
-            try
+            while (!ct.IsCancellationRequested && sp.IsOpen)
             {
-                int read = await sp.BaseStream.ReadAsync(buffer, ct).ConfigureAwait(false);
-                if (read == 0) continue;
-
-                for (int i = 0; i < read; i++)
+                try
                 {
-                    char c = (char)buffer[i];
-                    if (c == '\n')
-                    {
-                        if (discardingOversizedLine)
-                        {
-                            discardingOversizedLine = false;
-                            sb.Clear();
-                            continue;
-                        }
+                    int read = sp.Read(buffer, 0, buffer.Length);
+                    if (read == 0) continue;
 
-                        string line = sb.ToString().Trim();
-                        sb.Clear();
-                        if (line.Length > 0)
+                    for (int i = 0; i < read; i++)
+                    {
+                        char c = (char)buffer[i];
+                        if (c == '\n')
                         {
-                            LineReceived?.Invoke(line);
+                            if (discardingOversizedLine)
+                            {
+                                discardingOversizedLine = false;
+                                sb.Clear();
+                                continue;
+                            }
+
+                            string line = sb.ToString().Trim();
+                            sb.Clear();
+                            if (line.Length > 0)
+                            {
+                                LineReceived?.Invoke(line);
+                            }
+                        }
+                        else if (c != '\r')
+                        {
+                            if (discardingOversizedLine) continue;
+                            if (sb.Length >= MaxIncomingLineLength)
+                            {
+                                sb.Clear();
+                                discardingOversizedLine = true;
+                                ErrorOccurred?.Invoke($"Serial line exceeded maximum length ({MaxIncomingLineLength} chars) and was discarded.");
+                                continue;
+                            }
+                            sb.Append(c);
                         }
                     }
-                    else if (c != '\r')
-                    {
-                        if (discardingOversizedLine) continue;
-                        if (sb.Length >= MaxIncomingLineLength)
-                        {
-                            sb.Clear();
-                            discardingOversizedLine = true;
-                            ErrorOccurred?.Invoke($"Serial line exceeded maximum length ({MaxIncomingLineLength} chars) and was discarded.");
-                            continue;
-                        }
-                        sb.Append(c);
-                    }
                 }
-            }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
-            catch (Exception ex)
-            {
-                if (!ct.IsCancellationRequested)
+                catch (TimeoutException)
                 {
-                    ErrorOccurred?.Invoke($"Serial read error: {ex.Message}");
+                    continue;
                 }
-                break;
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    if (!ct.IsCancellationRequested)
+                    {
+                        ErrorOccurred?.Invoke($"Serial read error: {ex.Message}");
+                    }
+                    break;
+                }
             }
+        }
+        finally
+        {
+            _isReadLoopAlive = false;
         }
     }
 
     public void Dispose()
     {
+        _isReadLoopAlive = false;
         _readCts?.Cancel();
         try { _port?.Close(); } catch { }
         _port?.Dispose();
+        _port = null;
+        try { _readThread?.Join(500); } catch { }
+        _readThread = null;
         _readCts?.Dispose();
         _readCts = null;
         _writeLock.Dispose();
