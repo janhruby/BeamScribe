@@ -31,6 +31,7 @@ public sealed class MachineProfile
     public int MaxSValue { get; set; } = 1000;
     public LaserCommandMode LaserCommandMode { get; set; } = LaserCommandMode.M4Dynamic;
     public bool HasHoming { get; set; } = true;
+    public bool HomeBeforeStart { get; set; } = true;
     public OriginMode DefaultOriginMode { get; set; } = OriginMode.AbsoluteCoords;
     public bool ReturnToOriginOnFinish { get; set; } = true;
     public double FramePowerPercent { get; set; } = 1.5;
@@ -39,6 +40,7 @@ public sealed class MachineProfile
     public double DefaultOverscanMm { get; set; } = 2.5;
     public double CurveToleranceMm { get; set; } = 0.05;
     public double TravelSpeedEstimateMmPerMin { get; set; } = 4000.0;
+    public bool AutoConnectOnStartup { get; set; } = true;
     public GrblStreamingMode StreamingMode { get; set; } = GrblStreamingMode.Synchronous;
     public int RxBufferSizeBytes { get; set; } = 64;
     public int StatusPollIntervalMs { get; set; } = 250;
@@ -59,6 +61,7 @@ public sealed class MachineProfile
         MaxSValue = MaxSValue,
         LaserCommandMode = LaserCommandMode,
         HasHoming = HasHoming,
+        HomeBeforeStart = HomeBeforeStart,
         DefaultOriginMode = DefaultOriginMode,
         ReturnToOriginOnFinish = ReturnToOriginOnFinish,
         FramePowerPercent = FramePowerPercent,
@@ -67,6 +70,7 @@ public sealed class MachineProfile
         DefaultOverscanMm = DefaultOverscanMm,
         CurveToleranceMm = CurveToleranceMm,
         TravelSpeedEstimateMmPerMin = TravelSpeedEstimateMmPerMin,
+        AutoConnectOnStartup = AutoConnectOnStartup,
         StreamingMode = StreamingMode,
         RxBufferSizeBytes = RxBufferSizeBytes,
         StatusPollIntervalMs = StatusPollIntervalMs,

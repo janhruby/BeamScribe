@@ -170,6 +170,8 @@ public sealed class GrblController : IDisposable
     }
 
     public Task HomeAsync(CancellationToken ct = default) => SendRawCommandAsync("$H", ct);
+    public Task HomeAndWaitAsync(CancellationToken ct = default)
+        => StreamJobInternalAsync(new[] { "$H" }, progress: null, minAckTimeoutSeconds: 60, externalCt: ct);
     public Task UnlockAsync(CancellationToken ct = default) => SendRawCommandAsync("$X", ct);
     public Task SetOriginAsync(CancellationToken ct = default) => SendRawCommandAsync("G10 L20 P1 X0 Y0", ct);
     public Task GoToOriginAsync(CancellationToken ct = default) => SendRawCommandAsync("G90 G0 X0 Y0", ct);
@@ -225,10 +227,17 @@ public sealed class GrblController : IDisposable
     /// <summary>
     /// Streams G-code lines using either Synchronous (ok-per-line) or Buffered character-counting protocol.
     /// </summary>
-    public async Task StreamJobAsync(
+    public Task StreamJobAsync(
         IReadOnlyList<string> rawLines,
         IProgress<JobProgress>? progress = null,
         CancellationToken externalCt = default)
+        => StreamJobInternalAsync(rawLines, progress, minAckTimeoutSeconds: 0, externalCt);
+
+    private async Task StreamJobInternalAsync(
+        IReadOnlyList<string> rawLines,
+        IProgress<JobProgress>? progress,
+        int minAckTimeoutSeconds,
+        CancellationToken externalCt)
     {
         var transport = _transport ?? throw new InvalidOperationException("Not connected to GRBL.");
         if (!transport.IsConnected)
@@ -260,6 +269,9 @@ public sealed class GrblController : IDisposable
         int rxLimit = opts.StreamingMode == GrblStreamingMode.Buffered
             ? Math.Clamp(opts.RxBufferSizeBytes, 32, MaxRxBufferBytes)
             : MaxRxBufferBytes;
+        int ackTimeoutSeconds = opts.CommandAckTimeoutSeconds <= 0
+            ? 0
+            : Math.Max(opts.CommandAckTimeoutSeconds, minAckTimeoutSeconds);
 
         _jobCts = CancellationTokenSource.CreateLinkedTokenSource(externalCt);
         var ct = _jobCts.Token;
@@ -299,7 +311,7 @@ public sealed class GrblController : IDisposable
                 {
                     await WaitUntilAsync(
                         () => _rxBufferUsed + byteLen <= rxLimit,
-                        opts.CommandAckTimeoutSeconds,
+                        ackTimeoutSeconds,
                         opts.StreamingMode,
                         ct).ConfigureAwait(false);
                 }
@@ -321,7 +333,7 @@ public sealed class GrblController : IDisposable
                 {
                     await WaitUntilAsync(
                         () => _pendingLineBytes.Count == 0,
-                        opts.CommandAckTimeoutSeconds,
+                        ackTimeoutSeconds,
                         opts.StreamingMode,
                         ct).ConfigureAwait(false);
                 }
@@ -330,7 +342,7 @@ public sealed class GrblController : IDisposable
             // Wait for remaining queued lines to be acknowledged
             await WaitUntilAsync(
                 () => _pendingLineBytes.Count == 0,
-                opts.CommandAckTimeoutSeconds,
+                ackTimeoutSeconds,
                 opts.StreamingMode,
                 ct).ConfigureAwait(false);
 
