@@ -104,6 +104,10 @@ public sealed class GrblController : IDisposable
         if (_transport is not { IsConnected: true }) return;
         string trimmed = cmd.Trim();
         if (string.IsNullOrEmpty(trimmed)) return;
+        if (trimmed.AsSpan().IndexOfAny('\r', '\n', '\0') >= 0)
+        {
+            throw new ArgumentException("GRBL command must be a single line without embedded line breaks.", nameof(cmd));
+        }
         Log(LogDirection.Tx, trimmed);
         await _transport.SendLineAsync(trimmed, ct).ConfigureAwait(false);
     }
@@ -190,7 +194,12 @@ public sealed class GrblController : IDisposable
         var lines = new List<string>(rawLines.Count);
         foreach (var raw in rawLines)
         {
-            string cleaned = StripComments(raw);
+            string trimmedRaw = raw.Trim();
+            if (trimmedRaw.AsSpan().IndexOfAny('\r', '\n', '\0') >= 0)
+            {
+                throw new ArgumentException("G-code line cannot contain embedded line breaks.", nameof(rawLines));
+            }
+            string cleaned = StripComments(trimmedRaw);
             if (!string.IsNullOrEmpty(cleaned))
             {
                 lines.Add(cleaned);

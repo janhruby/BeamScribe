@@ -9,6 +9,8 @@ namespace BeamScribe.Core.Storage;
 
 public sealed class JsonStore
 {
+    public const long MaxJsonFileBytes = 25L * 1024 * 1024;
+
     public string BaseDirectory { get; }
 
     public string MachineProfilesPath => Path.Combine(BaseDirectory, "machine_profiles.json");
@@ -100,7 +102,7 @@ public sealed class JsonStore
 
     public static List<CuttingPreset> ImportPresets(string filePath)
     {
-        return JsonSerializer.Deserialize<List<CuttingPreset>>(File.ReadAllText(filePath), JsonOptions)
+        return JsonSerializer.Deserialize<List<CuttingPreset>>(ReadJsonTextWithLimit(filePath), JsonOptions)
                ?? new List<CuttingPreset>();
     }
 
@@ -111,8 +113,18 @@ public sealed class JsonStore
 
     public static List<MachineProfile> ImportMachineProfiles(string filePath)
     {
-        return JsonSerializer.Deserialize<List<MachineProfile>>(File.ReadAllText(filePath), JsonOptions)
+        return JsonSerializer.Deserialize<List<MachineProfile>>(ReadJsonTextWithLimit(filePath), JsonOptions)
                ?? new List<MachineProfile>();
+    }
+
+    private static string ReadJsonTextWithLimit(string filePath)
+    {
+        var fileInfo = new FileInfo(filePath);
+        if (fileInfo.Length > MaxJsonFileBytes)
+        {
+            throw new InvalidDataException($"JSON file exceeds maximum supported size of {MaxJsonFileBytes / (1024 * 1024)} MB.");
+        }
+        return File.ReadAllText(filePath);
     }
 
     public static List<MachineProfile> CreateDefaultMachineProfiles() => new()

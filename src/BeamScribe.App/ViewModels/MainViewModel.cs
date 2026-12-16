@@ -253,16 +253,30 @@ public partial class MainViewModel : ObservableObject, IDisposable
         string? path = _dialogs.OpenFile("BeamScribe Project (*.bsproj.json;*.ldproj.json)|*.bsproj.json;*.ldproj.json|JSON Files (*.json)|*.json");
         if (path == null) return;
 
-        Document = LaserDocument.DeserializeFromJson(File.ReadAllText(path));
-        OriginMode = Document.OriginMode;
-        JobAnchor = Document.JobAnchor;
-        CurrentProjectPath = path;
-        WindowTitle = $"BeamScribe - {Path.GetFileName(path)}";
-        UndoRedo.Clear();
-        Selection.Clear();
-        Layers.SyncFromDocument();
-        RefreshCanvas();
-        _canvas?.ZoomToFit();
+        try
+        {
+            const long maxProjectBytes = 50L * 1024 * 1024;
+            var fileInfo = new FileInfo(path);
+            if (fileInfo.Length > maxProjectBytes)
+            {
+                throw new InvalidDataException($"Project file exceeds maximum supported size of {maxProjectBytes / (1024 * 1024)} MB.");
+            }
+
+            Document = LaserDocument.DeserializeFromJson(File.ReadAllText(path));
+            OriginMode = Document.OriginMode;
+            JobAnchor = Document.JobAnchor;
+            CurrentProjectPath = path;
+            WindowTitle = $"BeamScribe - {Path.GetFileName(path)}";
+            UndoRedo.Clear();
+            Selection.Clear();
+            Layers.SyncFromDocument();
+            RefreshCanvas();
+            _canvas?.ZoomToFit();
+        }
+        catch (Exception ex)
+        {
+            _dialogs.ShowError($"Failed to open project:\n{ex.Message}", "Open Project Error");
+        }
     }
 
     [RelayCommand]

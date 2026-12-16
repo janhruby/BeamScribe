@@ -87,4 +87,41 @@ public class SvgImporterTests
         Assert.Empty(res.CreatedLayers);
         Assert.All(res.RootGroup.Children, c => Assert.Equal(target.Id, c.LayerId));
     }
+
+    [Fact]
+    public void ImportXml_DtdEntityExpansionBomb_FailsSafelyWithoutExpanding()
+    {
+        const string svg = """
+            <!DOCTYPE svg [
+              <!ENTITY lol "aaaa">
+            ]>
+            <svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 50 50">
+              <text x="5" y="20">&lol;</text>
+            </svg>
+            """;
+
+        var doc = LaserDocument.CreateDefault();
+        var result = new SvgImporter().ImportXml(svg, "Bomb", doc);
+
+        Assert.True(result.HasErrors);
+        Assert.Contains(result.Issues, i => i.Code == "SVG_PARSE_ERROR");
+    }
+
+    [Fact]
+    public void ImportXml_BenignSvgDoctypeHeader_ImportsSuccessfully()
+    {
+        const string svg = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+            <svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="20mm" viewBox="0 0 40 20">
+              <rect x="0" y="0" width="40" height="20" stroke="#FF0000" fill="none" />
+            </svg>
+            """;
+
+        var doc = LaserDocument.CreateDefault();
+        var result = new SvgImporter().ImportXml(svg, "DoctypeOk", doc);
+
+        Assert.False(result.HasErrors);
+        Assert.Single(result.RootGroup.Children);
+    }
 }

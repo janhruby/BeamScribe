@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using BeamScribe.Core.Geometry;
 using BeamScribe.Core.Grbl;
+using BeamScribe.Core.Models;
+using BeamScribe.Core.Toolpath;
 using Xunit;
 
 namespace BeamScribe.Core.Tests;
@@ -101,5 +104,32 @@ public class GrblProtocolAndStreamerTests
         Assert.True(factoryCalled);
         Assert.True(grbl.IsConnected);
         await grbl.DisconnectAsync();
+    }
+
+    [Fact]
+    public async Task SendRawCommand_RejectsEmbeddedNewlines()
+    {
+        using var grbl = new GrblController(simSpeedMultiplier: 20.0);
+        await grbl.ConnectAsync(SerialGrblTransport.VirtualPortName, 115200);
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            grbl.SendRawCommandAsync("G0 X10\nM3 S1000"));
+
+        await grbl.DisconnectAsync();
+    }
+
+    [Fact]
+    public void GCodeEmitter_SanitizesControlCharsInMachineName()
+    {
+        var profile = new MachineProfile
+        {
+            Name = "Laser\r\nM3 S1000"
+        };
+        var job = new ToolpathJob();
+
+        var lines = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+
+        Assert.DoesNotContain(lines, l => l.Contains('\r') || l.Contains('\n'));
+        Assert.DoesNotContain(lines, l => l.Trim() == "M3 S1000");
     }
 }

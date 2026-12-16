@@ -13,11 +13,19 @@ namespace BeamScribe.Core.Import;
 
 public sealed class DxfImporter
 {
+    public const long MaxDxfFileBytes = 100L * 1024 * 1024;
+
     public ImportResult ImportFile(string filePath, LaserDocument document, ImportOptions? options = null)
     {
         options ??= new ImportOptions();
         try
         {
+            var fileInfo = new FileInfo(filePath);
+            if (fileInfo.Length > MaxDxfFileBytes)
+            {
+                throw new InvalidDataException($"DXF file exceeds maximum supported size of {MaxDxfFileBytes / (1024 * 1024)} MB.");
+            }
+
             var dxf = DxfFile.Load(filePath);
             string name = Path.GetFileNameWithoutExtension(filePath);
             return ImportDxf(dxf, name, document, options);

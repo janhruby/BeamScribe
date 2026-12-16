@@ -33,12 +33,17 @@ jobs:
 
       - name: Resolve version and release metadata
         shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
-            $rawVersion = "${{ inputs.version }}"
-            $publish = "${{ inputs.publish }}".ToLowerInvariant()
+          if ($env:EVENT_NAME -eq "workflow_dispatch") {
+            $rawVersion = $env:INPUT_VERSION
+            $publish = $env:INPUT_PUBLISH.ToLowerInvariant()
           } else {
-            $rawVersion = "${{ github.ref_name }}"
+            $rawVersion = $env:REF_NAME
             $publish = "true"
           }
 
@@ -72,10 +77,13 @@ jobs:
 
       - name: Download previous release for delta updates
         continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_URL: https://github.com/${{ github.repository }}
         run: |
           dotnet vpk download github `
-            --repoUrl "https://github.com/${{ github.repository }}" `
-            --token "${{ secrets.GITHUB_TOKEN }}" `
+            --repoUrl $env:REPO_URL `
+            --token $env:GITHUB_TOKEN `
             --outputDir "Releases"
 
       - name: Pack Velopack installer and update packages
@@ -103,10 +111,11 @@ jobs:
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_URL: https://github.com/${{ github.repository }}
         run: |
           $uploadArgs = @(
             "vpk", "upload", "github",
-            "--repoUrl", "https://github.com/${{ github.repository }}",
+            "--repoUrl", $env:REPO_URL,
             "--token", $env:GITHUB_TOKEN,
             "--outputDir", "Releases",
             "--tag", $env:TAG,

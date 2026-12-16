@@ -65,6 +65,13 @@ public partial class AboutDialog : Window
 
     private void OnHyperlinkRequestNavigate(object sender, RequestNavigateEventArgs e)
     {
+        if (e.Uri is not { IsAbsoluteUri: true } ||
+            (e.Uri.Scheme != Uri.UriSchemeHttps && e.Uri.Scheme != Uri.UriSchemeHttp))
+        {
+            e.Handled = true;
+            return;
+        }
+
         try
         {
             Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri)

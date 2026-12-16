@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Xml;
 using System.Xml.Linq;
 using BeamScribe.Core.Geometry;
 using BeamScribe.Core.Models;
@@ -13,6 +14,7 @@ namespace BeamScribe.Core.Import;
 
 public sealed partial class SvgImporter
 {
+    public const long MaxSvgFileBytes = 50L * 1024 * 1024;
     private const double PxToMm = 25.4 / 96.0;
 
     public ImportResult ImportFile(string filePath, LaserDocument document, ImportOptions? options = null)
@@ -20,6 +22,12 @@ public sealed partial class SvgImporter
         options ??= new ImportOptions();
         try
         {
+            var fileInfo = new FileInfo(filePath);
+            if (fileInfo.Length > MaxSvgFileBytes)
+            {
+                throw new InvalidDataException($"SVG file exceeds maximum supported size of {MaxSvgFileBytes / (1024 * 1024)} MB.");
+            }
+
             string xml = File.ReadAllText(filePath);
             string name = Path.GetFileNameWithoutExtension(filePath);
             return ImportXml(xml, name, document, options);
@@ -37,7 +45,16 @@ public sealed partial class SvgImporter
         XElement? root;
         try
         {
-            xdoc = XDocument.Parse(svgXml, LoadOptions.None);
+            var xmlSettings = new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Ignore,
+                XmlResolver = null,
+                MaxCharactersInDocument = MaxSvgFileBytes,
+                MaxCharactersFromEntities = 1024
+            };
+            using var stringReader = new StringReader(svgXml);
+            using var xmlReader = XmlReader.Create(stringReader, xmlSettings);
+            xdoc = XDocument.Load(xmlReader, LoadOptions.None);
             root = xdoc.Root;
             if (root == null || !root.Name.LocalName.Equals("svg", StringComparison.OrdinalIgnoreCase))
             {
@@ -782,12 +799,12 @@ public sealed partial class SvgImporter
         return list;
     }
 
-    [GeneratedRegex(@"^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*(mm|cm|in|pt|pc|px)?$")]
+    [GeneratedRegex(@"^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*(mm|cm|in|pt|pc|px)?$", RegexOptions.None, 2000)]
     private static partial Regex LengthRegex();
 
-    [GeneratedRegex(@"([a-zA-Z]+)\s*\(([^)]*)\)")]
+    [GeneratedRegex(@"([a-zA-Z]+)\s*\(([^)]*)\)", RegexOptions.None, 2000)]
     private static partial Regex TransformRegex();
 
-    [GeneratedRegex(@"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")]
+    [GeneratedRegex(@"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", RegexOptions.None, 2000)]
     private static partial Regex NumberRegex();
 }

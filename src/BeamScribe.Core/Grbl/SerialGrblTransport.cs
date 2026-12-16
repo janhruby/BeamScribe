@@ -11,6 +11,7 @@ namespace BeamScribe.Core.Grbl;
 public sealed class SerialGrblTransport : IGrblTransport
 {
     public const string VirtualPortName = "[Virtual GRBL Simulator]";
+    public const int MaxIncomingLineLength = 4096;
 
     private SerialPort? _port;
     private CancellationTokenSource? _readCts;
@@ -90,10 +91,16 @@ public sealed class SerialGrblTransport : IGrblTransport
     public async Task SendLineAsync(string line, CancellationToken ct = default)
     {
         var sp = _port ?? throw new InvalidOperationException("Serial port is not connected.");
+        string sanitized = line.TrimEnd('\r', '\n');
+        if (sanitized.AsSpan().IndexOfAny('\r', '\n', '\0') >= 0)
+        {
+            throw new ArgumentException("Serial line cannot contain embedded line breaks or null characters.", nameof(line));
+        }
+
         await _writeLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            byte[] bytes = Encoding.ASCII.GetBytes(line.TrimEnd('\r', '\n') + "\n");
+            byte[] bytes = Encoding.ASCII.GetBytes(sanitized + "\n");
             await sp.BaseStream.WriteAsync(bytes, ct).ConfigureAwait(false);
             await sp.BaseStream.FlushAsync(ct).ConfigureAwait(false);
         }
@@ -132,6 +139,7 @@ public sealed class SerialGrblTransport : IGrblTransport
 
         var buffer = new byte[1024];
         var sb = new StringBuilder();
+        bool discardingOversizedLine = false;
 
         while (!ct.IsCancellationRequested && sp.IsOpen)
         {
@@ -145,6 +153,13 @@ public sealed class SerialGrblTransport : IGrblTransport
                     char c = (char)buffer[i];
                     if (c == '\n')
                     {
+                        if (discardingOversizedLine)
+                        {
+                            discardingOversizedLine = false;
+                            sb.Clear();
+                            continue;
+                        }
+
                         string line = sb.ToString().Trim('\r', '\n');
                         sb.Clear();
                         if (line.Length > 0)
@@ -154,6 +169,14 @@ public sealed class SerialGrblTransport : IGrblTransport
                     }
                     else if (c != '\r')
                     {
+                        if (discardingOversizedLine) continue;
+                        if (sb.Length >= MaxIncomingLineLength)
+                        {
+                            sb.Clear();
+                            discardingOversizedLine = true;
+                            ErrorOccurred?.Invoke($"Serial line exceeded maximum length ({MaxIncomingLineLength} chars) and was discarded.");
+                            continue;
+                        }
                         sb.Append(c);
                     }
                 }
