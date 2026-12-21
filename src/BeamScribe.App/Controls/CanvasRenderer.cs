@@ -179,7 +179,35 @@ public sealed class CanvasRenderer : IDisposable
 
                 _shapeStroke.Color = color;
                 _shapeStroke.StrokeWidth = isSelected ? 2.0f : 1.4f;
-                canvas.DrawPath(skPath, _shapeStroke);
+                bool isDashed = layer?.Mode == LaserOperationMode.Dashed;
+                if (isDashed)
+                {
+                    double dashMm = Math.Max(DashedPathGenerator.MinDashLengthMm, double.IsFinite(layer!.DashLengthMm) ? layer.DashLengthMm : 3.0);
+                    double gapMm = double.IsFinite(layer.DashGapMm) ? Math.Max(0.0, layer.DashGapMm) : 0.0;
+                    if (gapMm > 1e-4)
+                    {
+                        float dashPx = Math.Max(1.0f, (float)(dashMm * viewport.Zoom));
+                        float gapPx = Math.Max(1.0f, (float)(gapMm * viewport.Zoom));
+                        using var dashEffect = SKPathEffect.CreateDash(new[] { dashPx, gapPx }, 0);
+                        _shapeStroke.PathEffect = dashEffect;
+                        try
+                        {
+                            canvas.DrawPath(skPath, _shapeStroke);
+                        }
+                        finally
+                        {
+                            _shapeStroke.PathEffect = null;
+                        }
+                    }
+                    else
+                    {
+                        canvas.DrawPath(skPath, _shapeStroke);
+                    }
+                }
+                else
+                {
+                    canvas.DrawPath(skPath, _shapeStroke);
+                }
             }
         }
     }

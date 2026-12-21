@@ -8,6 +8,7 @@ namespace BeamScribe.Core.Models;
 public enum LaserOperationMode
 {
     Line,
+    Dashed,
     Fill
 }
 
@@ -27,6 +28,8 @@ public sealed class LaserLayer : INotifyPropertyChanged
     private double _hatchAngleDeg;
     private double _overscanMm = 2.5;
     private double _kerfOffsetMm;
+    private double _dashLengthMm = 3.0;
+    private double _dashGapMm = 2.0;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -46,6 +49,8 @@ public sealed class LaserLayer : INotifyPropertyChanged
     public double HatchAngleDeg { get => _hatchAngleDeg; set => SetField(ref _hatchAngleDeg, value); }
     public double OverscanMm { get => _overscanMm; set => SetField(ref _overscanMm, value); }
     public double KerfOffsetMm { get => _kerfOffsetMm; set => SetField(ref _kerfOffsetMm, value); }
+    public double DashLengthMm { get => _dashLengthMm; set => SetField(ref _dashLengthMm, value); }
+    public double DashGapMm { get => _dashGapMm; set => SetField(ref _dashGapMm, value); }
 
     private void SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
     {
@@ -69,6 +74,8 @@ public sealed class LaserLayer : INotifyPropertyChanged
         HatchIntervalMm = HatchIntervalMm,
         HatchAngleDeg = HatchAngleDeg,
         OverscanMm = OverscanMm,
-        KerfOffsetMm = KerfOffsetMm
+        KerfOffsetMm = KerfOffsetMm,
+        DashLengthMm = DashLengthMm,
+        DashGapMm = DashGapMm
     };
 }

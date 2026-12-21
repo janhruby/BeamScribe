@@ -74,46 +74,32 @@ public sealed class ToolpathGenerator
                     closed = Clipper2Helper.ToPolylines2D(offsetPaths, isClosed: true);
                 }
 
-                for (int pass = 0; pass < passes; pass++)
+                if (layer.Mode == LaserOperationMode.Dashed)
                 {
                     var optimized = PathOptimizer.OptimizeLineOrder(closed, open, headPos);
+                    var dashedPolys = new List<Polyline2D>();
                     foreach (var poly in optimized)
                     {
-                        if (poly.Points.Count < 2) continue;
+                        dashedPolys.AddRange(DashedPathGenerator.SplitIntoDashes(poly, layer.DashLengthMm, layer.DashGapMm));
+                    }
 
-                        var start = poly.Points[0];
-                        if (headPos.DistanceTo(start) > 1e-4)
+                    for (int pass = 0; pass < passes; pass++)
+                    {
+                        foreach (var dash in dashedPolys)
                         {
-                            job.Moves.Add(new ToolpathMove(
-                                headPos, start,
-                                IsTravel: true, IsOverscan: false,
-                                profile.TravelSpeedEstimateMmPerMin, 0, layer.Id));
+                            EmitPolylineMoves(job, dash, ref headPos, feed, powerS, profile, layer.Id);
                         }
-
-                        var prev = start;
-                        for (int i = 1; i < poly.Points.Count; i++)
+                    }
+                }
+                else
+                {
+                    for (int pass = 0; pass < passes; pass++)
+                    {
+                        var optimized = PathOptimizer.OptimizeLineOrder(closed, open, headPos);
+                        foreach (var poly in optimized)
                         {
-                            var next = poly.Points[i];
-                            if (prev.DistanceTo(next) > 1e-5)
-                            {
-                                job.Moves.Add(new ToolpathMove(
-                                    prev, next,
-                                    IsTravel: false, IsOverscan: false,
-                                    feed, powerS, layer.Id));
-                            }
-                            prev = next;
+                            EmitPolylineMoves(job, poly, ref headPos, feed, powerS, profile, layer.Id);
                         }
-
-                        if (poly.IsClosed && prev.DistanceTo(start) > 1e-5)
-                        {
-                            job.Moves.Add(new ToolpathMove(
-                                prev, start,
-                                IsTravel: false, IsOverscan: false,
-                                feed, powerS, layer.Id));
-                            prev = start;
-                        }
-
-                        headPos = prev;
                     }
                 }
             }
@@ -161,5 +147,51 @@ public sealed class ToolpathGenerator
         }
 
         return job;
+    }
+
+    private static void EmitPolylineMoves(
+        ToolpathJob job,
+        Polyline2D poly,
+        ref Point2D headPos,
+        double feed,
+        int powerS,
+        MachineProfile profile,
+        Guid layerId)
+    {
+        if (poly.Points.Count < 2) return;
+
+        var start = poly.Points[0];
+        if (headPos.DistanceTo(start) > 1e-4)
+        {
+            job.Moves.Add(new ToolpathMove(
+                headPos, start,
+                IsTravel: true, IsOverscan: false,
+                profile.TravelSpeedEstimateMmPerMin, 0, layerId));
+        }
+
+        var prev = start;
+        for (int i = 1; i < poly.Points.Count; i++)
+        {
+            var next = poly.Points[i];
+            if (prev.DistanceTo(next) > 1e-5)
+            {
+                job.Moves.Add(new ToolpathMove(
+                    prev, next,
+                    IsTravel: false, IsOverscan: false,
+                    feed, powerS, layerId));
+            }
+            prev = next;
+        }
+
+        if (poly.IsClosed && prev.DistanceTo(start) > 1e-5)
+        {
+            job.Moves.Add(new ToolpathMove(
+                prev, start,
+                IsTravel: false, IsOverscan: false,
+                feed, powerS, layerId));
+            prev = start;
+        }
+
+        headPos = prev;
     }
 }

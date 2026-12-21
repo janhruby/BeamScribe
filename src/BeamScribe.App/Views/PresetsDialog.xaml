@@ -79,6 +79,7 @@
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
@@ -121,8 +122,15 @@
                             <TextBox Text="{Binding KerfOffsetMm, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Width="80" ToolTip="Positive=outward, negative=inward"/>
                         </StackPanel>
 
-                        <TextBlock Grid.Row="10" Grid.Column="0" Text="Notes:" VerticalAlignment="Top" Margin="0,4,8,0"/>
-                        <TextBox Grid.Row="10" Grid.Column="1" Text="{Binding Notes, UpdateSourceTrigger=PropertyChanged}"
+                        <TextBlock Grid.Row="10" Grid.Column="0" Text="Dash / Gap (mm):" Margin="0,0,8,6"/>
+                        <StackPanel Grid.Row="10" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,6">
+                            <TextBox Text="{Binding DashLengthMm, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Width="80" ToolTip="Dash cut length (mm)"/>
+                            <TextBlock Text="Gap:" Margin="10,0,6,0"/>
+                            <TextBox Text="{Binding DashGapMm, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Width="80" ToolTip="Gap skip length (mm)"/>
+                        </StackPanel>
+
+                        <TextBlock Grid.Row="11" Grid.Column="0" Text="Notes:" VerticalAlignment="Top" Margin="0,4,8,0"/>
+                        <TextBox Grid.Row="11" Grid.Column="1" Text="{Binding Notes, UpdateSourceTrigger=PropertyChanged}"
                                  MinHeight="54" AcceptsReturn="True" TextWrapping="Wrap"/>
                     </Grid>
                 </ScrollViewer>

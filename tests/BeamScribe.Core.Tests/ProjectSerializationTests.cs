@@ -192,4 +192,43 @@ public class ProjectSerializationTests
         Assert.NotNull(roundTripped);
         Assert.False(roundTripped.CheckForUpdatesOnStartup);
     }
+
+    [Fact]
+    public void LaserDocumentAndPreset_DashedMode_RoundTripsAndLegacyJsonUsesDefaults()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var layer = doc.Layers[0];
+        layer.Mode = LaserOperationMode.Dashed;
+        layer.DashLengthMm = 4.5;
+        layer.DashGapMm = 1.5;
+
+        string json = doc.SerializeToJson();
+        var loaded = LaserDocument.DeserializeFromJson(json);
+
+        Assert.Equal(LaserOperationMode.Dashed, loaded.Layers[0].Mode);
+        Assert.Equal(4.5, loaded.Layers[0].DashLengthMm);
+        Assert.Equal(1.5, loaded.Layers[0].DashGapMm);
+
+        var options = new JsonSerializerOptions
+        {
+            Converters = { new JsonStringEnumConverter() }
+        };
+        const string legacyLayerJson = """{"Name":"Legacy","Mode":"Line","SpeedMmPerMin":500,"PowerPercent":80,"Passes":1}""";
+        var legacyLayer = JsonSerializer.Deserialize<LaserLayer>(legacyLayerJson, options);
+        Assert.NotNull(legacyLayer);
+        Assert.Equal(3.0, legacyLayer.DashLengthMm);
+        Assert.Equal(2.0, legacyLayer.DashGapMm);
+
+        var preset = CuttingPreset.FromLayer(layer, "Perforation", "Cardboard", 2.0);
+        var cloned = preset.Clone();
+        Assert.Equal(LaserOperationMode.Dashed, cloned.Mode);
+        Assert.Equal(4.5, cloned.DashLengthMm);
+        Assert.Equal(1.5, cloned.DashGapMm);
+
+        var target = new LaserLayer();
+        cloned.ApplyTo(target);
+        Assert.Equal(LaserOperationMode.Dashed, target.Mode);
+        Assert.Equal(4.5, target.DashLengthMm);
+        Assert.Equal(1.5, target.DashGapMm);
+    }
 }

@@ -19,6 +19,8 @@ public sealed class CuttingPreset
     public double HatchAngleDeg { get; set; } = 0;
     public double OverscanMm { get; set; } = 2.5;
     public double KerfOffsetMm { get; set; } = 0.0;
+    public double DashLengthMm { get; set; } = 3.0;
+    public double DashGapMm { get; set; } = 2.0;
 
     public void ApplyTo(LaserLayer layer)
     {
@@ -30,6 +32,8 @@ public sealed class CuttingPreset
         layer.HatchAngleDeg = HatchAngleDeg;
         layer.OverscanMm = Math.Max(0, OverscanMm);
         layer.KerfOffsetMm = KerfOffsetMm;
+        layer.DashLengthMm = Math.Max(0.1, DashLengthMm);
+        layer.DashGapMm = Math.Max(0.0, DashGapMm);
     }
 
     public static CuttingPreset FromLayer(LaserLayer layer, string name, string material, double thicknessMm, string notes = "") => new()
@@ -45,7 +49,9 @@ public sealed class CuttingPreset
         HatchIntervalMm = layer.HatchIntervalMm,
         HatchAngleDeg = layer.HatchAngleDeg,
         OverscanMm = layer.OverscanMm,
-        KerfOffsetMm = layer.KerfOffsetMm
+        KerfOffsetMm = layer.KerfOffsetMm,
+        DashLengthMm = layer.DashLengthMm,
+        DashGapMm = layer.DashGapMm
     };
 
     public CuttingPreset Clone() => new()
@@ -62,6 +68,8 @@ public sealed class CuttingPreset
         HatchIntervalMm = HatchIntervalMm,
         HatchAngleDeg = HatchAngleDeg,
         OverscanMm = OverscanMm,
-        KerfOffsetMm = KerfOffsetMm
+        KerfOffsetMm = KerfOffsetMm,
+        DashLengthMm = DashLengthMm,
+        DashGapMm = DashGapMm
     };
 }

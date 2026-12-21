@@ -369,43 +369,59 @@
                             </Grid.ColumnDefinitions>
                             <ComboBox Grid.Column="0" SelectedItem="{Binding ColorHex}"
                                       ItemsSource="{Binding DataContext.Layers.LayerPalette, RelativeSource={RelativeSource AncestorType=Window}}"
-                                      Style="{StaticResource CompactComboBoxStyle}" Margin="0,0,6,0" GotFocus="OnLayerControlGotFocus" SelectionChanged="OnLayerPropertyEdited">
+                                      Style="{StaticResource CompactComboBoxStyle}" Margin="0,0,6,0" GotFocus="OnLayerControlGotFocus" SelectionChanged="OnLayerPropertyEdited"
+                                      ToolTip="Layer display color used to identify shapes on the canvas and in toolpath previews.">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate>
                                         <Border Width="26" Height="12" CornerRadius="2" Background="{Binding}"/>
                                     </DataTemplate>
                                 </ComboBox.ItemTemplate>
                             </ComboBox>
-                            <TextBox Grid.Column="1" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,6,0" GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus"/>
-                            <Button Grid.Column="2" Content="Assign Sel" Command="{Binding DataContext.Layers.AssignSelectedToLayerCommand, RelativeSource={RelativeSource AncestorType=Window}}" Style="{StaticResource CompactButtonStyle}" ToolTip="Move selected shapes to this layer"/>
+                            <TextBox Grid.Column="1" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,6,0" GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus"
+                                     ToolTip="Name of this layer for organizing cuts and engravings."/>
+                            <Button Grid.Column="2" Content="Assign Selected" Command="{Binding DataContext.Layers.AssignSelectedToLayerCommand, RelativeSource={RelativeSource AncestorType=Window}}" Style="{StaticResource CompactButtonStyle}"
+                                    ToolTip="Move currently selected shapes to this layer."/>
                         </Grid>
 
-                        <Grid Margin="0,0,0,4">
+                        <Grid Margin="0,0,0,6">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="52"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="42"/>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="36"/>
+                                <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="Mode:" Margin="0,0,4,0" FontSize="11" Foreground="{StaticResource TextMutedBrush}"/>
-                            <ComboBox Grid.Column="1" SelectedItem="{Binding Mode}"
+
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Mode:" Margin="0,0,6,6" FontSize="11" Foreground="{StaticResource TextMutedBrush}"
+                                       ToolTip="Operation mode: Line cuts solid outlines, Dashed cuts perforated dashed lines, and Fill engraves closed shapes with hatch lines."/>
+                            <ComboBox Grid.Row="0" Grid.Column="1" SelectedItem="{Binding Mode}"
                                       ItemsSource="{Binding DataContext.Layers.OperationModes, RelativeSource={RelativeSource AncestorType=Window}}"
-                                      Style="{StaticResource CompactComboBoxStyle}" GotFocus="OnLayerControlGotFocus" SelectionChanged="OnLayerPropertyEdited" Margin="0,0,6,0"/>
-                            <TextBlock Grid.Column="2" Text="Spd:" Margin="0,0,3,0" FontSize="11" Foreground="{StaticResource TextMutedBrush}"/>
-                            <TextBox Grid.Column="3" Text="{Binding SpeedMmPerMin, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}" GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus" Margin="0,0,5,0"/>
-                            <TextBlock Grid.Column="4" Text="Pwr%:" Margin="0,0,3,0" FontSize="11" Foreground="{StaticResource TextMutedBrush}"/>
-                            <TextBox Grid.Column="5" Text="{Binding PowerPercent, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}" GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus" Margin="0,0,5,0"/>
-                            <TextBlock Grid.Column="6" Text="Pass:" Margin="0,0,3,0" FontSize="11" Foreground="{StaticResource TextMutedBrush}"/>
-                            <TextBox Grid.Column="7" Text="{Binding Passes, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}" GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus"/>
+                                      Style="{StaticResource CompactComboBoxStyle}" GotFocus="OnLayerControlGotFocus" SelectionChanged="OnLayerPropertyEdited" Margin="0,0,10,6"
+                                      ToolTip="Operation mode: Line cuts solid outlines, Dashed cuts perforated dashed lines, and Fill engraves closed shapes with hatch lines."/>
+
+                            <TextBlock Grid.Row="0" Grid.Column="2" Text="Speed:" Margin="0,0,6,6" FontSize="11" Foreground="{StaticResource TextMutedBrush}"
+                                       ToolTip="Cutting or engraving feed rate in millimeters per minute (mm/min). Slower speeds deliver more energy into the material."/>
+                            <TextBox Grid.Row="0" Grid.Column="3" Text="{Binding SpeedMmPerMin, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}" GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus" Margin="0,0,0,6"
+                                     ToolTip="Cutting or engraving feed rate in millimeters per minute (mm/min). Slower speeds deliver more energy into the material."/>
+
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Power:" Margin="0,0,6,0" FontSize="11" Foreground="{StaticResource TextMutedBrush}"
+                                       ToolTip="Laser output power as a percentage (0–100%) of the machine's maximum S value."/>
+                            <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding PowerPercent, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}" GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus" Margin="0,0,10,0"
+                                     ToolTip="Laser output power as a percentage (0–100%) of the machine's maximum S value."/>
+
+                            <TextBlock Grid.Row="1" Grid.Column="2" Text="Passes:" Margin="0,0,6,0" FontSize="11" Foreground="{StaticResource TextMutedBrush}"
+                                       ToolTip="Number of times the laser repeats the toolpath for this layer (useful for cutting thicker materials)."/>
+                            <TextBox Grid.Row="1" Grid.Column="3" Text="{Binding Passes, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}" GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus"
+                                     ToolTip="Number of times the laser repeats the toolpath for this layer (useful for cutting thicker materials)."/>
                         </Grid>
 
-                        <Expander Header="Advanced (Hatch / Overscan / Kerf)" IsExpanded="False" Margin="0,2,0,0" FontSize="12">
+                        <Expander Header="Advanced (Hatch / Overscan / Kerf / Dash)" IsExpanded="False" Margin="0,2,0,0" FontSize="12">
                             <Grid Margin="0,6,0,0">
                                 <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
@@ -416,17 +432,35 @@
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
 
-                                <TextBlock Grid.Row="0" Grid.Column="0" Text="Interval:" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,4,4"/>
-                                <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding HatchIntervalMm, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}" GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus" Margin="0,0,8,4"/>
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="Interval:" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,6,4"
+                                           ToolTip="Spacing between parallel hatch lines in millimeters (Fill mode). Smaller values produce a denser, darker engraving."/>
+                                <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding HatchIntervalMm, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}" GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus" Margin="0,0,10,4"
+                                         ToolTip="Spacing between parallel hatch lines in millimeters (Fill mode). Smaller values produce a denser, darker engraving."/>
 
-                                <TextBlock Grid.Row="0" Grid.Column="2" Text="Angle°:" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,4,4"/>
-                                <TextBox Grid.Row="0" Grid.Column="3" Text="{Binding HatchAngleDeg, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}" GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus" Margin="0,0,0,4"/>
+                                <TextBlock Grid.Row="0" Grid.Column="2" Text="Angle:" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,6,4"
+                                           ToolTip="Angle of the hatch fill lines in degrees (Fill mode). 0 is horizontal and 90 is vertical."/>
+                                <TextBox Grid.Row="0" Grid.Column="3" Text="{Binding HatchAngleDeg, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}" GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus" Margin="0,0,0,4"
+                                         ToolTip="Angle of the hatch fill lines in degrees (Fill mode). 0 is horizontal and 90 is vertical."/>
 
-                                <TextBlock Grid.Row="1" Grid.Column="0" Text="Overscan:" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,4,0"/>
-                                <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding OverscanMm, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}" GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus" Margin="0,0,8,0"/>
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="Overscan:" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,6,4"
+                                           ToolTip="Extra laser-off lead-in and lead-out distance in millimeters at each end of a hatch line (Fill mode) so the head reaches constant speed before firing."/>
+                                <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding OverscanMm, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}" GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus" Margin="0,0,10,4"
+                                         ToolTip="Extra laser-off lead-in and lead-out distance in millimeters at each end of a hatch line (Fill mode) so the head reaches constant speed before firing."/>
 
-                                <TextBlock Grid.Row="1" Grid.Column="2" Text="Kerf mm:" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,4,0"/>
-                                <TextBox Grid.Row="1" Grid.Column="3" Text="{Binding KerfOffsetMm, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}" GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus"/>
+                                <TextBlock Grid.Row="1" Grid.Column="2" Text="Kerf Offset:" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,6,4"
+                                           ToolTip="Outward (positive) or inward (negative) contour offset in millimeters to compensate for the width of material removed by the laser beam on closed shapes."/>
+                                <TextBox Grid.Row="1" Grid.Column="3" Text="{Binding KerfOffsetMm, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}" GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus" Margin="0,0,0,4"
+                                         ToolTip="Outward (positive) or inward (negative) contour offset in millimeters to compensate for the width of material removed by the laser beam on closed shapes."/>
+
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="Dash Length:" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,6,0"
+                                           ToolTip="Length of each cut dash segment in millimeters when Mode is set to Dashed."/>
+                                <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding DashLengthMm, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}" GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus" Margin="0,0,10,0"
+                                         ToolTip="Length of each cut dash segment in millimeters when Mode is set to Dashed."/>
+
+                                <TextBlock Grid.Row="2" Grid.Column="2" Text="Gap Length:" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,6,0"
+                                           ToolTip="Length of each unburned gap skipped between dashes in millimeters when Mode is set to Dashed. Set to 0 for a continuous line."/>
+                                <TextBox Grid.Row="2" Grid.Column="3" Text="{Binding DashGapMm, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}" GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus"
+                                         ToolTip="Length of each unburned gap skipped between dashes in millimeters when Mode is set to Dashed. Set to 0 for a continuous line."/>
                             </Grid>
                         </Expander>
                     </StackPanel>
@@ -437,7 +471,7 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="16"/>
                         <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="40"/>
+                        <ColumnDefinition Width="48"/>
                         <ColumnDefinition Width="82"/>
                         <ColumnDefinition Width="30"/>
                         <ColumnDefinition Width="30"/>
@@ -459,7 +493,7 @@
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="16"/>
                                     <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="40"/>
+                                    <ColumnDefinition Width="48"/>
                                     <ColumnDefinition Width="82"/>
                                     <ColumnDefinition Width="30"/>
                                     <ColumnDefinition Width="30"/>

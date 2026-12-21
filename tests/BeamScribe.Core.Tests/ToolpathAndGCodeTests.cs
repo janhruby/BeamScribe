@@ -174,4 +174,156 @@ public class ToolpathAndGCodeTests
         Assert.Contains("G1 X20 Y30 F3000", frame);
         Assert.Equal("M5", frame[^1]);
     }
+
+    [Fact]
+    public void DashedPathGenerator_SplitsOpenLineIntoExactDashesAndGaps()
+    {
+        var line = new Polyline2D(new[] { new Point2D(0, 0), new Point2D(10, 0) }, isClosed: false);
+        var dashes = DashedPathGenerator.SplitIntoDashes(line, dashLengthMm: 3.0, dashGapMm: 2.0);
+
+        Assert.Equal(2, dashes.Count);
+        Assert.False(dashes[0].IsClosed);
+        Assert.Equal(0.0, dashes[0].Points[0].X, 4);
+        Assert.Equal(3.0, dashes[0].Points[^1].X, 4);
+        Assert.Equal(5.0, dashes[1].Points[0].X, 4);
+        Assert.Equal(8.0, dashes[1].Points[^1].X, 4);
+    }
+
+    [Fact]
+    public void DashedPathGenerator_PreservesCornersWhenDashSpansVertices()
+    {
+        var square = new Polyline2D(new[]
+        {
+            new Point2D(0, 0),
+            new Point2D(10, 0),
+            new Point2D(10, 10),
+            new Point2D(0, 10)
+        }, isClosed: true);
+
+        var dashes = DashedPathGenerator.SplitIntoDashes(square, dashLengthMm: 12.0, dashGapMm: 3.0);
+
+        Assert.True(dashes.Count >= 2);
+        Assert.Equal(3, dashes[0].Points.Count);
+        Assert.Equal(0.0, dashes[0].Points[0].X, 4);
+        Assert.Equal(0.0, dashes[0].Points[0].Y, 4);
+        Assert.Equal(10.0, dashes[0].Points[1].X, 4);
+        Assert.Equal(0.0, dashes[0].Points[1].Y, 4);
+        Assert.Equal(10.0, dashes[0].Points[2].X, 4);
+        Assert.Equal(2.0, dashes[0].Points[2].Y, 4);
+
+        Assert.Equal(10.0, dashes[1].Points[0].X, 4);
+        Assert.Equal(5.0, dashes[1].Points[0].Y, 4);
+    }
+
+    [Fact]
+    public void DashedPathGenerator_ZeroGapOrNonPositiveDash_HandlesSafely()
+    {
+        var line = new Polyline2D(new[] { new Point2D(0, 0), new Point2D(5, 0) }, isClosed: false);
+
+        var solid = DashedPathGenerator.SplitIntoDashes(line, dashLengthMm: 3.0, dashGapMm: 0.0);
+        Assert.Single(solid);
+        Assert.Equal(5.0, solid[0].Length(), 4);
+
+        var clamped = DashedPathGenerator.SplitIntoDashes(line, dashLengthMm: 0.0, dashGapMm: 1.0);
+        Assert.NotEmpty(clamped);
+        Assert.All(clamped, d => Assert.True(d.Length() <= DashedPathGenerator.MinDashLengthMm + 1e-4));
+    }
+
+    [Fact]
+    public void ToolpathGenerator_DashedMode_EmitsAlternatingBurnAndTravelMovesAndGCode()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var layer = doc.Layers[0];
+        layer.Mode = LaserOperationMode.Dashed;
+        layer.DashLengthMm = 3.0;
+        layer.DashGapMm = 2.0;
+        layer.PowerPercent = 80.0;
+        layer.Passes = 1;
+
+        doc.Shapes.Add(new LineShape
+        {
+            LayerId = layer.Id,
+            X1 = 0,
+            Y1 = 0,
+            X2 = 13,
+            Y2 = 0
+        });
+
+        var machine = new MachineProfile { MaxSValue = 1000, UseCompactGCode = false };
+        var job = new ToolpathGenerator().Generate(doc, machine);
+
+        var burnMoves = job.Moves.Where(m => !m.IsTravel).ToList();
+        var travelMoves = job.Moves.Where(m => m.IsTravel).ToList();
+
+        Assert.Equal(3, burnMoves.Count);
+        Assert.Equal(9.0, job.TotalCutDistanceMm, 3);
+        Assert.Equal(2, travelMoves.Count);
+        Assert.All(travelMoves, m => Assert.Equal(0, m.PowerS));
+
+        var gcode = GCodeEmitter.Emit(job, machine, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+        Assert.Contains(gcode, l => l.StartsWith("G1 ") && l.Contains("S800"));
+        Assert.Contains(gcode, l => l.StartsWith("G0 ") && l.Contains("S0"));
+    }
+
+    [Fact]
+    public void ToolpathGenerator_DashedMode_MultiplePassesAlignExactSameDashes()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var layer = doc.Layers[0];
+        layer.Mode = LaserOperationMode.Dashed;
+        layer.DashLengthMm = 3.0;
+        layer.DashGapMm = 2.0;
+        layer.Passes = 2;
+
+        doc.Shapes.Add(new LineShape { LayerId = layer.Id, X1 = 0, Y1 = 0, X2 = 11, Y2 = 0 });
+        doc.Shapes.Add(new RectangleShape
+        {
+            LayerId = layer.Id,
+            LocalWidth = 10,
+            LocalHeight = 10,
+            Transform = Matrix2D.CreateTranslation(20, 0)
+        });
+
+        var machine = new MachineProfile { MaxSValue = 1000 };
+        var job = new ToolpathGenerator().Generate(doc, machine);
+
+        var burnMoves = job.Moves.Where(m => !m.IsTravel).ToList();
+        Assert.True(burnMoves.Count >= 4 && burnMoves.Count % 2 == 0);
+
+        int half = burnMoves.Count / 2;
+        for (int i = 0; i < half; i++)
+        {
+            Assert.Equal(burnMoves[i].Start.X, burnMoves[i + half].Start.X, 4);
+            Assert.Equal(burnMoves[i].Start.Y, burnMoves[i + half].Start.Y, 4);
+            Assert.Equal(burnMoves[i].End.X, burnMoves[i + half].End.X, 4);
+            Assert.Equal(burnMoves[i].End.Y, burnMoves[i + half].End.Y, 4);
+        }
+    }
+
+    [Fact]
+    public void ToolpathGenerator_DashedMode_AppliesKerfOffsetBeforeDashing()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var layer = doc.Layers[0];
+        layer.Mode = LaserOperationMode.Dashed;
+        layer.KerfOffsetMm = 0.25;
+        layer.DashLengthMm = 4.0;
+        layer.DashGapMm = 2.0;
+        layer.Passes = 1;
+
+        doc.Shapes.Add(new RectangleShape
+        {
+            LayerId = layer.Id,
+            LocalWidth = 20,
+            LocalHeight = 20,
+            Transform = Matrix2D.CreateTranslation(10, 10)
+        });
+
+        var machine = new MachineProfile { MaxSValue = 1000 };
+        var job = new ToolpathGenerator().Generate(doc, machine);
+
+        Assert.Equal(20.5, job.Bounds.Width, 2);
+        Assert.Equal(20.5, job.Bounds.Height, 2);
+        Assert.True(job.TotalCutDistanceMm < 82.0);
+    }
 }
