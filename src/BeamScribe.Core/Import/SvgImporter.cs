@@ -711,6 +711,17 @@ public sealed partial class SvgImporter
         public bool IsVisible { get; init; } = true;
     }
 
+    private static readonly string[] StylePresentationAttributes =
+    [
+        "display",
+        "visibility",
+        "stroke",
+        "fill",
+        "clip-path",
+        "mask",
+        "filter"
+    ];
+
     private static SvgStyleState MergeStyle(SvgStyleState parent, XElement el, out bool usesClipMaskOrFilter)
     {
         string? stroke = parent.Stroke;
@@ -718,13 +729,37 @@ public sealed partial class SvgImporter
         bool visible = parent.IsVisible;
         bool clipMaskFilter = false;
 
-        ApplyAttr(el, "display", v => { if (v.Equals("none", StringComparison.OrdinalIgnoreCase)) visible = false; });
-        ApplyAttr(el, "visibility", v => { if (v.Equals("hidden", StringComparison.OrdinalIgnoreCase) || v.Equals("collapse", StringComparison.OrdinalIgnoreCase)) visible = false; });
-        ApplyAttr(el, "stroke", v => stroke = v);
-        ApplyAttr(el, "fill", v => fill = v);
-        ApplyAttr(el, "clip-path", v => { if (!v.Equals("none", StringComparison.OrdinalIgnoreCase)) clipMaskFilter = true; });
-        ApplyAttr(el, "mask", v => { if (!v.Equals("none", StringComparison.OrdinalIgnoreCase)) clipMaskFilter = true; });
-        ApplyAttr(el, "filter", v => { if (!v.Equals("none", StringComparison.OrdinalIgnoreCase)) clipMaskFilter = true; });
+        void ApplyStyleProperty(string prop, string val)
+        {
+            switch (prop)
+            {
+                case "display":
+                    if (val.Equals("none", StringComparison.OrdinalIgnoreCase)) visible = false;
+                    break;
+                case "visibility":
+                    if (val.Equals("hidden", StringComparison.OrdinalIgnoreCase) || val.Equals("collapse", StringComparison.OrdinalIgnoreCase))
+                        visible = false;
+                    break;
+                case "stroke":
+                    stroke = val;
+                    break;
+                case "fill":
+                    fill = val;
+                    break;
+                case "clip-path" or "mask" or "filter":
+                    if (!val.Equals("none", StringComparison.OrdinalIgnoreCase)) clipMaskFilter = true;
+                    break;
+            }
+        }
+
+        foreach (string prop in StylePresentationAttributes)
+        {
+            var val = (string?)el.Attribute(prop);
+            if (!string.IsNullOrWhiteSpace(val))
+            {
+                ApplyStyleProperty(prop, val.Trim());
+            }
+        }
 
         string? styleAttr = (string?)el.Attribute("style");
         if (!string.IsNullOrWhiteSpace(styleAttr))
@@ -735,36 +770,12 @@ public sealed partial class SvgImporter
                 if (idx <= 0) continue;
                 string prop = decl[..idx].Trim().ToLowerInvariant();
                 string val = decl[(idx + 1)..].Trim();
-                switch (prop)
-                {
-                    case "display":
-                        if (val.Equals("none", StringComparison.OrdinalIgnoreCase)) visible = false;
-                        break;
-                    case "visibility":
-                        if (val.Equals("hidden", StringComparison.OrdinalIgnoreCase) || val.Equals("collapse", StringComparison.OrdinalIgnoreCase))
-                            visible = false;
-                        break;
-                    case "stroke":
-                        stroke = val;
-                        break;
-                    case "fill":
-                        fill = val;
-                        break;
-                    case "clip-path" or "mask" or "filter":
-                        if (!val.Equals("none", StringComparison.OrdinalIgnoreCase)) clipMaskFilter = true;
-                        break;
-                }
+                ApplyStyleProperty(prop, val);
             }
         }
 
         usesClipMaskOrFilter = clipMaskFilter;
         return new SvgStyleState { Stroke = stroke, Fill = fill, IsVisible = visible };
-    }
-
-    private static void ApplyAttr(XElement el, string name, Action<string> handler)
-    {
-        var v = (string?)el.Attribute(name);
-        if (!string.IsNullOrWhiteSpace(v)) handler(v.Trim());
     }
 
     private static double? ParseLengthToMm(string? raw, double percentBaseMm = 100.0)
@@ -797,22 +808,10 @@ public sealed partial class SvgImporter
 
     private static double? ParseLengthInUserUnits(string? raw)
     {
-        if (string.IsNullOrWhiteSpace(raw)) return null;
-        var match = LengthRegex().Match(raw.Trim().ToLowerInvariant());
-        if (!match.Success) return null;
-        if (!double.TryParse(match.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double val))
+        if (string.IsNullOrWhiteSpace(raw) || raw.TrimEnd().EndsWith('%'))
             return null;
 
-        return match.Groups[2].Value switch
-        {
-            "" or "px" => val,
-            "mm" => val / PxToMm,
-            "cm" => val * 10.0 / PxToMm,
-            "in" => val * 96.0,
-            "pt" => val * (96.0 / 72.0),
-            "pc" => val * 16.0,
-            _ => val
-        };
+        return ParseLengthToMm(raw) / PxToMm;
     }
 
     private static Matrix2D ParseTransform(string? raw)
