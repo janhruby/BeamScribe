@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-
 namespace BeamScribe.Core.Models;
 
 public sealed class AppSettings

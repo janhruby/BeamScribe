@@ -1,4 +1,3 @@
-using System;
 using BeamScribe.Core.Models;
 
 namespace BeamScribe.Core.Grbl;

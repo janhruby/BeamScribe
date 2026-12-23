@@ -1,4 +1,3 @@
-using System;
 using System.Globalization;
 using BeamScribe.Core.Editing;
 using BeamScribe.Core.Geometry;

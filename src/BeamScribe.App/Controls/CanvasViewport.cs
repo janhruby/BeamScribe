@@ -1,4 +1,3 @@
-using System;
 using System.Windows;
 using BeamScribe.Core.Geometry;
 using SkiaSharp;

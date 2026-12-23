@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using System.Globalization;
 using BeamScribe.Core.Geometry;
 using BeamScribe.Core.Models;

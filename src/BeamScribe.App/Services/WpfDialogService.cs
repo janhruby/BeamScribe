@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using System.Windows;
 using BeamScribe.App.ViewModels;
 using BeamScribe.App.Views;

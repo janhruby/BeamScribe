@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-
 namespace BeamScribe.Core.Grbl;
 
 public static class GrblErrorCatalog
