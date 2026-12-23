@@ -33,6 +33,36 @@ public class HatchFillAndKerfTests
     }
 
     [Fact]
+    public void KerfOffset_DirectCallerWithUnnormalizedOverlappingSquares_UnionsAndInflates()
+    {
+        var left = new Polyline2D(new[]
+        {
+            new Point2D(10, 10),
+            new Point2D(25, 10),
+            new Point2D(25, 30),
+            new Point2D(10, 30)
+        }, isClosed: true);
+        var right = new Polyline2D(new[]
+        {
+            new Point2D(20, 10),
+            new Point2D(35, 10),
+            new Point2D(35, 30),
+            new Point2D(20, 30)
+        }, isClosed: true);
+
+        var rawPaths = Clipper2Helper.ToPaths64(new[] { left, right });
+        var expanded = Clipper2Helper.ApplyKerfOffset(rawPaths, kerfMm: 0.25);
+        var outPolys = Clipper2Helper.ToPolylines2D(expanded, isClosed: true);
+
+        Assert.Single(outPolys);
+        var b = outPolys[0].GetBounds();
+        Assert.Equal(25.5, b.Width, 2);
+        Assert.Equal(20.5, b.Height, 2);
+        Assert.Equal(9.75, b.MinX, 2);
+        Assert.Equal(9.75, b.MinY, 2);
+    }
+
+    [Fact]
     public void HatchFill_HollowSquare_LeavesHoleUnburnedAndAddsBidirectionalOverscan()
     {
         var outer = new Polyline2D(new[]
