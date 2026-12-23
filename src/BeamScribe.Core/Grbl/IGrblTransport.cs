@@ -18,4 +18,6 @@ public interface IGrblTransport : IDisposable
     Task DisconnectAsync();
     Task SendLineAsync(string line, CancellationToken ct = default);
     void SendRealtimeByte(byte value);
+    Task SendEmergencyStopAsync(CancellationToken ct = default)
+        => Task.Run(() => SendRealtimeByte(0x18), ct);
 }

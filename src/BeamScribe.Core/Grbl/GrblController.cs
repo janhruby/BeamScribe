@@ -20,6 +20,7 @@ public sealed class GrblController : IDisposable
 
     private IGrblTransport? _transport;
     private Timer? _pollTimer;
+    private int _pollInFlight;
     private GrblConnectionOptions _options = new();
     private int _rxBufferUsed;
     private TaskCompletionSource<bool>? _ackSignal;
@@ -104,7 +105,18 @@ public sealed class GrblController : IDisposable
             if (_isStreaming && !_options.PollStatusDuringJob) return;
             var t = _transport;
             if (t is not { IsConnected: true }) return;
-            try { t.SendRealtimeByte((byte)'?'); } catch { }
+            if (Interlocked.CompareExchange(ref _pollInFlight, 1, 0) != 0) return;
+            try
+            {
+                t.SendRealtimeByte((byte)'?');
+            }
+            catch
+            {
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _pollInFlight, 0);
+            }
         }, null, dueTime: interval, period: interval);
     }
 
@@ -120,6 +132,7 @@ public sealed class GrblController : IDisposable
         _jobCts?.Cancel();
         _pollTimer?.Dispose();
         _pollTimer = null;
+        Interlocked.Exchange(ref _pollInFlight, 0);
 
         if (_transport != null)
         {
@@ -210,13 +223,26 @@ public sealed class GrblController : IDisposable
     {
         Log(LogDirection.System, "EMERGENCY STOP (Soft Reset 0x18 + M5).");
         _jobCts?.Cancel();
-        _transport?.SendRealtimeByte(0x18);
         lock (_streamLock)
         {
             _pendingLineBytes.Clear();
             _rxBufferUsed = 0;
             _ackSignal?.TrySetCanceled();
         }
+
+        var transport = _transport;
+        if (transport != null)
+        {
+            try
+            {
+                await transport.SendEmergencyStopAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                OnTransportError($"Emergency stop failed: {ex.Message}");
+            }
+        }
+
         await Task.Delay(60).ConfigureAwait(false);
         if (_transport is { IsConnected: true })
         {
@@ -550,6 +576,7 @@ public sealed class GrblController : IDisposable
         _disposed = true;
         _pollTimer?.Dispose();
         _pollTimer = null;
+        Interlocked.Exchange(ref _pollInFlight, 0);
         _jobCts?.Cancel();
         _jobCts?.Dispose();
         _transport?.Dispose();

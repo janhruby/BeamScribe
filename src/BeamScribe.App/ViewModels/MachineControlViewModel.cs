@@ -35,6 +35,7 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
 
     private CancellationTokenSource? _jobRunCts;
     private int _consoleHistoryIdx = -1;
+    private bool _initialPortSelectionApplied;
 
     public ObservableCollection<string> AvailablePorts { get; } = new();
     public ObservableCollection<string> ConsoleLines => _consoleLines;
@@ -85,7 +86,8 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
             onFlush: ApplyUiFlushBatch,
             flushIntervalMs: GrblUiFlushBatcher.DefaultFlushIntervalMs);
 
-        RefreshPorts();
+        AvailablePorts.Add(SerialGrblTransport.VirtualPortName);
+        SelectedPort = SerialGrblTransport.VirtualPortName;
 
         _grbl.StatusUpdated += OnGrblStatusUpdated;
         _grbl.LogAdded += OnGrblLogAdded;
@@ -136,17 +138,35 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private void RefreshPorts()
+    public async Task RefreshPortsAsync()
     {
-        var ports = SerialGrblTransport.GetAvailablePorts();
-        AvailablePorts.Clear();
-        foreach (var p in ports) AvailablePorts.Add(p);
-        if (SelectedPort == null || !AvailablePorts.Contains(SelectedPort))
+        var ports = await Task.Run(SerialGrblTransport.GetAvailablePorts);
+        ApplyAvailablePorts(ports);
+    }
+
+    private void ApplyAvailablePorts(IReadOnlyList<string> ports)
+    {
+        void Update()
         {
-            SelectedPort = _settings.LastComPort != null && AvailablePorts.Contains(_settings.LastComPort)
-                ? _settings.LastComPort
-                : AvailablePorts.FirstOrDefault();
+            bool preferSavedPort = !_initialPortSelectionApplied &&
+                string.Equals(SelectedPort, SerialGrblTransport.VirtualPortName, StringComparison.OrdinalIgnoreCase);
+            _initialPortSelectionApplied = true;
+
+            AvailablePorts.Clear();
+            foreach (var p in ports) AvailablePorts.Add(p);
+            if (preferSavedPort || SelectedPort == null || !AvailablePorts.Contains(SelectedPort))
+            {
+                SelectedPort = _settings.LastComPort != null && AvailablePorts.Contains(_settings.LastComPort)
+                    ? _settings.LastComPort
+                    : AvailablePorts.FirstOrDefault();
+            }
         }
+
+        var disp = Application.Current?.Dispatcher;
+        if (disp != null && !disp.CheckAccess())
+            disp.Invoke(Update);
+        else
+            Update();
     }
 
     [RelayCommand]
@@ -178,11 +198,12 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
 
     public async Task TryAutoConnectOnStartupAsync()
     {
+        await RefreshPortsAsync();
+
         if (IsConnected) return;
         var machine = _getMachine();
         if (!machine.AutoConnectOnStartup) return;
 
-        RefreshPorts();
         string? targetPort = SerialGrblTransport.ResolveAutoConnectPort(AvailablePorts, _settings.LastComPort);
         if (string.IsNullOrEmpty(targetPort))
         {

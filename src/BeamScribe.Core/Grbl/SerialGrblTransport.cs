@@ -13,12 +13,18 @@ public sealed class SerialGrblTransport : IGrblTransport
     public const string VirtualPortName = "[Virtual GRBL Simulator]";
     public const int MaxIncomingLineLength = 4096;
 
+    private const int EmergencyStopWriteLockTimeoutMs = 500;
+
     private SerialPort? _port;
     private CancellationTokenSource? _readCts;
     private Thread? _readThread;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private readonly object _writeCancelLock = new();
+    private CancellationTokenSource? _writeQueueCts = new();
     private string _lineEnding = "\n";
     private volatile bool _isReadLoopAlive;
+    private volatile bool _disposed;
+    private int _emergencyStopPending;
 
     public bool IsConnected => _port is { IsOpen: true } && _isReadLoopAlive;
     public string PortName { get; private set; } = string.Empty;
@@ -65,9 +71,11 @@ public sealed class SerialGrblTransport : IGrblTransport
     public Task ConnectAsync(string port, int baudRate, CancellationToken ct = default)
         => ConnectAsync(port, baudRate, options: null, ct);
 
-    public Task ConnectAsync(string port, int baudRate, GrblConnectionOptions? options, CancellationToken ct = default)
+    public async Task ConnectAsync(string port, int baudRate, GrblConnectionOptions? options, CancellationToken ct = default)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         if (IsConnected) throw new InvalidOperationException("Already connected.");
+        ct.ThrowIfCancellationRequested();
 
         var opts = options ?? new GrblConnectionOptions();
         _lineEnding = opts.UseCrLfLineEndings ? "\r\n" : "\n";
@@ -82,7 +90,40 @@ public sealed class SerialGrblTransport : IGrblTransport
             WriteTimeout = 2000
         };
 
-        sp.Open();
+        using var cancelReg = ct.Register(() =>
+        {
+            try { if (sp.IsOpen) sp.Close(); } catch { }
+        });
+
+        try
+        {
+            await Task.Run(() =>
+            {
+                ct.ThrowIfCancellationRequested();
+                sp.Open();
+            }, ct).ConfigureAwait(false);
+
+            if (ct.IsCancellationRequested || _disposed)
+            {
+                try { if (sp.IsOpen) sp.Close(); } catch { }
+                sp.Dispose();
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                ct.ThrowIfCancellationRequested();
+            }
+        }
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            try { if (sp.IsOpen) sp.Close(); } catch { }
+            sp.Dispose();
+            throw new OperationCanceledException(ct);
+        }
+        catch
+        {
+            try { if (sp.IsOpen) sp.Close(); } catch { }
+            sp.Dispose();
+            throw;
+        }
+
         _port = sp;
         PortName = port;
         _readCts = new CancellationTokenSource();
@@ -95,7 +136,6 @@ public sealed class SerialGrblTransport : IGrblTransport
             Name = $"BeamScribe Serial Reader ({port})"
         };
         _readThread.Start();
-        return Task.CompletedTask;
     }
 
     public async Task DisconnectAsync()
@@ -110,6 +150,7 @@ public sealed class SerialGrblTransport : IGrblTransport
         _readCts = null;
         PortName = string.Empty;
 
+        CancelPendingWrites();
         cts?.Cancel();
 
         if (port != null)
@@ -144,28 +185,100 @@ public sealed class SerialGrblTransport : IGrblTransport
             throw new ArgumentException("Serial line cannot contain embedded line breaks or null characters.", nameof(line));
         }
 
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
-        try
+        CancellationTokenSource linkedCts;
+        lock (_writeCancelLock)
         {
-            if (sp is not { IsOpen: true } || !_isReadLoopAlive)
-            {
-                throw new InvalidOperationException("Serial port is not connected.");
-            }
+            ObjectDisposedException.ThrowIf(_disposed || _writeQueueCts is null, this);
+            linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _writeQueueCts.Token);
+        }
 
-            byte[] bytes = Encoding.ASCII.GetBytes(sanitized + _lineEnding);
-            sp.Write(bytes, 0, bytes.Length);
-        }
-        finally
+        using (linkedCts)
         {
-            _writeLock.Release();
+            await _writeLock.WaitAsync(linkedCts.Token).ConfigureAwait(false);
+            try
+            {
+                linkedCts.Token.ThrowIfCancellationRequested();
+                if (sp is not { IsOpen: true } || !_isReadLoopAlive)
+                {
+                    throw new InvalidOperationException("Serial port is not connected.");
+                }
+
+                byte[] bytes = Encoding.ASCII.GetBytes(sanitized + _lineEnding);
+                sp.Write(bytes, 0, bytes.Length);
+            }
+            finally
+            {
+                _writeLock.Release();
+            }
         }
+    }
+
+    public Task SendEmergencyStopAsync(CancellationToken ct = default)
+    {
+        CancelPendingWrites();
+        Interlocked.Increment(ref _emergencyStopPending);
+
+        return Task.Run(async () =>
+        {
+            bool lockAcquired = false;
+            try
+            {
+                var sp = _port;
+                if (sp is not { IsOpen: true } || !_isReadLoopAlive)
+                {
+                    ErrorOccurred?.Invoke("Serial emergency stop (0x18) failed: Serial port is not connected.");
+                    return;
+                }
+
+                lockAcquired = await _writeLock.WaitAsync(EmergencyStopWriteLockTimeoutMs, ct).ConfigureAwait(false);
+                if (!lockAcquired)
+                {
+                    ErrorOccurred?.Invoke("Serial emergency stop (0x18) failed: Timed out waiting for serial write lock.");
+                    return;
+                }
+
+                sp = _port;
+                if (sp is not { IsOpen: true } || !_isReadLoopAlive)
+                {
+                    ErrorOccurred?.Invoke("Serial emergency stop (0x18) failed: Serial port is not connected.");
+                    return;
+                }
+
+                byte[] buf = { 0x18 };
+                sp.Write(buf, 0, 1);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                ErrorOccurred?.Invoke($"Serial emergency stop (0x18) failed: {ex.Message}");
+            }
+            finally
+            {
+                if (lockAcquired)
+                {
+                    try { _writeLock.Release(); } catch (ObjectDisposedException) { }
+                }
+                Interlocked.Decrement(ref _emergencyStopPending);
+            }
+        }, ct);
     }
 
     public void SendRealtimeByte(byte value)
     {
         var sp = _port;
         if (sp is not { IsOpen: true } || !_isReadLoopAlive) return;
-        if (!_writeLock.Wait(500)) return;
+        if (value != 0x18 && Volatile.Read(ref _emergencyStopPending) > 0) return;
+        if (!_writeLock.Wait(500))
+        {
+            if (value == 0x18)
+            {
+                ErrorOccurred?.Invoke("Serial emergency stop (0x18) failed: Timed out waiting for serial write lock.");
+            }
+            return;
+        }
         try
         {
             if (sp is not { IsOpen: true } || !_isReadLoopAlive) return;
@@ -179,6 +292,22 @@ public sealed class SerialGrblTransport : IGrblTransport
         finally
         {
             _writeLock.Release();
+        }
+    }
+
+    private void CancelPendingWrites(bool disposing = false)
+    {
+        CancellationTokenSource? oldCts;
+        lock (_writeCancelLock)
+        {
+            oldCts = _writeQueueCts;
+            _writeQueueCts = disposing ? null : new CancellationTokenSource();
+        }
+
+        if (oldCts != null)
+        {
+            try { oldCts.Cancel(); } catch { }
+            oldCts.Dispose();
         }
     }
 
@@ -256,7 +385,9 @@ public sealed class SerialGrblTransport : IGrblTransport
 
     public void Dispose()
     {
+        _disposed = true;
         _isReadLoopAlive = false;
+        CancelPendingWrites(disposing: true);
         _readCts?.Cancel();
         try { _port?.Close(); } catch { }
         _port?.Dispose();
