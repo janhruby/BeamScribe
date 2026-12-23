@@ -8,6 +8,7 @@
 *.slnx   text eol=crlf
 *.json   text
 *.md     text
+.githooks/* text eol=lf
 
 # Binary assets
 *.png    binary

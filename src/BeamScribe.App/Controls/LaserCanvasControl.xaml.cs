@@ -307,66 +307,66 @@ public partial class LaserCanvasControl : UserControl
                 break;
 
             case DragMode.MoveShapes:
-            {
-                double dx = world.X - _dragStartWorld.X;
-                double dy = world.Y - _dragStartWorld.Y;
-                if (SnapToGrid && GridSpacingMm > 0)
                 {
-                    double targetMinX = Math.Round((_dragStartBounds.MinX + dx) / GridSpacingMm) * GridSpacingMm;
-                    double targetMinY = Math.Round((_dragStartBounds.MinY + dy) / GridSpacingMm) * GridSpacingMm;
-                    dx = targetMinX - _dragStartBounds.MinX;
-                    dy = targetMinY - _dragStartBounds.MinY;
-                }
+                    double dx = world.X - _dragStartWorld.X;
+                    double dy = world.Y - _dragStartWorld.Y;
+                    if (SnapToGrid && GridSpacingMm > 0)
+                    {
+                        double targetMinX = Math.Round((_dragStartBounds.MinX + dx) / GridSpacingMm) * GridSpacingMm;
+                        double targetMinY = Math.Round((_dragStartBounds.MinY + dy) / GridSpacingMm) * GridSpacingMm;
+                        dx = targetMinX - _dragStartBounds.MinX;
+                        dy = targetMinY - _dragStartBounds.MinY;
+                    }
 
-                if (Math.Abs(dx) > 1e-3 || Math.Abs(dy) > 1e-3)
-                {
-                    EnsureUndoCheckpointForDrag();
-                }
+                    if (Math.Abs(dx) > 1e-3 || Math.Abs(dy) > 1e-3)
+                    {
+                        EnsureUndoCheckpointForDrag();
+                    }
 
-                var shiftMat = Matrix2D.CreateTranslation(dx, dy);
-                foreach (var s in Selection.GetSelectedShapes(Document))
-                {
-                    if (_dragStartTransforms.TryGetValue(s.Id, out var orig))
-                        s.Transform = Matrix2D.Multiply(shiftMat, orig);
+                    var shiftMat = Matrix2D.CreateTranslation(dx, dy);
+                    foreach (var s in Selection.GetSelectedShapes(Document))
+                    {
+                        if (_dragStartTransforms.TryGetValue(s.Id, out var orig))
+                            s.Transform = Matrix2D.Multiply(shiftMat, orig);
+                    }
+                    if (_undoPushedForDrag) DocumentMutated?.Invoke();
+                    InvalidateCanvas();
+                    break;
                 }
-                if (_undoPushedForDrag) DocumentMutated?.Invoke();
-                InvalidateCanvas();
-                break;
-            }
 
             case DragMode.ResizeHandle:
-            {
-                ApplyResizeDrag(world);
-                InvalidateCanvas();
-                break;
-            }
+                {
+                    ApplyResizeDrag(world);
+                    InvalidateCanvas();
+                    break;
+                }
 
             case DragMode.RotateHandle:
-            {
-                var c = _dragStartBounds.Center;
-                double a0 = Math.Atan2(_dragStartWorld.Y - c.Y, _dragStartWorld.X - c.X);
-                double a1 = Math.Atan2(world.Y - c.Y, world.X - c.X);
-                double deg = (a1 - a0) * 180.0 / Math.PI;
-                if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0)
                 {
-                    deg = Math.Round(deg / 15.0) * 15.0;
-                }
+                    var c = _dragStartBounds.Center;
+                    double a0 = Math.Atan2(_dragStartWorld.Y - c.Y, _dragStartWorld.X - c.X);
+                    double a1 = Math.Atan2(world.Y - c.Y, world.X - c.X);
+                    double deg = (a1 - a0) * 180.0 / Math.PI;
+                    if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0)
+                    {
+                        deg = Math.Round(deg / 15.0) * 15.0;
+                    }
 
-                if (Math.Abs(deg) > 1e-2)
-                {
-                    EnsureUndoCheckpointForDrag();
-                }
+                    if (Math.Abs(deg) > 1e-2)
+                    {
+                        EnsureUndoCheckpointForDrag();
+                    }
 
-                var rot = Matrix2D.CreateRotationDegrees(deg, c.X, c.Y);
-                foreach (var s in Selection.GetSelectedShapes(Document))
-                {
-                    if (_dragStartTransforms.TryGetValue(s.Id, out var orig))
-                        s.Transform = Matrix2D.Multiply(rot, orig);
+                    var rot = Matrix2D.CreateRotationDegrees(deg, c.X, c.Y);
+                    foreach (var s in Selection.GetSelectedShapes(Document))
+                    {
+                        if (_dragStartTransforms.TryGetValue(s.Id, out var orig))
+                            s.Transform = Matrix2D.Multiply(rot, orig);
+                    }
+                    if (_undoPushedForDrag) DocumentMutated?.Invoke();
+                    InvalidateCanvas();
+                    break;
                 }
-                if (_undoPushedForDrag) DocumentMutated?.Invoke();
-                InvalidateCanvas();
-                break;
-            }
         }
     }
 
