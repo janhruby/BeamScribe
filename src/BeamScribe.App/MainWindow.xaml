@@ -125,30 +125,36 @@
                           Style="{StaticResource CompactComboBoxStyle}" Width="118" Margin="0,2,6,2"/>
 
                 <TextBlock Text="X:" Margin="0,2,3,2" Foreground="{StaticResource TextMutedBrush}" FontSize="12"/>
-                <TextBox Text="{Binding TransformBar.NumX, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding TransformBar.HasSelection}"
+                <TextBox x:Name="NumXBox" Text="{Binding TransformBar.NumX, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" IsEnabled="{Binding TransformBar.HasSelection}"
+                         AutomationProperties.Name="X position (mm)"
                          Style="{StaticResource CompactTextBoxStyle}" Width="56" Margin="0,2,5,2" KeyDown="OnPositionBoxKeyDown" LostFocus="OnPositionBoxLostFocus"/>
 
                 <TextBlock Text="Y:" Margin="0,2,3,2" Foreground="{StaticResource TextMutedBrush}" FontSize="12"/>
-                <TextBox Text="{Binding TransformBar.NumY, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding TransformBar.HasSelection}"
+                <TextBox x:Name="NumYBox" Text="{Binding TransformBar.NumY, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" IsEnabled="{Binding TransformBar.HasSelection}"
+                         AutomationProperties.Name="Y position (mm)"
                          Style="{StaticResource CompactTextBoxStyle}" Width="56" Margin="0,2,6,2" KeyDown="OnPositionBoxKeyDown" LostFocus="OnPositionBoxLostFocus"/>
 
                 <TextBlock Text="W:" Margin="0,2,3,2" Foreground="{StaticResource TextMutedBrush}" FontSize="12"/>
-                <TextBox Text="{Binding TransformBar.NumW, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding TransformBar.HasSelection}"
+                <TextBox x:Name="NumWBox" Text="{Binding TransformBar.NumW, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" IsEnabled="{Binding TransformBar.HasSelection}"
+                         AutomationProperties.Name="Width (mm)"
                          Style="{StaticResource CompactTextBoxStyle}" Width="56" Margin="0,2,4,2" KeyDown="OnWidthBoxKeyDown" LostFocus="OnWidthBoxLostFocus"/>
 
                 <ToggleButton Content="Lock" IsChecked="{Binding TransformBar.LockAspectRatio}" ToolTip="Lock Aspect Ratio"
                               Style="{StaticResource CompactToggleButtonStyle}" Margin="0,2,4,2" Padding="6,3"/>
 
                 <TextBlock Text="H:" Margin="0,2,3,2" Foreground="{StaticResource TextMutedBrush}" FontSize="12"/>
-                <TextBox Text="{Binding TransformBar.NumH, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding TransformBar.HasSelection}"
+                <TextBox x:Name="NumHBox" Text="{Binding TransformBar.NumH, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" IsEnabled="{Binding TransformBar.HasSelection}"
+                         AutomationProperties.Name="Height (mm)"
                          Style="{StaticResource CompactTextBoxStyle}" Width="56" Margin="0,2,6,2" KeyDown="OnHeightBoxKeyDown" LostFocus="OnHeightBoxLostFocus"/>
 
                 <TextBlock Text="Rot°:" Margin="0,2,3,2" Foreground="{StaticResource TextMutedBrush}" FontSize="12"/>
-                <TextBox Text="{Binding TransformBar.NumRot, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding TransformBar.HasSelection}"
+                <TextBox x:Name="NumRotBox" Text="{Binding TransformBar.NumRot, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" IsEnabled="{Binding TransformBar.HasSelection}"
+                         AutomationProperties.Name="Rotation (degrees)"
                          Style="{StaticResource CompactTextBoxStyle}" Width="46" Margin="0,2,6,2" KeyDown="OnRotBoxKeyDown" LostFocus="OnRotBoxLostFocus"/>
 
                 <TextBlock Text="R:" ToolTip="Corner Radius (mm)" Margin="0,2,3,2" Foreground="{StaticResource TextMutedBrush}" FontSize="12"/>
-                <TextBox Text="{Binding TransformBar.NumCornerRadius, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding TransformBar.CanEditCornerRadius}"
+                <TextBox x:Name="NumCornerBox" Text="{Binding TransformBar.NumCornerRadius, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" IsEnabled="{Binding TransformBar.CanEditCornerRadius}"
+                         AutomationProperties.Name="Corner radius (mm)"
                          Style="{StaticResource CompactTextBoxStyle}" Width="46" Margin="0,2,4,2" KeyDown="OnCornerBoxKeyDown" LostFocus="OnCornerBoxLostFocus"/>
 
                 <Rectangle Width="1" Height="18" Fill="{StaticResource BorderBrushDark}" Margin="4,2"/>
@@ -210,7 +216,42 @@
 
                 <TextBlock Grid.Column="1" Text="{Binding Machine.MachinePosText}" Margin="0,0,14,0" FontFamily="Consolas" FontSize="12"/>
                 <TextBlock Grid.Column="2" Text="{Binding Machine.WorkPosText}" Margin="0,0,14,0" FontFamily="Consolas" FontSize="12"/>
-                <TextBlock Grid.Column="3" Text="{Binding TransformBar.SelectionStatusText}" Foreground="{StaticResource TextMutedBrush}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                <Grid Grid.Column="3" Margin="0,0,12,0">
+                    <TextBlock Text="{Binding TransformBar.SelectionStatusText}"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               FontSize="12"
+                               TextTrimming="CharacterEllipsis">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="VerticalAlignment" Value="Center"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding TransformBar.HasValidationErrors}" Value="True">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Width="14"
+                                Height="14"
+                                CornerRadius="7"
+                                Background="{StaticResource DangerBrush}"
+                                Margin="0,0,6,0"
+                                VerticalAlignment="Center"
+                                Visibility="{Binding TransformBar.HasValidationErrors, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="!" Foreground="White" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <TextBlock x:Name="TransformValidationSummaryText"
+                                   Text="{Binding TransformBar.ValidationSummary}"
+                                   Foreground="{StaticResource DangerTextBrush}"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis"
+                                   AutomationProperties.LiveSetting="Assertive"
+                                   AutomationProperties.Name="Transform input validation error"/>
+                    </StackPanel>
+                </Grid>
                 <TextBlock Grid.Column="4" Text="{Binding CursorCoordsText}" Margin="0,0,14,0" FontFamily="Consolas" FontSize="12"/>
                 <TextBlock Grid.Column="5" Text="{Binding ZoomText}" Width="52" TextAlignment="Right" FontFamily="Consolas" FontSize="12"/>
             </Grid>

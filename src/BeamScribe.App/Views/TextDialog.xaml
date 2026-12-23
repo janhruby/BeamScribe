@@ -3,11 +3,15 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Add Vector Text"
         Icon="/Assets/BeamScribe.ico"
-        Width="420" SizeToContent="Height"
+        Width="440" SizeToContent="Height"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+    </Window.Resources>
     <Grid Margin="14">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -18,20 +22,54 @@
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
 
-        <TextBlock Grid.Row="0" Grid.Column="0" Text="Text:" Margin="0,0,8,8"/>
-        <TextBox Grid.Row="0" Grid.Column="1" x:Name="PromptTextBox" Text="BeamScribe" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,0,8"/>
+        <Border Grid.Row="0" Grid.ColumnSpan="2"
+                Style="{StaticResource ErrorSummaryBannerStyle}"
+                Visibility="{Binding HasValidationErrors, Converter={StaticResource BoolToVis}}">
+            <StackPanel Orientation="Horizontal">
+                <Border Width="14" Height="14" CornerRadius="7" Background="{StaticResource DangerBrush}" Margin="0,1,8,0" VerticalAlignment="Top">
+                    <TextBlock Text="!" Foreground="White" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <TextBlock x:Name="ErrorSummaryText"
+                           Text="{Binding ValidationSummary}"
+                           Foreground="{StaticResource DangerTextBrush}"
+                           FontSize="12"
+                           TextWrapping="Wrap"
+                           AutomationProperties.LiveSetting="Assertive"
+                           AutomationProperties.Name="Validation error summary"/>
+            </StackPanel>
+        </Border>
 
-        <TextBlock Grid.Row="1" Grid.Column="0" Text="Font:" Margin="0,0,8,8"/>
-        <ComboBox Grid.Row="1" Grid.Column="1" x:Name="FontCombo" Style="{StaticResource CompactComboBoxStyle}" Margin="0,0,0,8" IsEditable="False"/>
-
-        <TextBlock Grid.Row="2" Grid.Column="0" Text="Height (mm):" Margin="0,0,8,8"/>
-        <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,8">
-            <TextBox x:Name="SizeInput" Text="20" Style="{StaticResource CompactTextBoxStyle}" Width="75"/>
-            <CheckBox x:Name="BoldCheck" Content="Bold" Margin="14,0,12,0"/>
-            <CheckBox x:Name="ItalicCheck" Content="Italic"/>
+        <TextBlock Grid.Row="1" Grid.Column="0" Text="Text:" VerticalAlignment="Top" Margin="0,5,8,8"/>
+        <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,0,0,6">
+            <TextBox x:Name="PromptTextBox"
+                     Text="{Binding Text, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                     AutomationProperties.Name="Vector text"
+                     Style="{StaticResource CompactTextBoxStyle}"
+                     LostFocus="OnTextLostFocus"/>
+            <TextBlock Text="{Binding TextError}" Style="{StaticResource FieldErrorTextStyle}"/>
         </StackPanel>
 
-        <StackPanel Grid.Row="3" Grid.ColumnSpan="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+        <TextBlock Grid.Row="2" Grid.Column="0" Text="Font:" Margin="0,0,8,8"/>
+        <ComboBox Grid.Row="2" Grid.Column="1" x:Name="FontCombo"
+                  SelectedItem="{Binding SelectedFontFamily}"
+                  AutomationProperties.Name="Font family"
+                  Style="{StaticResource CompactComboBoxStyle}" Margin="0,0,0,8" IsEditable="False"/>
+
+        <TextBlock Grid.Row="3" Grid.Column="0" Text="Height (mm):" VerticalAlignment="Top" Margin="0,5,8,8"/>
+        <StackPanel Grid.Row="3" Grid.Column="1" Margin="0,0,0,6">
+            <StackPanel Orientation="Horizontal">
+                <TextBox x:Name="SizeInput"
+                         Text="{Binding FontSizeText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                         AutomationProperties.Name="Font height (mm)"
+                         Style="{StaticResource CompactTextBoxStyle}" Width="75"
+                         LostFocus="OnSizeLostFocus"/>
+                <CheckBox x:Name="BoldCheck" Content="Bold" IsChecked="{Binding IsBold}" Margin="14,0,12,0"/>
+                <CheckBox x:Name="ItalicCheck" Content="Italic" IsChecked="{Binding IsItalic}"/>
+            </StackPanel>
+            <TextBlock Text="{Binding FontSizeError}" Style="{StaticResource FieldErrorTextStyle}"/>
+        </StackPanel>
+
+        <StackPanel Grid.Row="4" Grid.ColumnSpan="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
             <Button Content="Cancel" IsCancel="True" Style="{StaticResource CompactButtonStyle}" Width="80" Margin="0,0,8,0"/>
             <Button Content="Add Text" IsDefault="True" Style="{StaticResource AccentButtonStyle}" Width="96" Click="OnOkClick"/>
         </StackPanel>

@@ -1,0 +1,149 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Xml.Linq;
+
+namespace BeamScribe.App.Tests;
+
+public class DarkThemeValidationTests
+{
+    private static readonly XNamespace WpfNs = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+    private static readonly XNamespace XamlNs = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+    [Fact]
+    public void CompactTextBoxStyle_UsesAccessibleErrorTemplateAndExposesErrorMetadata()
+    {
+        var doc = LoadXaml("src", "BeamScribe.App", "Theme", "DarkTheme.xaml");
+        var root = doc.Root!;
+
+        var errorTemplate = root.Elements(WpfNs + "ControlTemplate")
+            .SingleOrDefault(t => t.Attribute(XamlNs + "Key")?.Value == "AccessibleInputErrorTemplate");
+        Assert.NotNull(errorTemplate);
+        Assert.Contains(errorTemplate!.Descendants(WpfNs + "AdornedElementPlaceholder"), _ => true);
+        Assert.Contains(
+            errorTemplate.Descendants(WpfNs + "Border"),
+            b => b.Attribute("BorderBrush")?.Value == "{StaticResource DangerBrush}");
+        Assert.Contains(
+            errorTemplate.Descendants(WpfNs + "TextBlock"),
+            tb => tb.Attribute("Text")?.Value == "!");
+
+        var style = root.Elements(WpfNs + "Style")
+            .Single(s => s.Attribute(XamlNs + "Key")?.Value == "CompactTextBoxStyle");
+
+        var errorTemplateSetter = style.Elements(WpfNs + "Setter")
+            .SingleOrDefault(s => s.Attribute("Property")?.Value == "Validation.ErrorTemplate");
+        Assert.NotNull(errorTemplateSetter);
+        Assert.Equal("{StaticResource AccessibleInputErrorTemplate}", errorTemplateSetter!.Attribute("Value")?.Value);
+
+        var styleTriggers = style.Element(WpfNs + "Style.Triggers");
+        Assert.NotNull(styleTriggers);
+        var hasErrorStyleTrigger = styleTriggers!.Elements(WpfNs + "Trigger")
+            .SingleOrDefault(t => t.Attribute("Property")?.Value == "Validation.HasError"
+                               && t.Attribute("Value")?.Value == "True");
+        Assert.NotNull(hasErrorStyleTrigger);
+
+        var toolTipSetter = hasErrorStyleTrigger!.Elements(WpfNs + "Setter")
+            .SingleOrDefault(s => s.Attribute("Property")?.Value == "ToolTip");
+        var helpTextSetter = hasErrorStyleTrigger.Elements(WpfNs + "Setter")
+            .SingleOrDefault(s => s.Attribute("Property")?.Value == "AutomationProperties.HelpText");
+        Assert.NotNull(toolTipSetter);
+        Assert.NotNull(helpTextSetter);
+        Assert.Contains("Validation.Errors", toolTipSetter!.Attribute("Value")?.Value ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("Validation.Errors", helpTextSetter!.Attribute("Value")?.Value ?? string.Empty, StringComparison.Ordinal);
+
+        var templateHasErrorTrigger = style.Descendants(WpfNs + "ControlTemplate.Triggers")
+            .Elements(WpfNs + "Trigger")
+            .SingleOrDefault(t => t.Attribute("Property")?.Value == "Validation.HasError"
+                               && t.Attribute("Value")?.Value == "True");
+        Assert.NotNull(templateHasErrorTrigger);
+        Assert.Contains(
+            templateHasErrorTrigger!.Elements(WpfNs + "Setter"),
+            s => s.Attribute("TargetName")?.Value == "Bd"
+                 && s.Attribute("Property")?.Value == "BorderBrush"
+                 && s.Attribute("Value")?.Value == "{StaticResource DangerBrush}");
+    }
+
+    [Fact]
+    public void DangerTextColor_MeetsWcagAaTextContrastOnDarkSurfaces()
+    {
+        var doc = LoadXaml("src", "BeamScribe.App", "Theme", "DarkTheme.xaml");
+        var colors = doc.Root!.Elements(WpfNs + "Color")
+            .ToDictionary(e => e.Attribute(XamlNs + "Key")!.Value, e => e.Value.Trim());
+
+        string dangerText = colors["DangerTextColor"];
+        Assert.True(ComputeContrastRatio(dangerText, colors["BgWindowColor"]) >= 4.5);
+        Assert.True(ComputeContrastRatio(dangerText, colors["BgPanelColor"]) >= 4.5);
+        Assert.True(ComputeContrastRatio(dangerText, colors["DangerSurfaceColor"]) >= 4.5);
+    }
+
+    [Theory]
+    [InlineData("src/BeamScribe.App/MainWindow.xaml", "TransformValidationSummaryText")]
+    [InlineData("src/BeamScribe.App/Views/GridArrayDialog.xaml", "ErrorSummaryText")]
+    [InlineData("src/BeamScribe.App/Views/TextDialog.xaml", "ErrorSummaryText")]
+    [InlineData("src/BeamScribe.App/Views/MachineSettingsDialog.xaml", "ErrorSummaryText")]
+    [InlineData("src/BeamScribe.App/Views/PresetsDialog.xaml", "ErrorSummaryText")]
+    public void Views_ExposeAssertiveLiveRegionForValidationSummaries(string relativePath, string expectedElementName)
+    {
+        var doc = LoadXaml(relativePath.Split('/'));
+        var liveRegion = doc.Descendants(WpfNs + "TextBlock")
+            .SingleOrDefault(tb => tb.Attribute(XamlNs + "Name")?.Value == expectedElementName);
+
+        Assert.NotNull(liveRegion);
+        Assert.Equal("Assertive", liveRegion!.Attribute("AutomationProperties.LiveSetting")?.Value);
+    }
+
+    [Theory]
+    [InlineData("src/BeamScribe.App/Views/GridArrayDialog.xaml.cs")]
+    [InlineData("src/BeamScribe.App/Views/TextDialog.xaml.cs")]
+    public void ModalDialogs_DoNotUseMessageBoxShowForValidation(string relativePath)
+    {
+        string content = File.ReadAllText(FindRepoFile(relativePath.Split('/')));
+        Assert.DoesNotContain("MessageBox.Show", content, StringComparison.Ordinal);
+    }
+
+    private static XDocument LoadXaml(params string[] relativeSegments) =>
+        XDocument.Load(FindRepoFile(relativeSegments));
+
+    private static string FindRepoFile(params string[] relativeSegments)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "BeamScribe.slnx")))
+            {
+                string path = Path.Combine(new[] { dir.FullName }.Concat(relativeSegments).ToArray());
+                if (File.Exists(path))
+                {
+                    return path;
+                }
+            }
+
+            dir = dir.Parent;
+        }
+
+        throw new FileNotFoundException($"Could not locate repository file: {Path.Combine(relativeSegments)}");
+    }
+
+    private static double ComputeContrastRatio(string hexA, string hexB)
+    {
+        double l1 = RelativeLuminance(hexA);
+        double l2 = RelativeLuminance(hexB);
+        double lighter = Math.Max(l1, l2);
+        double darker = Math.Min(l1, l2);
+        return (lighter + 0.05) / (darker + 0.05);
+    }
+
+    private static double RelativeLuminance(string hex)
+    {
+        string clean = hex.TrimStart('#');
+        double r = int.Parse(clean[..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture) / 255.0;
+        double g = int.Parse(clean[2..4], NumberStyles.HexNumber, CultureInfo.InvariantCulture) / 255.0;
+        double b = int.Parse(clean[4..6], NumberStyles.HexNumber, CultureInfo.InvariantCulture) / 255.0;
+
+        static double Linearize(double c) => c <= 0.03928 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
+
+        return 0.2126 * Linearize(r) + 0.7152 * Linearize(g) + 0.0722 * Linearize(b);
+    }
+}

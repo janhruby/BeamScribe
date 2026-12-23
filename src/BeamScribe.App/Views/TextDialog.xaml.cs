@@ -1,27 +1,35 @@
-using System.Globalization;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
+using BeamScribe.App.Services;
+using BeamScribe.App.ViewModels;
 
 namespace BeamScribe.App.Views;
 
 public partial class TextDialog : Window
 {
-    public string ResultText { get; private set; } = "BeamScribe";
-    public string ResultFontFamily { get; private set; } = "Arial";
-    public double ResultFontSizeMm { get; private set; } = 20;
-    public bool ResultIsBold { get; private set; }
-    public bool ResultIsItalic { get; private set; }
+    public TextDialogViewModel ViewModel { get; }
+
+    public string ResultText => ViewModel.ResultText;
+    public string ResultFontFamily => ViewModel.SelectedFontFamily;
+    public double ResultFontSizeMm => ViewModel.ResultFontSizeMm;
+    public bool ResultIsBold => ViewModel.IsBold;
+    public bool ResultIsItalic => ViewModel.IsItalic;
 
     public TextDialog()
     {
         InitializeComponent();
+        ViewModel = new TextDialogViewModel();
+        DataContext = ViewModel;
+
         var fonts = Fonts.SystemFontFamilies
             .Select(f => f.Source)
             .OrderBy(s => s, StringComparer.OrdinalIgnoreCase)
             .ToList();
         FontCombo.ItemsSource = fonts;
-        FontCombo.SelectedItem = fonts.FirstOrDefault(f => f.Equals("Arial", StringComparison.OrdinalIgnoreCase))
-                                 ?? fonts.FirstOrDefault();
+        ViewModel.SelectedFontFamily = fonts.FirstOrDefault(f => f.Equals("Arial", StringComparison.OrdinalIgnoreCase))
+                                       ?? fonts.FirstOrDefault()
+                                       ?? "Arial";
         Loaded += (_, _) =>
         {
             PromptTextBox.Focus();
@@ -29,25 +37,37 @@ public partial class TextDialog : Window
         };
     }
 
+    private void OnTextLostFocus(object sender, RoutedEventArgs e)
+        => ViewModel.ValidateField(nameof(TextDialogViewModel.Text));
+
+    private void OnSizeLostFocus(object sender, RoutedEventArgs e)
+        => ViewModel.ValidateField(nameof(TextDialogViewModel.FontSizeText));
+
     private void OnOkClick(object sender, RoutedEventArgs e)
     {
-        string text = PromptTextBox.Text.Trim();
-        if (string.IsNullOrEmpty(text))
+        if (!ViewModel.TrySubmit())
         {
-            MessageBox.Show("Please enter text.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-        if (!double.TryParse(SizeInput.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double size) || size <= 0.5)
-        {
-            MessageBox.Show("Font height must be > 0.5 mm.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+            LiveRegionHelper.Announce(ErrorSummaryText);
+            FocusFirstInvalidControl();
             return;
         }
 
-        ResultText = text;
-        ResultFontFamily = FontCombo.SelectedItem as string ?? "Arial";
-        ResultFontSizeMm = size;
-        ResultIsBold = BoldCheck.IsChecked == true;
-        ResultIsItalic = ItalicCheck.IsChecked == true;
         DialogResult = true;
+    }
+
+    private void FocusFirstInvalidControl()
+    {
+        TextBox? target = ViewModel.FirstInvalidPropertyName switch
+        {
+            nameof(TextDialogViewModel.Text) => PromptTextBox,
+            nameof(TextDialogViewModel.FontSizeText) => SizeInput,
+            _ => null
+        };
+
+        if (target is not null)
+        {
+            target.Focus();
+            target.SelectAll();
+        }
     }
 }

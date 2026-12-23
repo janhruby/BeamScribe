@@ -3,9 +3,12 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Material Cutting Presets Library"
         Icon="/Assets/BeamScribe.ico"
-        Width="790" Height="540"
+        Width="810" Height="580"
         MinWidth="700" MinHeight="460"
         WindowStartupLocation="CenterOwner">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+    </Window.Resources>
     <Grid Margin="12">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="265"/>
@@ -17,6 +20,7 @@
         <DockPanel Grid.Column="0">
             <TextBox DockPanel.Dock="Top" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
                      Style="{StaticResource CompactTextBoxStyle}"
+                     AutomationProperties.Name="Search presets"
                      ToolTip="Search presets by name or material" Margin="0,0,0,8"/>
 
             <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
@@ -60,15 +64,16 @@
         <!-- Right editor -->
         <DockPanel Grid.Column="2">
             <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
-                <Button Content="Apply to Active Layer" Command="{Binding ApplyToSelectedLayerCommand}"
+                <Button Content="Apply to Active Layer"
                         Style="{StaticResource AccentButtonStyle}" Width="150" Margin="0,0,8,0" Click="OnApplyAndClose"/>
-                <Button Content="Save &amp; Close" Command="{Binding SaveAllCommand}" Style="{StaticResource CompactButtonStyle}" Width="105" Click="OnSaveClose"/>
+                <Button Content="Save &amp; Close" Style="{StaticResource CompactButtonStyle}" Width="105" Click="OnSaveClose"/>
             </StackPanel>
 
             <Border Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderBrushDark}" BorderThickness="1" CornerRadius="4" Padding="12">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <Grid DataContext="{Binding SelectedPreset}">
+                    <Grid DataContext="{Binding SelectedPresetEditor}">
                         <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
@@ -87,50 +92,125 @@
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
 
-                        <TextBlock Grid.Row="0" Grid.Column="0" Text="Preset Name:" Margin="0,0,8,6"/>
-                        <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,0,6"/>
+                        <Border Grid.Row="0" Grid.ColumnSpan="2"
+                                Style="{StaticResource ErrorSummaryBannerStyle}"
+                                Visibility="{Binding HasValidationErrors, Converter={StaticResource BoolToVis}}">
+                            <StackPanel Orientation="Horizontal">
+                                <Border Width="14" Height="14" CornerRadius="7" Background="{StaticResource DangerBrush}" Margin="0,1,8,0" VerticalAlignment="Top">
+                                    <TextBlock Text="!" Foreground="White" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock x:Name="ErrorSummaryText"
+                                           Text="{Binding ValidationSummary}"
+                                           Foreground="{StaticResource DangerTextBrush}"
+                                           FontSize="12"
+                                           TextWrapping="Wrap"
+                                           AutomationProperties.LiveSetting="Assertive"
+                                           AutomationProperties.Name="Preset validation error summary"/>
+                            </StackPanel>
+                        </Border>
 
-                        <TextBlock Grid.Row="1" Grid.Column="0" Text="Material:" Margin="0,0,8,6"/>
-                        <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Material, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,0,6"/>
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="Preset Name:" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,0,0,4">
+                            <TextBox x:Name="NameInput" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                     AutomationProperties.Name="Preset Name"
+                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="Name"/>
+                            <TextBlock Text="{Binding NameError}" Style="{StaticResource FieldErrorTextStyle}"/>
+                        </StackPanel>
 
-                        <TextBlock Grid.Row="2" Grid.Column="0" Text="Thickness (mm):" Margin="0,0,8,6"/>
-                        <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding ThicknessMm, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,0,6"/>
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="Material:" Margin="0,0,8,6"/>
+                        <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Material, UpdateSourceTrigger=PropertyChanged}"
+                                 AutomationProperties.Name="Material"
+                                 Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,0,6"/>
 
-                        <TextBlock Grid.Row="3" Grid.Column="0" Text="Operation Mode:" Margin="0,0,8,6"/>
-                        <ComboBox Grid.Row="3" Grid.Column="1" SelectedItem="{Binding Mode}" Style="{StaticResource CompactComboBoxStyle}"
+                        <TextBlock Grid.Row="3" Grid.Column="0" Text="Thickness (mm):" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="3" Grid.Column="1" Margin="0,0,0,4">
+                            <TextBox x:Name="ThicknessInput" Text="{Binding ThicknessMmText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                     AutomationProperties.Name="Thickness (mm)"
+                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="ThicknessMmText"/>
+                            <TextBlock Text="{Binding ThicknessError}" Style="{StaticResource FieldErrorTextStyle}"/>
+                        </StackPanel>
+
+                        <TextBlock Grid.Row="4" Grid.Column="0" Text="Operation Mode:" Margin="0,0,8,6"/>
+                        <ComboBox Grid.Row="4" Grid.Column="1" SelectedItem="{Binding Mode}" Style="{StaticResource CompactComboBoxStyle}"
                                   ItemsSource="{Binding DataContext.OperationModes, RelativeSource={RelativeSource AncestorType=Window}}" Margin="0,0,0,6"/>
 
-                        <TextBlock Grid.Row="4" Grid.Column="0" Text="Speed (mm/min):" Margin="0,0,8,6"/>
-                        <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding SpeedMmPerMin, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,0,6"/>
-
-                        <TextBlock Grid.Row="5" Grid.Column="0" Text="Power (%):" Margin="0,0,8,6"/>
-                        <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding PowerPercent, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,0,6"/>
-
-                        <TextBlock Grid.Row="6" Grid.Column="0" Text="Passes:" Margin="0,0,8,6"/>
-                        <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding Passes, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,0,6"/>
-
-                        <TextBlock Grid.Row="7" Grid.Column="0" Text="Hatch Interval (mm):" Margin="0,0,8,6"/>
-                        <TextBox Grid.Row="7" Grid.Column="1" Text="{Binding HatchIntervalMm, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,0,6"/>
-
-                        <TextBlock Grid.Row="8" Grid.Column="0" Text="Hatch Angle (deg):" Margin="0,0,8,6"/>
-                        <TextBox Grid.Row="8" Grid.Column="1" Text="{Binding HatchAngleDeg, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,0,6"/>
-
-                        <TextBlock Grid.Row="9" Grid.Column="0" Text="Overscan / Kerf (mm):" Margin="0,0,8,6"/>
-                        <StackPanel Grid.Row="9" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,6">
-                            <TextBox Text="{Binding OverscanMm, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Width="80" ToolTip="Overscan lead-in/out mm"/>
-                            <TextBlock Text="Kerf:" Margin="10,0,6,0"/>
-                            <TextBox Text="{Binding KerfOffsetMm, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Width="80" ToolTip="Positive=outward, negative=inward"/>
+                        <TextBlock Grid.Row="5" Grid.Column="0" Text="Speed (mm/min):" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="5" Grid.Column="1" Margin="0,0,0,4">
+                            <TextBox x:Name="SpeedInput" Text="{Binding SpeedMmPerMinText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                     AutomationProperties.Name="Speed (mm/min)"
+                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="SpeedMmPerMinText"/>
+                            <TextBlock Text="{Binding SpeedError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
-                        <TextBlock Grid.Row="10" Grid.Column="0" Text="Dash / Gap (mm):" Margin="0,0,8,6"/>
-                        <StackPanel Grid.Row="10" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,6">
-                            <TextBox Text="{Binding DashLengthMm, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Width="80" ToolTip="Dash cut length (mm)"/>
-                            <TextBlock Text="Gap:" Margin="10,0,6,0"/>
-                            <TextBox Text="{Binding DashGapMm, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Width="80" ToolTip="Gap skip length (mm)"/>
+                        <TextBlock Grid.Row="6" Grid.Column="0" Text="Power (%):" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="6" Grid.Column="1" Margin="0,0,0,4">
+                            <TextBox x:Name="PowerInput" Text="{Binding PowerPercentText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                     AutomationProperties.Name="Power (%)"
+                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="PowerPercentText"/>
+                            <TextBlock Text="{Binding PowerError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
-                        <TextBlock Grid.Row="11" Grid.Column="0" Text="Notes:" VerticalAlignment="Top" Margin="0,4,8,0"/>
-                        <TextBox Grid.Row="11" Grid.Column="1" Text="{Binding Notes, UpdateSourceTrigger=PropertyChanged}"
+                        <TextBlock Grid.Row="7" Grid.Column="0" Text="Passes:" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="7" Grid.Column="1" Margin="0,0,0,4">
+                            <TextBox x:Name="PassesInput" Text="{Binding PassesText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                     AutomationProperties.Name="Passes"
+                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="PassesText"/>
+                            <TextBlock Text="{Binding PassesError}" Style="{StaticResource FieldErrorTextStyle}"/>
+                        </StackPanel>
+
+                        <TextBlock Grid.Row="8" Grid.Column="0" Text="Hatch Interval (mm):" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="8" Grid.Column="1" Margin="0,0,0,4">
+                            <TextBox x:Name="HatchIntervalInput" Text="{Binding HatchIntervalMmText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                     AutomationProperties.Name="Hatch Interval (mm)"
+                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="HatchIntervalMmText"/>
+                            <TextBlock Text="{Binding HatchIntervalError}" Style="{StaticResource FieldErrorTextStyle}"/>
+                        </StackPanel>
+
+                        <TextBlock Grid.Row="9" Grid.Column="0" Text="Hatch Angle (deg):" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="9" Grid.Column="1" Margin="0,0,0,4">
+                            <TextBox x:Name="HatchAngleInput" Text="{Binding HatchAngleDegText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                     AutomationProperties.Name="Hatch Angle (deg)"
+                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="HatchAngleDegText"/>
+                            <TextBlock Text="{Binding HatchAngleError}" Style="{StaticResource FieldErrorTextStyle}"/>
+                        </StackPanel>
+
+                        <TextBlock Grid.Row="10" Grid.Column="0" Text="Overscan / Kerf (mm):" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="10" Grid.Column="1" Margin="0,0,0,4">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBox x:Name="OverscanInput" Text="{Binding OverscanMmText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                         AutomationProperties.Name="Overscan (mm)"
+                                         Style="{StaticResource CompactTextBoxStyle}" Width="80" ToolTip="Overscan lead-in/out mm"
+                                         LostFocus="OnFieldLostFocus" Tag="OverscanMmText"/>
+                                <TextBlock Text="Kerf:" Margin="10,0,6,0"/>
+                                <TextBox x:Name="KerfOffsetInput" Text="{Binding KerfOffsetMmText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                         AutomationProperties.Name="Kerf Offset (mm)"
+                                         Style="{StaticResource CompactTextBoxStyle}" Width="80" ToolTip="Positive=outward, negative=inward"
+                                         LostFocus="OnFieldLostFocus" Tag="KerfOffsetMmText"/>
+                            </StackPanel>
+                            <TextBlock Text="{Binding OverscanError}" Style="{StaticResource FieldErrorTextStyle}"/>
+                            <TextBlock Text="{Binding KerfOffsetError}" Style="{StaticResource FieldErrorTextStyle}"/>
+                        </StackPanel>
+
+                        <TextBlock Grid.Row="11" Grid.Column="0" Text="Dash / Gap (mm):" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="11" Grid.Column="1" Margin="0,0,0,4">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBox x:Name="DashLengthInput" Text="{Binding DashLengthMmText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                         AutomationProperties.Name="Dash Length (mm)"
+                                         Style="{StaticResource CompactTextBoxStyle}" Width="80" ToolTip="Dash cut length (mm)"
+                                         LostFocus="OnFieldLostFocus" Tag="DashLengthMmText"/>
+                                <TextBlock Text="Gap:" Margin="10,0,6,0"/>
+                                <TextBox x:Name="DashGapInput" Text="{Binding DashGapMmText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                         AutomationProperties.Name="Dash Gap (mm)"
+                                         Style="{StaticResource CompactTextBoxStyle}" Width="80" ToolTip="Gap skip length (mm)"
+                                         LostFocus="OnFieldLostFocus" Tag="DashGapMmText"/>
+                            </StackPanel>
+                            <TextBlock Text="{Binding DashLengthError}" Style="{StaticResource FieldErrorTextStyle}"/>
+                            <TextBlock Text="{Binding DashGapError}" Style="{StaticResource FieldErrorTextStyle}"/>
+                        </StackPanel>
+
+                        <TextBlock Grid.Row="12" Grid.Column="0" Text="Notes:" VerticalAlignment="Top" Margin="0,4,8,0"/>
+                        <TextBox Grid.Row="12" Grid.Column="1" Text="{Binding Notes, UpdateSourceTrigger=PropertyChanged}"
+                                 AutomationProperties.Name="Notes"
                                  MinHeight="54" AcceptsReturn="True" TextWrapping="Wrap"/>
                     </Grid>
                 </ScrollViewer>
