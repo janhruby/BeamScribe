@@ -60,21 +60,21 @@ public sealed class WpfDialogService : IDialogService
 
     public void ShowPresetsDialog(JsonStore store, LaserLayer? targetLayer, Action onApplied, Action? onBeforeApply = null)
     {
-        var vm = new PresetsViewModel(store, targetLayer, onApplied, onBeforeApply);
+        var vm = new PresetsViewModel(store, targetLayer, onApplied, this, onBeforeApply);
         var dlg = new PresetsDialog(vm) { Owner = Owner };
         dlg.ShowDialog();
     }
 
     public MachineProfile? ShowMachineSettingsDialog(JsonStore store, Guid? activeProfileId)
     {
-        var vm = new MachineSettingsViewModel(store, activeProfileId);
+        var vm = new MachineSettingsViewModel(store, activeProfileId, this);
         var dlg = new MachineSettingsDialog(vm) { Owner = Owner };
         return dlg.ShowDialog() == true ? vm.SelectedProfile : null;
     }
 
     public void ShowGCodePreview(ToolpathJob job, MachineProfile machine, IEnumerable<LaserLayer> layers, IReadOnlyList<string> gcode)
     {
-        var vm = new GCodePreviewViewModel(job, machine, layers, gcode);
+        var vm = new GCodePreviewViewModel(job, machine, layers, gcode, this);
         var win = new GCodePreviewWindow(vm) { Owner = Owner };
         win.ShowDialog();
     }
