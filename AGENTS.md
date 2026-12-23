@@ -44,6 +44,21 @@ dotnet format whitespace BeamScribe.slnx
 
 ## 3. Build & Test
 
+Run the same build and test checks enforced by CI (`.github/workflows/ci.yml`):
+
+```sh
+# Restore packages
+dotnet restore BeamScribe.slnx
+
+# Build Release (x64) with TreatWarningsAsErrors and EnforceCodeStyleInBuild
+dotnet build BeamScribe.slnx -c Release --no-restore
+
+# Run unit tests (add --logger trx --results-directory TestResults to emit TRX logs like CI)
+dotnet test BeamScribe.slnx -c Release --no-build --logger trx --results-directory TestResults
+```
+
+Or as a shorter local two-step workflow (restore + build, then test):
+
 ```sh
 # Restore and build Release (x64)
 dotnet build BeamScribe.slnx -c Release
