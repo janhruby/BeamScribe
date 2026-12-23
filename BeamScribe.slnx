@@ -11,6 +11,9 @@
   <Project Path="src/BeamScribe.Core/BeamScribe.Core.csproj">
     <Platform Project="x64" />
   </Project>
+  <Project Path="tests/BeamScribe.App.Tests/BeamScribe.App.Tests.csproj">
+    <Platform Project="x64" />
+  </Project>
   <Project Path="tests/BeamScribe.Core.Tests/BeamScribe.Core.Tests.csproj">
     <Platform Project="x64" />
   </Project>

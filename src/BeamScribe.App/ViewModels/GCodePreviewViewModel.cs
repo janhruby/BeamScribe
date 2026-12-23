@@ -16,7 +16,6 @@ public partial class GCodePreviewViewModel : ObservableObject
     public MachineProfile Machine { get; }
     public Dictionary<Guid, string> LayerColors { get; }
     public IReadOnlyList<string> GCodeLines { get; }
-    public string RawGCodeText { get; }
 
     [ObservableProperty] public partial int ScrubMoveIndex { get; set; }
     [ObservableProperty] public partial bool IsPlaying { get; set; }
@@ -43,7 +42,6 @@ public partial class GCodePreviewViewModel : ObservableObject
         Machine = machine;
         LayerColors = layers.ToDictionary(l => l.Id, l => l.ColorHex);
         GCodeLines = gcodeLines;
-        RawGCodeText = string.Join(Environment.NewLine, gcodeLines);
         ScrubMoveIndex = job.Moves.Count;
     }
 
