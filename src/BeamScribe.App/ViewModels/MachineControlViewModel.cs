@@ -286,7 +286,19 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
         var doc = _getDocument();
         var machine = _getMachine();
         _grbl.UpdateOptions(GrblConnectionOptions.FromProfile(machine));
-        var job = _toolpathGenerator.Generate(doc, machine);
+        ToolpathJob job;
+        try
+        {
+            job = _toolpathGenerator.Generate(doc, machine);
+        }
+        catch (ToolpathLimitExceededException ex)
+        {
+            AppendConsole($"[WARN] Frame blocked: {ex.Message}");
+            _uiBatcher.FlushNow();
+            _dialogs.ShowError(ex.Message, "Toolpath Limit Exceeded");
+            return;
+        }
+
         if (job.Bounds.IsEmpty)
         {
             _dialogs.ShowInfo("No enabled shapes to frame.", "Frame");
@@ -319,7 +331,19 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
         var doc = _getDocument();
         var machine = _getMachine();
         _grbl.UpdateOptions(GrblConnectionOptions.FromProfile(machine));
-        var job = _toolpathGenerator.Generate(doc, machine);
+        ToolpathJob job;
+        try
+        {
+            job = _toolpathGenerator.Generate(doc, machine);
+        }
+        catch (ToolpathLimitExceededException ex)
+        {
+            AppendConsole($"[WARN] Job blocked: {ex.Message}");
+            _uiBatcher.FlushNow();
+            _dialogs.ShowError(ex.Message, "Toolpath Limit Exceeded");
+            return;
+        }
+
         if (job.Moves.Count == 0)
         {
             _dialogs.ShowInfo("Nothing to cut/engrave.", "Start Job");

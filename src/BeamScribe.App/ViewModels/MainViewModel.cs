@@ -198,7 +198,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         Settings.ShowToolpathOverlay = value;
         _store.SaveSettings(Settings);
-        RebuildToolpathOverlayIfShown();
+        RebuildToolpathOverlayIfShown(reportLimitError: value);
     }
 
     partial void OnAutoMapImportLayersChanged(bool value)
@@ -223,11 +223,30 @@ public partial class MainViewModel : ObservableObject, IDisposable
         TransformBar.SyncFromSelection();
     }
 
-    private void RebuildToolpathOverlayIfShown()
+    private void RebuildToolpathOverlayIfShown(bool reportLimitError = false)
     {
         if (_canvas == null) return;
         _canvas.ShowToolpathOverlay = ShowToolpathOverlay;
-        _canvas.ToolpathOverlay = ShowToolpathOverlay ? _toolpathGenerator.Generate(Document, ActiveMachine) : null;
+        if (!ShowToolpathOverlay)
+        {
+            _canvas.ToolpathOverlay = null;
+            _canvas.InvalidateCanvas();
+            return;
+        }
+
+        try
+        {
+            _canvas.ToolpathOverlay = _toolpathGenerator.Generate(Document, ActiveMachine);
+        }
+        catch (ToolpathLimitExceededException ex)
+        {
+            _canvas.ToolpathOverlay = null;
+            Machine.AppendConsole($"[WARN] Toolpath overlay skipped: {ex.Message}");
+            if (reportLimitError)
+            {
+                _dialogs.ShowError(ex.Message, "Toolpath Limit Exceeded");
+            }
+        }
         _canvas.InvalidateCanvas();
     }
 
@@ -421,7 +440,18 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ExportGCode()
     {
-        var job = _toolpathGenerator.Generate(Document, ActiveMachine);
+        ToolpathJob job;
+        try
+        {
+            job = _toolpathGenerator.Generate(Document, ActiveMachine);
+        }
+        catch (ToolpathLimitExceededException ex)
+        {
+            Machine.AppendConsole($"[WARN] Export G-Code blocked: {ex.Message}");
+            _dialogs.ShowError(ex.Message, "Toolpath Limit Exceeded");
+            return;
+        }
+
         if (job.Moves.Count == 0)
         {
             _dialogs.ShowInfo("Nothing to export (no enabled shapes or layers).", "Export G-Code");
@@ -611,7 +641,18 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void PreviewToolpath()
     {
-        var job = _toolpathGenerator.Generate(Document, ActiveMachine);
+        ToolpathJob job;
+        try
+        {
+            job = _toolpathGenerator.Generate(Document, ActiveMachine);
+        }
+        catch (ToolpathLimitExceededException ex)
+        {
+            Machine.AppendConsole($"[WARN] Toolpath preview blocked: {ex.Message}");
+            _dialogs.ShowError(ex.Message, "Toolpath Limit Exceeded");
+            return;
+        }
+
         var gcode = GCodeEmitter.Emit(job, ActiveMachine, OriginMode, JobAnchor);
         _dialogs.ShowGCodePreview(job, ActiveMachine, Document.Layers, gcode);
     }

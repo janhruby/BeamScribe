@@ -1,9 +1,9 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using BeamScribe.App.Services;
 using BeamScribe.Core.Models;
 using BeamScribe.Core.Storage;
-using Microsoft.Win32;
 
 namespace BeamScribe.App.ViewModels;
 
@@ -11,6 +11,7 @@ public partial class PresetsViewModel : ObservableObject
 {
     private readonly JsonStore _store;
     private readonly LaserLayer? _targetLayer;
+    private readonly IDialogService _dialogs;
     private readonly Action? _onBeforeApply;
     private readonly Action? _onLayerUpdated;
 
@@ -22,10 +23,11 @@ public partial class PresetsViewModel : ObservableObject
 
     public Array OperationModes => Enum.GetValues<LaserOperationMode>();
 
-    public PresetsViewModel(JsonStore store, LaserLayer? targetLayer, Action? onLayerUpdated, Action? onBeforeApply = null)
+    public PresetsViewModel(JsonStore store, LaserLayer? targetLayer, Action? onLayerUpdated, IDialogService dialogs, Action? onBeforeApply = null)
     {
         _store = store;
         _targetLayer = targetLayer;
+        _dialogs = dialogs;
         _onBeforeApply = onBeforeApply;
         _onLayerUpdated = onLayerUpdated;
         SearchText = string.Empty;
@@ -104,9 +106,9 @@ public partial class PresetsViewModel : ObservableObject
     [RelayCommand]
     private void ImportJson()
     {
-        var dlg = new OpenFileDialog { Filter = "JSON Files (*.json)|*.json" };
-        if (dlg.ShowDialog() != true) return;
-        var imported = JsonStore.ImportPresets(dlg.FileName);
+        string? path = _dialogs.OpenFile("JSON Files (*.json)|*.json");
+        if (string.IsNullOrEmpty(path)) return;
+        var imported = JsonStore.ImportPresets(path);
         foreach (var p in imported)
         {
             p.Id = Guid.NewGuid();
@@ -119,8 +121,8 @@ public partial class PresetsViewModel : ObservableObject
     [RelayCommand]
     private void ExportJson()
     {
-        var dlg = new SaveFileDialog { Filter = "JSON Files (*.json)|*.json", FileName = "cutting_presets.json" };
-        if (dlg.ShowDialog() != true) return;
-        JsonStore.ExportPresets(dlg.FileName, Presets);
+        string? path = _dialogs.SaveFile("JSON Files (*.json)|*.json", ".json", "cutting_presets.json");
+        if (string.IsNullOrEmpty(path)) return;
+        JsonStore.ExportPresets(path, Presets);
     }
 }

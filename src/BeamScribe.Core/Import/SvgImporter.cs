@@ -11,6 +11,7 @@ namespace BeamScribe.Core.Import;
 public sealed partial class SvgImporter
 {
     public const long MaxSvgFileBytes = 50L * 1024 * 1024;
+    public const int MaxTraversedElements = 50_000;
     private const double PxToMm = 25.4 / 96.0;
 
     public ImportResult ImportFile(string filePath, LaserDocument document, ImportOptions? options = null)
@@ -98,7 +99,8 @@ public sealed partial class SvgImporter
         };
 
         var collected = new List<ShapeItem>();
-        TraverseElement(root, rootMatrix, defaultStyle, defs, mapper, options, counters, collected, depth: 0);
+        var activeUseIds = new HashSet<string>(StringComparer.Ordinal);
+        TraverseElement(root, rootMatrix, defaultStyle, defs, mapper, options, counters, collected, activeUseIds, depth: 0);
 
         // Flip Y from SVG Y-down into Y-up mm coordinates cleanly.
         var yFlip = new Matrix2D(1, 0, 0, -1, 0, 0);
@@ -262,6 +264,27 @@ public sealed partial class SvgImporter
                 counters.BrokenUseCount));
         }
 
+        if (counters.CyclicUseCount > 0)
+        {
+            result.AddIssue(new ImportIssue(
+                ImportIssueSeverity.Warning,
+                "SVG_CYCLIC_USE",
+                "Cyclic SVG <use> symbol references skipped",
+                $"{counters.CyclicUseCount} cyclic <use> reference(s) were skipped to prevent infinite recursion.",
+                "Detach symbols / unlink clones before exporting (Affinity Designer: Detach Symbol; Inkscape: Edit -> Clone -> Unlink Clone).",
+                counters.CyclicUseCount));
+        }
+
+        if (counters.ElementLimitExceeded)
+        {
+            result.AddIssue(new ImportIssue(
+                ImportIssueSeverity.Warning,
+                "SVG_ELEMENT_LIMIT_EXCEEDED",
+                "SVG element traversal limit reached",
+                $"Import stopped after visiting {MaxTraversedElements.ToString("N0", CultureInfo.InvariantCulture)} SVG elements; remaining geometry was skipped.",
+                "Simplify or flatten deeply nested or repeated <use> symbols before importing, or split the design into smaller SVG files."));
+        }
+
         if (counters.ForeignObjectCount > 0)
         {
             result.AddIssue(new ImportIssue(
@@ -372,8 +395,16 @@ public sealed partial class SvgImporter
         ImportOptions options,
         SvgValidationCounters counters,
         List<ShapeItem> output,
+        HashSet<string> activeUseIds,
         int depth)
     {
+        if (counters.ElementLimitExceeded) return;
+        if (++counters.TraversedElementCount > MaxTraversedElements)
+        {
+            counters.ElementLimitExceeded = true;
+            return;
+        }
+
         if (depth > 32) return;
 
         string localName = el.Name.LocalName.ToLowerInvariant();
@@ -407,9 +438,22 @@ public sealed partial class SvgImporter
 
         if (localName is "svg" or "g" or "a" or "symbol")
         {
-            foreach (var child in el.Elements())
+            string? elementId = (string?)el.Attribute("id");
+            bool addedElementId = !string.IsNullOrWhiteSpace(elementId) && activeUseIds.Add(elementId);
+            try
             {
-                TraverseElement(child, worldMatrix, style, defs, mapper, options, counters, output, depth + 1);
+                foreach (var child in el.Elements())
+                {
+                    if (counters.ElementLimitExceeded) break;
+                    TraverseElement(child, worldMatrix, style, defs, mapper, options, counters, output, activeUseIds, depth + 1);
+                }
+            }
+            finally
+            {
+                if (addedElementId)
+                {
+                    activeUseIds.Remove(elementId!);
+                }
             }
             return;
         }
@@ -418,17 +462,45 @@ public sealed partial class SvgImporter
         {
             string? href = (string?)el.Attribute("href")
                            ?? (string?)el.Attribute(XName.Get("href", "http://www.w3.org/1999/xlink"));
-            if (!string.IsNullOrWhiteSpace(href) && href.StartsWith('#') && defs.TryGetValue(href[1..], out var target))
+            if (!string.IsNullOrWhiteSpace(href) && href.StartsWith('#'))
             {
-                double ux = ParseLengthInUserUnits((string?)el.Attribute("x")) ?? 0;
-                double uy = ParseLengthInUserUnits((string?)el.Attribute("y")) ?? 0;
-                var useMatrix = Matrix2D.Multiply(worldMatrix, Matrix2D.CreateTranslation(ux, uy));
-                TraverseElement(target, useMatrix, style, defs, mapper, options, counters, output, depth + 1);
+                string targetId = href[1..];
+                if (defs.TryGetValue(targetId, out var target))
+                {
+                    string? useId = (string?)el.Attribute("id");
+                    bool addedUseId = !string.IsNullOrWhiteSpace(useId) && activeUseIds.Add(useId);
+                    try
+                    {
+                        if (!activeUseIds.Add(targetId))
+                        {
+                            counters.CyclicUseCount++;
+                            return;
+                        }
+
+                        try
+                        {
+                            double ux = ParseLengthInUserUnits((string?)el.Attribute("x")) ?? 0;
+                            double uy = ParseLengthInUserUnits((string?)el.Attribute("y")) ?? 0;
+                            var useMatrix = Matrix2D.Multiply(worldMatrix, Matrix2D.CreateTranslation(ux, uy));
+                            TraverseElement(target, useMatrix, style, defs, mapper, options, counters, output, activeUseIds, depth + 1);
+                        }
+                        finally
+                        {
+                            activeUseIds.Remove(targetId);
+                        }
+                    }
+                    finally
+                    {
+                        if (addedUseId)
+                        {
+                            activeUseIds.Remove(useId!);
+                        }
+                    }
+                    return;
+                }
             }
-            else
-            {
-                counters.BrokenUseCount++;
-            }
+
+            counters.BrokenUseCount++;
             return;
         }
 
@@ -623,8 +695,11 @@ public sealed partial class SvgImporter
         public int ClipMaskFilterCount { get; set; }
         public int InvalidPathCount { get; set; }
         public int BrokenUseCount { get; set; }
+        public int CyclicUseCount { get; set; }
         public int ForeignObjectCount { get; set; }
         public int DegenerateCount { get; set; }
+        public int TraversedElementCount { get; set; }
+        public bool ElementLimitExceeded { get; set; }
         public bool HasCssStyleBlock { get; set; }
         public bool HasClassAttribute { get; set; }
     }

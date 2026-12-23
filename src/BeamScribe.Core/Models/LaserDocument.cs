@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using BeamScribe.Core.Geometry;
+using BeamScribe.Core.Toolpath;
 
 namespace BeamScribe.Core.Models;
 
@@ -59,6 +60,34 @@ public sealed class LaserDocument
         {
             doc.EnsureDefaultLayer();
         }
+        ValidateAndNormalizeLayers(doc.Layers);
         return doc;
+    }
+
+    private static void ValidateAndNormalizeLayers(List<LaserLayer> layers)
+    {
+        var limits = ToolpathLimits.Default;
+        foreach (var layer in layers)
+        {
+            if (layer == null)
+            {
+                throw new InvalidDataException("Project contains a null layer entry.");
+            }
+
+            try
+            {
+                limits.ValidateLayerForToolpath(layer);
+            }
+            catch (ToolpathLimitExceededException ex)
+            {
+                throw new InvalidDataException(ex.Message, ex);
+            }
+
+            layer.Passes = Math.Max(ToolpathLimits.MinPasses, layer.Passes);
+            layer.HatchIntervalMm = Math.Max(ToolpathLimits.MinHatchIntervalMm, layer.HatchIntervalMm);
+            layer.DashLengthMm = Math.Max(ToolpathLimits.MinDashLengthMm, layer.DashLengthMm);
+            layer.DashGapMm = Math.Max(ToolpathLimits.MinDashGapMm, layer.DashGapMm);
+            layer.OverscanMm = Math.Max(ToolpathLimits.MinOverscanMm, layer.OverscanMm);
+        }
     }
 }

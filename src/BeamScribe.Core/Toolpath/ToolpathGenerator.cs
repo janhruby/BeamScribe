@@ -5,8 +5,21 @@ namespace BeamScribe.Core.Toolpath;
 
 public sealed class ToolpathGenerator
 {
+    private readonly ToolpathLimits _limits;
+
+    public ToolpathGenerator(ToolpathLimits? limits = null)
+    {
+        _limits = limits ?? ToolpathLimits.Default;
+    }
+
     public ToolpathJob Generate(LaserDocument document, MachineProfile profile)
     {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(profile);
+
+        _limits.ValidateFinite(profile.CurveToleranceMm, nameof(profile.CurveToleranceMm));
+        _limits.ValidateFinite(profile.TravelSpeedEstimateMmPerMin, nameof(profile.TravelSpeedEstimateMmPerMin));
+
         var job = new ToolpathJob();
         double tol = Math.Max(0.005, profile.CurveToleranceMm);
 
@@ -38,7 +51,10 @@ public sealed class ToolpathGenerator
             if (!byLayer.TryGetValue(layer.Id, out var layerPolys) || layerPolys.Count == 0)
                 continue;
 
-            int passes = Math.Max(1, layer.Passes);
+            _limits.ValidateLayerForToolpath(layer);
+            _limits.ValidatePolylines(layerPolys);
+
+            int passes = Math.Max(ToolpathLimits.MinPasses, layer.Passes);
             int powerS = (int)Math.Round(Math.Clamp(layer.PowerPercent, 0, 100) / 100.0 * profile.MaxSValue);
             double feed = Math.Max(1.0, layer.SpeedMmPerMin);
 
@@ -54,7 +70,9 @@ public sealed class ToolpathGenerator
 
                 for (int pass = 0; pass < passes; pass++)
                 {
-                    var hatchMoves = HatchFillGenerator.GenerateHatchMoves(closed, layer, profile, ref headPos);
+                    int remainingBudget = _limits.MaxTotalMovesPerJob - job.Moves.Count;
+                    var hatchMoves = HatchFillGenerator.GenerateHatchMoves(closed, layer, profile, ref headPos, _limits, remainingBudget);
+                    _limits.ValidateMoveCount((long)job.Moves.Count + hatchMoves.Count);
                     job.Moves.AddRange(hatchMoves);
                 }
             }
@@ -77,14 +95,16 @@ public sealed class ToolpathGenerator
                     var dashedPolys = new List<Polyline2D>();
                     foreach (var poly in optimized)
                     {
-                        dashedPolys.AddRange(DashedPathGenerator.SplitIntoDashes(poly, layer.DashLengthMm, layer.DashGapMm));
+                        var dashes = DashedPathGenerator.SplitIntoDashes(poly, layer.DashLengthMm, layer.DashGapMm, _limits);
+                        _limits.ValidateMoveCount((long)job.Moves.Count + (long)(dashedPolys.Count + dashes.Count) * passes);
+                        dashedPolys.AddRange(dashes);
                     }
 
                     for (int pass = 0; pass < passes; pass++)
                     {
                         foreach (var dash in dashedPolys)
                         {
-                            EmitPolylineMoves(job, dash, ref headPos, feed, powerS, profile, layer.Id);
+                            EmitPolylineMoves(job, dash, ref headPos, feed, powerS, profile, layer.Id, _limits);
                         }
                     }
                 }
@@ -95,7 +115,7 @@ public sealed class ToolpathGenerator
                         var optimized = PathOptimizer.OptimizeLineOrder(closed, open, headPos);
                         foreach (var poly in optimized)
                         {
-                            EmitPolylineMoves(job, poly, ref headPos, feed, powerS, profile, layer.Id);
+                            EmitPolylineMoves(job, poly, ref headPos, feed, powerS, profile, layer.Id, _limits);
                         }
                     }
                 }
@@ -153,13 +173,15 @@ public sealed class ToolpathGenerator
         double feed,
         int powerS,
         MachineProfile profile,
-        Guid layerId)
+        Guid layerId,
+        ToolpathLimits limits)
     {
         if (poly.Points.Count < 2) return;
 
         var start = poly.Points[0];
         if (headPos.DistanceTo(start) > 1e-4)
         {
+            limits.ValidateMoveCount(job.Moves.Count + 1L);
             job.Moves.Add(new ToolpathMove(
                 headPos, start,
                 IsTravel: true, IsOverscan: false,
@@ -172,6 +194,7 @@ public sealed class ToolpathGenerator
             var next = poly.Points[i];
             if (prev.DistanceTo(next) > 1e-5)
             {
+                limits.ValidateMoveCount(job.Moves.Count + 1L);
                 job.Moves.Add(new ToolpathMove(
                     prev, next,
                     IsTravel: false, IsOverscan: false,
@@ -182,6 +205,7 @@ public sealed class ToolpathGenerator
 
         if (poly.IsClosed && prev.DistanceTo(start) > 1e-5)
         {
+            limits.ValidateMoveCount(job.Moves.Count + 1L);
             job.Moves.Add(new ToolpathMove(
                 prev, start,
                 IsTravel: false, IsOverscan: false,

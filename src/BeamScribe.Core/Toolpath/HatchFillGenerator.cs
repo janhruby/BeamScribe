@@ -10,11 +10,25 @@ public static class HatchFillGenerator
         IEnumerable<Polyline2D> closedPolylines,
         LaserLayer layer,
         MachineProfile profile,
-        ref Point2D headPos)
+        ref Point2D headPos,
+        ToolpathLimits? limits = null,
+        int? maxMoves = null)
     {
-        var moves = new List<ToolpathMove>();
+        ArgumentNullException.ThrowIfNull(closedPolylines);
+        ArgumentNullException.ThrowIfNull(layer);
+        ArgumentNullException.ThrowIfNull(profile);
+
+        var activeLimits = limits ?? ToolpathLimits.Default;
+        int moveBudget = maxMoves ?? activeLimits.MaxTotalMovesPerJob;
+
+        activeLimits.ValidateLayerForToolpath(layer);
+        activeLimits.ValidateFinite(profile.TravelSpeedEstimateMmPerMin, nameof(profile.TravelSpeedEstimateMmPerMin));
+        activeLimits.ValidatePoint(headPos);
+
         var closedList = closedPolylines.Where(p => p.IsClosed && p.Points.Count >= 3).ToList();
-        if (closedList.Count == 0) return moves;
+        if (closedList.Count == 0) return new List<ToolpathMove>();
+
+        activeLimits.ValidatePolylines(closedList);
 
         var normalized = Clipper2Helper.NormalizeClosedPolygons(closedList);
         if (Math.Abs(layer.KerfOffsetMm) > 1e-5)
@@ -22,10 +36,10 @@ public static class HatchFillGenerator
             normalized = Clipper2Helper.ApplyKerfOffset(normalized, layer.KerfOffsetMm);
         }
 
-        if (normalized.Count == 0) return moves;
+        if (normalized.Count == 0) return new List<ToolpathMove>();
 
         var polys = Clipper2Helper.ToPolylines2D(normalized, isClosed: true);
-        if (polys.Count == 0) return moves;
+        if (polys.Count == 0) return new List<ToolpathMove>();
 
         double angleDeg = layer.HatchAngleDeg;
         var toLocal = Matrix2D.CreateRotationDegrees(-angleDeg);
@@ -37,31 +51,47 @@ public static class HatchFillGenerator
         {
             rotatedBounds = rotatedBounds.Union(rp.GetBounds());
         }
-        if (rotatedBounds.IsEmpty) return moves;
+        if (rotatedBounds.IsEmpty) return new List<ToolpathMove>();
 
-        double interval = Math.Max(0.02, layer.HatchIntervalMm);
+        double interval = Math.Max(ToolpathLimits.MinHatchIntervalMm, layer.HatchIntervalMm);
         double minX = rotatedBounds.MinX - 1.0;
         double maxX = rotatedBounds.MaxX + 1.0;
         double startY = rotatedBounds.MinY + interval * 0.5;
         double endY = rotatedBounds.MaxY;
 
-        var scanlines = new Paths64();
-        var rowYs = new List<double>();
-        for (double y = startY; y <= endY; y += interval)
+        activeLimits.ValidateScaledClipperCoordinate(minX, "X");
+        activeLimits.ValidateScaledClipperCoordinate(maxX, "X");
+        activeLimits.ValidateScaledClipperCoordinate(startY, "Y");
+        activeLimits.ValidateScaledClipperCoordinate(endY, "Y");
+
+        if (startY > endY) return new List<ToolpathMove>();
+
+        double rawScanlineCount = Math.Floor((endY - startY) / interval) + 1.0;
+        activeLimits.ValidateScanlineCount(rawScanlineCount, layer.Name);
+        int scanlineCount = (int)rawScanlineCount;
+
+        var scanlines = new Paths64(scanlineCount);
+        long minXScaled = (long)Math.Round(minX * Clipper2Helper.Scale);
+        long maxXScaled = (long)Math.Round(maxX * Clipper2Helper.Scale);
+        for (int i = 0; i < scanlineCount; i++)
         {
+            double y = startY + i * interval;
+            if (y > endY)
+            {
+                break;
+            }
             long iy = (long)Math.Round(y * Clipper2Helper.Scale);
             scanlines.Add(new Path64
             {
-                new Point64((long)Math.Round(minX * Clipper2Helper.Scale), iy),
-                new Point64((long)Math.Round(maxX * Clipper2Helper.Scale), iy)
+                new Point64(minXScaled, iy),
+                new Point64(maxXScaled, iy)
             });
-            rowYs.Add(y);
         }
 
-        if (scanlines.Count == 0) return moves;
+        if (scanlines.Count == 0) return new List<ToolpathMove>();
 
         var clipped = Clipper2Helper.ClipOpenScanlines(Clipper2Helper.ToPaths64(rotatedPolys), scanlines);
-        if (clipped.Count == 0) return moves;
+        if (clipped.Count == 0) return new List<ToolpathMove>();
 
         // Group clipped horizontal segments by quantized Y row
         var rows = new SortedDictionary<long, List<(double X1, double X2)>>();
@@ -85,8 +115,9 @@ public static class HatchFillGenerator
 
         int powerS = (int)Math.Round(Math.Clamp(layer.PowerPercent, 0, 100) / 100.0 * profile.MaxSValue);
         double feed = Math.Max(1.0, layer.SpeedMmPerMin);
-        double overscan = Math.Max(0.0, layer.OverscanMm);
+        double overscan = Math.Max(ToolpathLimits.MinOverscanMm, layer.OverscanMm);
 
+        var moves = new List<ToolpathMove>();
         bool leftToRight = true;
         foreach (var (yKey, segments) in rows)
         {
@@ -117,19 +148,19 @@ public static class HatchFillGenerator
 
                 if (headPos.DistanceTo(worldLeadStart) > 1e-4)
                 {
-                    moves.Add(new ToolpathMove(headPos, worldLeadStart, IsTravel: true, IsOverscan: false, profile.TravelSpeedEstimateMmPerMin, 0, layer.Id));
+                    AddMove(moves, new ToolpathMove(headPos, worldLeadStart, IsTravel: true, IsOverscan: false, profile.TravelSpeedEstimateMmPerMin, 0, layer.Id), activeLimits, moveBudget);
                 }
 
                 if (overscan > 1e-4)
                 {
-                    moves.Add(new ToolpathMove(worldLeadStart, worldBurnStart, IsTravel: false, IsOverscan: true, feed, 0, layer.Id));
+                    AddMove(moves, new ToolpathMove(worldLeadStart, worldBurnStart, IsTravel: false, IsOverscan: true, feed, 0, layer.Id), activeLimits, moveBudget);
                 }
 
-                moves.Add(new ToolpathMove(worldBurnStart, worldBurnEnd, IsTravel: false, IsOverscan: false, feed, powerS, layer.Id));
+                AddMove(moves, new ToolpathMove(worldBurnStart, worldBurnEnd, IsTravel: false, IsOverscan: false, feed, powerS, layer.Id), activeLimits, moveBudget);
 
                 if (overscan > 1e-4)
                 {
-                    moves.Add(new ToolpathMove(worldBurnEnd, worldLeadEnd, IsTravel: false, IsOverscan: true, feed, 0, layer.Id));
+                    AddMove(moves, new ToolpathMove(worldBurnEnd, worldLeadEnd, IsTravel: false, IsOverscan: true, feed, 0, layer.Id), activeLimits, moveBudget);
                 }
 
                 headPos = worldLeadEnd;
@@ -139,5 +170,11 @@ public static class HatchFillGenerator
         }
 
         return moves;
+    }
+
+    private static void AddMove(List<ToolpathMove> moves, ToolpathMove move, ToolpathLimits limits, int moveBudget)
+    {
+        limits.ValidateMoveCount(moves.Count + 1L, moveBudget);
+        moves.Add(move);
     }
 }

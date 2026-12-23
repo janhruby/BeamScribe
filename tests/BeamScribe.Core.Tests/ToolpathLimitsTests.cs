@@ -1,0 +1,205 @@
+using System;
+using System.IO;
+using BeamScribe.Core.Geometry;
+using BeamScribe.Core.Models;
+using BeamScribe.Core.Toolpath;
+using Xunit;
+
+namespace BeamScribe.Core.Tests;
+
+public class ToolpathLimitsTests
+{
+    [Fact]
+    public void VerificationCheck1_ExcessivePassesJson_IsRejectedOnDeserialize()
+    {
+        const string json = """{"Layers":[{"Id":"11111111-1111-1111-1111-111111111111","Mode":"Line","Passes":50000,"IsVisible":true,"IsOutputEnabled":true}],"Shapes":[{"$type":"line","LayerId":"11111111-1111-1111-1111-111111111111","X1":0,"Y1":0,"X2":10,"Y2":0,"IsVisible":true}]}""";
+
+        var ex = Assert.Throws<InvalidDataException>(() => LaserDocument.DeserializeFromJson(json));
+        Assert.Contains("passes", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void VerificationCheck2_ExcessiveHatchScanlinesJson_IsRejectedBeforeAllocatingScanlines()
+    {
+        const string json = """{"Layers":[{"Id":"22222222-2222-2222-2222-222222222222","Mode":"Fill","Passes":1,"HatchIntervalMm":0.02,"OverscanMm":0,"IsVisible":true,"IsOutputEnabled":true}],"Shapes":[{"$type":"rect","LayerId":"22222222-2222-2222-2222-222222222222","LocalWidth":10,"LocalHeight":1200,"IsVisible":true}]}""";
+
+        var doc = LaserDocument.DeserializeFromJson(json);
+        var profile = new MachineProfile();
+
+        var ex = Assert.Throws<ToolpathLimitExceededException>(() => new ToolpathGenerator().Generate(doc, profile));
+        Assert.Equal(nameof(ToolpathLimits.MaxScanlinesPerLayer), ex.LimitName);
+    }
+
+    [Fact]
+    public void VerificationCheck3_ExcessiveDashedPathJson_IsRejectedBeforeAllocatingDashes()
+    {
+        const string json = """{"Layers":[{"Id":"33333333-3333-3333-3333-333333333333","Mode":"Dashed","Passes":1,"DashLengthMm":0.1,"DashGapMm":0.1,"IsVisible":true,"IsOutputEnabled":true}],"Shapes":[{"$type":"line","LayerId":"33333333-3333-3333-3333-333333333333","X1":0,"Y1":0,"X2":12000,"Y2":0,"IsVisible":true}]}""";
+
+        var doc = LaserDocument.DeserializeFromJson(json);
+        var profile = new MachineProfile();
+
+        var ex = Assert.Throws<ToolpathLimitExceededException>(() => new ToolpathGenerator().Generate(doc, profile));
+        Assert.Equal(nameof(ToolpathLimits.MaxDashesPerPolyline), ex.LimitName);
+    }
+
+    [Theory]
+    [InlineData(50_000)]
+    [InlineData(int.MaxValue)]
+    public void ToolpathGenerator_DirectExcessivePasses_ThrowsToolpathLimitExceededException(int passes)
+    {
+        var doc = LaserDocument.CreateDefault();
+        doc.Layers[0].Passes = passes;
+        doc.Shapes.Add(new LineShape
+        {
+            LayerId = doc.Layers[0].Id,
+            X1 = 0,
+            Y1 = 0,
+            X2 = 10,
+            Y2 = 0
+        });
+
+        var ex = Assert.Throws<ToolpathLimitExceededException>(() => new ToolpathGenerator().Generate(doc, new MachineProfile()));
+        Assert.Equal(nameof(ToolpathLimits.MaxPasses), ex.LimitName);
+    }
+
+    [Fact]
+    public void ToolpathGenerator_TotalMoveBudgetExceeded_ThrowsToolpathLimitExceededException()
+    {
+        var doc = LaserDocument.CreateDefault();
+        doc.Layers[0].Mode = LaserOperationMode.Line;
+        doc.Layers[0].Passes = 10;
+        doc.Shapes.Add(new RectangleShape
+        {
+            LayerId = doc.Layers[0].Id,
+            LocalWidth = 20,
+            LocalHeight = 20
+        });
+
+        var strictLimits = new ToolpathLimits { MaxTotalMovesPerJob = 10 };
+        var ex = Assert.Throws<ToolpathLimitExceededException>(() => new ToolpathGenerator(strictLimits).Generate(doc, new MachineProfile()));
+        Assert.Equal(nameof(ToolpathLimits.MaxTotalMovesPerJob), ex.LimitName);
+    }
+
+    [Fact]
+    public void HatchFillGenerator_OversizedHeightAtMinInterval_ThrowsBeforeAllocatingScanlines()
+    {
+        var rect = new Polyline2D(new[]
+        {
+            new Point2D(0, 0),
+            new Point2D(10, 0),
+            new Point2D(10, 1200),
+            new Point2D(0, 1200)
+        }, isClosed: true);
+
+        var layer = new LaserLayer
+        {
+            Mode = LaserOperationMode.Fill,
+            HatchIntervalMm = 0.02,
+            OverscanMm = 0
+        };
+        var head = Point2D.Zero;
+
+        var ex = Assert.Throws<ToolpathLimitExceededException>(() =>
+            HatchFillGenerator.GenerateHatchMoves(new[] { rect }, layer, new MachineProfile(), ref head));
+        Assert.Equal(nameof(ToolpathLimits.MaxScanlinesPerLayer), ex.LimitName);
+    }
+
+    [Theory]
+    [InlineData(double.NaN, 0)]
+    [InlineData(double.PositiveInfinity, 0)]
+    [InlineData(double.NegativeInfinity, 0)]
+    [InlineData(1e16, 0)]
+    [InlineData(200_000, 0)]
+    public void HatchFillGenerator_NonFiniteOrOverflowCoordinates_RejectedBeforeClipper(double badX, double badY)
+    {
+        var poly = new Polyline2D(new[]
+        {
+            new Point2D(0, 0),
+            new Point2D(badX, badY),
+            new Point2D(10, 10)
+        }, isClosed: true);
+
+        var layer = new LaserLayer
+        {
+            Mode = LaserOperationMode.Fill,
+            HatchIntervalMm = 1.0
+        };
+        var head = Point2D.Zero;
+
+        var ex = Assert.Throws<ToolpathLimitExceededException>(() =>
+            HatchFillGenerator.GenerateHatchMoves(new[] { poly }, layer, new MachineProfile(), ref head));
+        Assert.Equal(nameof(ToolpathLimits.MaxCoordinateMm), ex.LimitName);
+    }
+
+    [Fact]
+    public void DashedPathGenerator_HugeEdgeLen1e16_TerminatesImmediatelyWithException()
+    {
+        var line = new Polyline2D(new[] { new Point2D(0, 0), new Point2D(1e16, 0) }, isClosed: false);
+
+        var ex = Assert.Throws<ToolpathLimitExceededException>(() =>
+            DashedPathGenerator.SplitIntoDashes(line, dashLengthMm: 0.1, dashGapMm: 0.1));
+        Assert.Equal(nameof(ToolpathLimits.MaxCoordinateMm), ex.LimitName);
+    }
+
+    [Fact]
+    public void DashedPathGenerator_12000MmLineAtMinDashAndGap_ThrowsBeforeAllocatingDashes()
+    {
+        var line = new Polyline2D(new[] { new Point2D(0, 0), new Point2D(12_000, 0) }, isClosed: false);
+
+        var ex = Assert.Throws<ToolpathLimitExceededException>(() =>
+            DashedPathGenerator.SplitIntoDashes(line, dashLengthMm: 0.1, dashGapMm: 0.1));
+        Assert.Equal(nameof(ToolpathLimits.MaxDashesPerPolyline), ex.LimitName);
+    }
+
+    [Theory]
+    [InlineData(double.NaN, 1.0)]
+    [InlineData(double.PositiveInfinity, 1.0)]
+    [InlineData(1.0, double.NaN)]
+    [InlineData(1.0, double.PositiveInfinity)]
+    public void DashedPathGenerator_NonFiniteParameters_AreRejected(double dashLen, double dashGap)
+    {
+        var line = new Polyline2D(new[] { new Point2D(0, 0), new Point2D(10, 0) }, isClosed: false);
+
+        Assert.Throws<ToolpathLimitExceededException>(() =>
+            DashedPathGenerator.SplitIntoDashes(line, dashLen, dashGap));
+    }
+
+    [Fact]
+    public void CuttingPreset_ApplyTo_EnforcesSameUpperAndLowerBoundsAsToolpathLimits()
+    {
+        var preset = new CuttingPreset
+        {
+            Passes = 50_000,
+            HatchIntervalMm = 0.001,
+            DashLengthMm = 0.01,
+            DashGapMm = -5.0,
+            OverscanMm = 99_999.0,
+            KerfOffsetMm = 50_000.0
+        };
+
+        var layer = new LaserLayer();
+        preset.ApplyTo(layer);
+
+        Assert.Equal(ToolpathLimits.DefaultMaxPasses, layer.Passes);
+        Assert.Equal(ToolpathLimits.MinHatchIntervalMm, layer.HatchIntervalMm);
+        Assert.Equal(ToolpathLimits.MinDashLengthMm, layer.DashLengthMm);
+        Assert.Equal(ToolpathLimits.MinDashGapMm, layer.DashGapMm);
+        Assert.Equal(ToolpathLimits.DefaultMaxOverscanMm, layer.OverscanMm);
+        Assert.Equal(ToolpathLimits.DefaultMaxKerfOffsetMm, layer.KerfOffsetMm);
+    }
+
+    [Fact]
+    public void LaserDocument_DeserializeFromJson_PreservesLowerBoundClampsForValidProjects()
+    {
+        const string json = """{"Layers":[{"Id":"44444444-4444-4444-4444-444444444444","Mode":"Dashed","Passes":0,"HatchIntervalMm":0.001,"DashLengthMm":0.01,"DashGapMm":-1,"OverscanMm":-2,"IsVisible":true,"IsOutputEnabled":true}],"Shapes":[]}""";
+
+        var doc = LaserDocument.DeserializeFromJson(json);
+
+        Assert.Single(doc.Layers);
+        Assert.Equal(ToolpathLimits.MinPasses, doc.Layers[0].Passes);
+        Assert.Equal(ToolpathLimits.MinHatchIntervalMm, doc.Layers[0].HatchIntervalMm);
+        Assert.Equal(ToolpathLimits.MinDashLengthMm, doc.Layers[0].DashLengthMm);
+        Assert.Equal(ToolpathLimits.MinDashGapMm, doc.Layers[0].DashGapMm);
+        Assert.Equal(ToolpathLimits.MinOverscanMm, doc.Layers[0].OverscanMm);
+    }
+}

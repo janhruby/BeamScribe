@@ -1,9 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using BeamScribe.App.Services;
 using BeamScribe.App.ViewModels;
 using BeamScribe.App.Views;
 using BeamScribe.Core.Geometry;
+using BeamScribe.Core.Import;
 using BeamScribe.Core.Models;
+using BeamScribe.Core.Storage;
 using BeamScribe.Core.Toolpath;
 using SkiaSharp;
 
@@ -11,6 +15,36 @@ namespace BeamScribe.App.Tests;
 
 public class GCodePreviewTests
 {
+    private sealed class FakeDialogService : IDialogService
+    {
+        public string? SaveFileResult { get; set; }
+        public string? LastSaveFilter { get; private set; }
+        public string? LastSaveDefaultExt { get; private set; }
+        public string? LastSaveFileName { get; private set; }
+        public int SaveFileCallCount { get; private set; }
+
+        public void ShowInfo(string message, string title) { }
+        public void ShowError(string message, string title) { }
+        public bool ConfirmInfo(string message, string title) => true;
+        public bool ConfirmWarning(string message, string title) => true;
+        public string? OpenFile(string filter) => null;
+        public string? SaveFile(string filter, string defaultExt, string fileName)
+        {
+            SaveFileCallCount++;
+            LastSaveFilter = filter;
+            LastSaveDefaultExt = defaultExt;
+            LastSaveFileName = fileName;
+            return SaveFileResult;
+        }
+        public TextDialogResult? ShowTextDialog() => null;
+        public GridArrayDialogResult? ShowGridArrayDialog() => null;
+        public void ShowPresetsDialog(JsonStore store, LaserLayer? targetLayer, Action onApplied, Action? onBeforeApply = null) { }
+        public MachineProfile? ShowMachineSettingsDialog(JsonStore store, Guid? activeProfileId) => null;
+        public void ShowGCodePreview(ToolpathJob job, MachineProfile machine, IEnumerable<LaserLayer> layers, IReadOnlyList<string> gcode) { }
+        public bool ShowImportValidationDialog(string fileName, ImportResult result) => true;
+        public void ShowAboutDialog(AboutDialogInfo info, Action? onCheckForUpdates = null) { }
+    }
+
     [Fact]
     public void ViewModel_ExposesGCodeLinesDirectly_AndPopulatesSummary()
     {
@@ -32,7 +66,7 @@ public class GCodePreviewTests
         IReadOnlyList<string> lines = ["G21", "G90", "G0 X10 Y0", "G1 X50 Y25 S800 F600"];
         var machine = new MachineProfile { WorkAreaWidthMm = 400, WorkAreaHeightMm = 400 };
 
-        var vm = new GCodePreviewViewModel(job, machine, layers, lines);
+        var vm = new GCodePreviewViewModel(job, machine, layers, lines, new FakeDialogService());
 
         Assert.Same(lines, vm.GCodeLines);
         Assert.Equal(2, vm.MaxMoveIndex);
@@ -52,13 +86,62 @@ public class GCodePreviewTests
         var machine = new MachineProfile();
         IReadOnlyList<string> lines = Array.Empty<string>();
 
-        var vm = new GCodePreviewViewModel(job, machine, Array.Empty<LaserLayer>(), lines);
+        var vm = new GCodePreviewViewModel(job, machine, Array.Empty<LaserLayer>(), lines, new FakeDialogService());
 
         Assert.Empty(vm.GCodeLines);
         Assert.Equal(0, vm.MaxMoveIndex);
         Assert.Equal(0, vm.ScrubMoveIndex);
         Assert.Equal("Empty", vm.BoundsText);
         Assert.Equal("0 lines (0 segments)", vm.LineCountText);
+    }
+
+    [Fact]
+    public void ExportGCodeCommand_WhenConfirmed_WritesLinesAndUsesExpectedDialogArgs()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"BeamScribe_GCodePreview_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string outPath = Path.Combine(tempDir, "exported.gcode");
+            var dialogs = new FakeDialogService { SaveFileResult = outPath };
+            IReadOnlyList<string> lines = ["G21", "G90", "G0 X0 Y0", "M2"];
+            var vm = new GCodePreviewViewModel(new ToolpathJob(), new MachineProfile(), Array.Empty<LaserLayer>(), lines, dialogs);
+
+            vm.ExportGCodeCommand.Execute(null);
+
+            Assert.Equal(1, dialogs.SaveFileCallCount);
+            Assert.Equal("G-Code Files (*.gcode;*.nc)|*.gcode;*.nc|All Files (*.*)|*.*", dialogs.LastSaveFilter);
+            Assert.Equal(".gcode", dialogs.LastSaveDefaultExt);
+            Assert.Equal("laser_job.gcode", dialogs.LastSaveFileName);
+            Assert.True(File.Exists(outPath));
+            Assert.Equal(lines, File.ReadAllLines(outPath));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ExportGCodeCommand_WhenCanceled_DoesNotWriteFile()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"BeamScribe_GCodePreview_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var dialogs = new FakeDialogService { SaveFileResult = null };
+            IReadOnlyList<string> lines = ["G21", "G90"];
+            var vm = new GCodePreviewViewModel(new ToolpathJob(), new MachineProfile(), Array.Empty<LaserLayer>(), lines, dialogs);
+
+            vm.ExportGCodeCommand.Execute(null);
+
+            Assert.Equal(1, dialogs.SaveFileCallCount);
+            Assert.Empty(Directory.GetFiles(tempDir));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
     }
 
     [Fact]

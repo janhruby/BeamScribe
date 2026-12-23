@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Linq;
+using System.Text;
 using BeamScribe.Core.Geometry;
 using BeamScribe.Core.Import;
 using BeamScribe.Core.Models;
@@ -123,5 +125,107 @@ public class SvgImporterTests
 
         Assert.False(result.HasErrors);
         Assert.Single(result.RootGroup.Children);
+    }
+
+    [Fact]
+    public void ImportXml_SelfReferentialUseCycle_StopsImmediatelyAndEmitsWarning()
+    {
+        const string svg = """<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><g id="a"><use href="#a"/><use href="#a"/><image/></g></defs><use href="#a"/></svg>""";
+
+        var doc = LaserDocument.CreateDefault();
+        var sw = Stopwatch.StartNew();
+        var result = new SvgImporter().ImportXml(svg, "CyclicUse", doc);
+        sw.Stop();
+
+        Assert.True(sw.ElapsedMilliseconds < 2000, $"Expected cyclic SVG import to finish quickly, took {sw.ElapsedMilliseconds} ms.");
+
+        var rasterIssue = Assert.Single(result.Issues, i => i.Code == "SVG_RASTER_IMAGE");
+        Assert.Equal(1, rasterIssue.Count);
+
+        var cycleIssue = Assert.Single(result.Issues, i => i.Code == "SVG_CYCLIC_USE");
+        Assert.Equal(ImportIssueSeverity.Warning, cycleIssue.Severity);
+        Assert.Equal(2, cycleIssue.Count);
+        Assert.DoesNotContain(result.Issues, i => i.Code == "SVG_ELEMENT_LIMIT_EXCEEDED");
+    }
+
+    [Fact]
+    public void ImportXml_IndirectXlinkHrefUseCycle_StopsImmediatelyAndEmitsWarning()
+    {
+        const string svg = """
+            <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100mm" height="100mm" viewBox="0 0 100 100">
+              <defs>
+                <g id="a"><use xlink:href="#b"/><image/></g>
+                <g id="b"><use xlink:href="#a"/><image/></g>
+              </defs>
+              <use xlink:href="#a"/>
+            </svg>
+            """;
+
+        var doc = LaserDocument.CreateDefault();
+        var result = new SvgImporter().ImportXml(svg, "IndirectCycle", doc);
+
+        var rasterIssue = Assert.Single(result.Issues, i => i.Code == "SVG_RASTER_IMAGE");
+        Assert.Equal(2, rasterIssue.Count);
+
+        var cycleIssue = Assert.Single(result.Issues, i => i.Code == "SVG_CYCLIC_USE");
+        Assert.Equal(ImportIssueSeverity.Warning, cycleIssue.Severity);
+        Assert.Equal(1, cycleIssue.Count);
+    }
+
+    [Fact]
+    public void ImportXml_SiblingUseReferencesToSameId_ExpandsAllWithoutCycleWarning()
+    {
+        const string svg = """
+            <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100mm" height="100mm" viewBox="0 0 100 100">
+              <defs>
+                <g id="item"><image/></g>
+              </defs>
+              <use href="#item" x="0" y="0"/>
+              <use xlink:href="#item" x="10" y="0"/>
+              <use href="#item" x="20" y="0"/>
+            </svg>
+            """;
+
+        var doc = LaserDocument.CreateDefault();
+        var result = new SvgImporter().ImportXml(svg, "SiblingUse", doc);
+
+        var rasterIssue = Assert.Single(result.Issues, i => i.Code == "SVG_RASTER_IMAGE");
+        Assert.Equal(3, rasterIssue.Count);
+        Assert.DoesNotContain(result.Issues, i => i.Code == "SVG_CYCLIC_USE");
+        Assert.DoesNotContain(result.Issues, i => i.Code == "SVG_ELEMENT_LIMIT_EXCEEDED");
+    }
+
+    [Theory]
+    [InlineData(10, true)]
+    [InlineData(15, false)]
+    public void ImportXml_AcyclicUseDagExceedingBudget_CompletesQuicklyAndEmitsElementLimitWarning(int levels, bool expectsLeafVisits)
+    {
+        var sb = new StringBuilder();
+        sb.Append("""<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs>""");
+        sb.Append("""<g id="g0"><image/></g>""");
+        for (int i = 1; i <= levels; i++)
+        {
+            sb.Append($"""<g id="g{i}">""");
+            for (int j = 0; j < 4; j++)
+            {
+                sb.Append($"""<use href="#g{i - 1}"/>""");
+            }
+            sb.Append("</g>");
+        }
+        sb.Append($"""</defs><use href="#g{levels}"/></svg>""");
+
+        var doc = LaserDocument.CreateDefault();
+        var sw = Stopwatch.StartNew();
+        var result = new SvgImporter().ImportXml(sb.ToString(), "DagBomb", doc);
+        sw.Stop();
+
+        Assert.True(sw.ElapsedMilliseconds < 2000, $"Expected acyclic DAG import to be bounded and finish quickly, took {sw.ElapsedMilliseconds} ms.");
+
+        var limitIssue = Assert.Single(result.Issues, i => i.Code == "SVG_ELEMENT_LIMIT_EXCEEDED");
+        Assert.Equal(ImportIssueSeverity.Warning, limitIssue.Severity);
+
+        int rasterCount = result.Issues.FirstOrDefault(i => i.Code == "SVG_RASTER_IMAGE")?.Count ?? 0;
+        Assert.InRange(rasterCount, expectsLeafVisits ? 1 : 0, SvgImporter.MaxTraversedElements);
+        Assert.DoesNotContain(result.Issues, i => i.Code == "SVG_CYCLIC_USE");
     }
 }

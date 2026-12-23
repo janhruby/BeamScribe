@@ -1,3 +1,6 @@
+using System;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using IxMilia.Dxf;
 using IxMilia.Dxf.Blocks;
@@ -78,5 +81,230 @@ public class DxfImporterTests
         Assert.True(pathShape.SubPaths[0].Points.Count > 12);
         var bounds = res.RootGroup.GetWorldBounds();
         Assert.True(bounds.Width > 29.5); // 20 + 2*5 radius
+    }
+
+    [Fact]
+    public void ImportFile_SelfReferencingBlockCycle_StopsImmediatelyAndEmitsWarning()
+    {
+        var dxf = new DxfFile();
+        dxf.Header.DefaultDrawingUnits = DxfUnits.Millimeters;
+
+        var block = new DxfBlock { Name = "B0" };
+        block.Entities.Add(new DxfLine(new DxfPoint(0, 0, 0), new DxfPoint(10, 0, 0)) { Layer = "0" });
+        block.Entities.Add(new DxfInsert { Name = "B0", Location = new DxfPoint(1, 0, 0), Layer = "0" });
+        block.Entities.Add(new DxfInsert { Name = "B0", Location = new DxfPoint(2, 0, 0), Layer = "0" });
+        dxf.Blocks.Add(block);
+        dxf.Entities.Add(new DxfInsert { Name = "B0", Location = new DxfPoint(0, 0, 0), Layer = "0" });
+
+        string tempPath = Path.Combine(Path.GetTempPath(), $"beamscribe-cycle-{Guid.NewGuid():N}.dxf");
+        try
+        {
+            dxf.Save(tempPath);
+
+            var doc = LaserDocument.CreateDefault();
+            var sw = Stopwatch.StartNew();
+            var res = new DxfImporter().ImportFile(tempPath, doc, new ImportOptions { AutoJoinOpenPaths = false });
+            sw.Stop();
+
+            int totalPolylines = res.RootGroup.Children.OfType<PathShape>().Sum(s => s.SubPaths.Count);
+            Assert.Equal(1, totalPolylines);
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2), $"Expected fast completion, took {sw.Elapsed}");
+
+            var cycleIssue = Assert.Single(res.Issues, i => i.Code == "DXF_BLOCK_CYCLE");
+            Assert.Equal(ImportIssueSeverity.Warning, cycleIssue.Severity);
+            Assert.Equal(2, cycleIssue.Count);
+            Assert.DoesNotContain(res.Issues, i => i.Code == "DXF_BLOCK_DEPTH");
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+            {
+                File.Delete(tempPath);
+            }
+        }
+    }
+
+    [Fact]
+    public void ImportDxf_IndirectCaseInsensitiveBlockCycle_StopsCycleAndPreservesNonCyclicGeometry()
+    {
+        var dxf = new DxfFile();
+        dxf.Header.DefaultDrawingUnits = DxfUnits.Millimeters;
+
+        var blockA = new DxfBlock { Name = "BlockA" };
+        blockA.Entities.Add(new DxfLine(new DxfPoint(0, 0, 0), new DxfPoint(10, 0, 0)) { Layer = "CUT" });
+        blockA.Entities.Add(new DxfInsert { Name = "BlockB", Location = new DxfPoint(0, 5, 0), Layer = "CUT" });
+
+        var blockB = new DxfBlock { Name = "BlockB" };
+        blockB.Entities.Add(new DxfLine(new DxfPoint(0, 0, 0), new DxfPoint(10, 0, 0)) { Layer = "CUT" });
+        blockB.Entities.Add(new DxfInsert { Name = "blocka", Location = new DxfPoint(0, 5, 0), Layer = "CUT" });
+
+        dxf.Blocks.Add(blockA);
+        dxf.Blocks.Add(blockB);
+        dxf.Entities.Add(new DxfInsert { Name = "BlockA", Location = new DxfPoint(0, 0, 0), Layer = "CUT" });
+
+        var doc = LaserDocument.CreateDefault();
+        var res = new DxfImporter().ImportDxf(dxf, "IndirectCycle", doc, new ImportOptions { AutoJoinOpenPaths = false });
+
+        int totalPolylines = res.RootGroup.Children.OfType<PathShape>().Sum(s => s.SubPaths.Count);
+        Assert.Equal(2, totalPolylines);
+
+        var cycleIssue = Assert.Single(res.Issues, i => i.Code == "DXF_BLOCK_CYCLE");
+        Assert.Equal(ImportIssueSeverity.Warning, cycleIssue.Severity);
+        Assert.Equal(1, cycleIssue.Count);
+    }
+
+    [Fact]
+    public void ImportFile_NonCyclicDagBlockBomb_StopsAtEntityBudgetAndEmitsWarning()
+    {
+        var dxf = new DxfFile();
+        dxf.Header.DefaultDrawingUnits = DxfUnits.Millimeters;
+
+        // 14-level DAG: L0..L13 each insert 4 copies of L(i+1), L14 has 1 DxfLine (4^14 = 268,435,456 leaves)
+        for (int level = 0; level < 14; level++)
+        {
+            var block = new DxfBlock { Name = $"L{level}" };
+            for (int copy = 0; copy < 4; copy++)
+            {
+                block.Entities.Add(new DxfInsert
+                {
+                    Name = $"L{level + 1}",
+                    Location = new DxfPoint(copy * 0.1, 0, 0),
+                    Layer = "0"
+                });
+            }
+
+            dxf.Blocks.Add(block);
+        }
+
+        var leaf = new DxfBlock { Name = "L14" };
+        leaf.Entities.Add(new DxfLine(new DxfPoint(0, 0, 0), new DxfPoint(10, 0, 0)) { Layer = "0" });
+        dxf.Blocks.Add(leaf);
+        dxf.Entities.Add(new DxfInsert { Name = "L0", Location = new DxfPoint(0, 0, 0), Layer = "0" });
+
+        string tempPath = Path.Combine(Path.GetTempPath(), $"beamscribe-dag-{Guid.NewGuid():N}.dxf");
+        try
+        {
+            dxf.Save(tempPath);
+
+            var doc = LaserDocument.CreateDefault();
+            var sw = Stopwatch.StartNew();
+            var res = new DxfImporter().ImportFile(tempPath, doc, new ImportOptions { AutoJoinOpenPaths = false });
+            sw.Stop();
+
+            int totalPolylines = res.RootGroup.Children.OfType<PathShape>().Sum(s => s.SubPaths.Count);
+            Assert.True(totalPolylines > 0, "Expected partial geometry before entity budget was reached.");
+            Assert.True(totalPolylines <= DxfImporter.MaxExpandedEntities, $"Expected <= {DxfImporter.MaxExpandedEntities} polylines, got {totalPolylines}.");
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), $"Expected fast completion, took {sw.Elapsed}");
+
+            var limitIssue = Assert.Single(res.Issues, i => i.Code == "DXF_ENTITY_LIMIT");
+            Assert.Equal(ImportIssueSeverity.Warning, limitIssue.Severity);
+            Assert.DoesNotContain(res.Issues, i => i.Code == "DXF_BLOCK_CYCLE");
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+            {
+                File.Delete(tempPath);
+            }
+        }
+    }
+
+    [Fact]
+    public void ImportDxf_LegitimateSiblingBlockReuse_ExpandsAllInstancesWithoutWarnings()
+    {
+        var dxf = new DxfFile();
+        dxf.Header.DefaultDrawingUnits = DxfUnits.Millimeters;
+
+        var leafBlock = new DxfBlock { Name = "BoltHole" };
+        leafBlock.Entities.Add(new DxfCircle(new DxfPoint(0, 0, 0), 2.5) { Layer = "CUT" });
+
+        var bracketBlock = new DxfBlock { Name = "Bracket" };
+        bracketBlock.Entities.Add(new DxfInsert { Name = "BoltHole", Location = new DxfPoint(0, 0, 0), Layer = "CUT" });
+        bracketBlock.Entities.Add(new DxfInsert { Name = "BoltHole", Location = new DxfPoint(20, 0, 0), Layer = "CUT" });
+
+        dxf.Blocks.Add(leafBlock);
+        dxf.Blocks.Add(bracketBlock);
+
+        // Insert 3 sibling Bracket instances (each containing 2 sibling BoltHole instances) = 6 circles total
+        dxf.Entities.Add(new DxfInsert { Name = "Bracket", Location = new DxfPoint(0, 0, 0), Layer = "CUT" });
+        dxf.Entities.Add(new DxfInsert { Name = "Bracket", Location = new DxfPoint(0, 15, 0), Layer = "CUT" });
+        dxf.Entities.Add(new DxfInsert { Name = "Bracket", Location = new DxfPoint(0, 30, 0), Layer = "CUT" });
+
+        var doc = LaserDocument.CreateDefault();
+        var res = new DxfImporter().ImportDxf(dxf, "Siblings", doc, new ImportOptions
+        {
+            AutoJoinOpenPaths = false,
+            PlaceAtOriginMm = Point2D.Zero
+        });
+
+        int totalPolylines = res.RootGroup.Children.OfType<PathShape>().Sum(s => s.SubPaths.Count);
+        Assert.Equal(6, totalPolylines);
+        Assert.DoesNotContain(res.Issues, i => i.Code == "DXF_BLOCK_CYCLE");
+        Assert.DoesNotContain(res.Issues, i => i.Code == "DXF_ENTITY_LIMIT");
+        Assert.DoesNotContain(res.Issues, i => i.Code == "DXF_BLOCK_DEPTH");
+    }
+
+    [Fact]
+    public void ImportStream_ExceedingMaxDxfFileBytes_ReturnsParseError()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var importer = new DxfImporter();
+
+        using (var oversizedSeekable = new OversizedStubStream(canSeek: true, length: DxfImporter.MaxDxfFileBytes + 1))
+        {
+            var res = importer.ImportStream(oversizedSeekable, "TooLargeSeekable", doc);
+            Assert.False(res.HasGeometry);
+            var err = Assert.Single(res.Issues, i => i.Code == "DXF_PARSE_ERROR");
+            Assert.Equal(ImportIssueSeverity.Error, err.Severity);
+            Assert.Contains("maximum supported size", err.Details, StringComparison.OrdinalIgnoreCase);
+        }
+
+        using (var oversizedNonSeekable = new OversizedStubStream(canSeek: false, length: DxfImporter.MaxDxfFileBytes + 1024))
+        {
+            var res = importer.ImportStream(oversizedNonSeekable, "TooLargeStream", doc);
+            Assert.False(res.HasGeometry);
+            var err = Assert.Single(res.Issues, i => i.Code == "DXF_PARSE_ERROR");
+            Assert.Equal(ImportIssueSeverity.Error, err.Severity);
+            Assert.Contains("maximum supported size", err.Details, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private sealed class OversizedStubStream(bool canSeek, long length) : Stream
+    {
+        private readonly bool _canSeek = canSeek;
+        private readonly long _length = length;
+        private long _position;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => _canSeek;
+        public override bool CanWrite => false;
+        public override long Length => _canSeek ? _length : throw new NotSupportedException();
+        public override long Position
+        {
+            get => _position;
+            set => _position = value;
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            long remaining = _length - _position;
+            if (remaining <= 0)
+            {
+                return 0;
+            }
+
+            int toRead = (int)Math.Min(count, remaining);
+            Array.Fill(buffer, (byte)' ', offset, toRead);
+            _position += toRead;
+            return toRead;
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 }
