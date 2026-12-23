@@ -12,11 +12,11 @@ public sealed class GrblUiFlushBatcher : IProgress<JobProgress>, IDisposable
 
     private readonly Action<Action> _dispatch;
     private readonly Action<IReadOnlyList<string>, JobProgress?> _onFlush;
-    private readonly int _flushIntervalMs;
+    private readonly TimeSpan _flushInterval;
     private readonly ConcurrentQueue<string> _logQueue = new();
     private readonly object _timerLock = new();
 
-    private Timer? _timer;
+    private ITimer? _timer;
     private bool _timerRunning;
     private JobProgress? _pendingProgress;
     private int _dispatchScheduled;
@@ -26,7 +26,8 @@ public sealed class GrblUiFlushBatcher : IProgress<JobProgress>, IDisposable
     public GrblUiFlushBatcher(
         Action<Action> dispatch,
         Action<IReadOnlyList<string>, JobProgress?> onFlush,
-        int flushIntervalMs = DefaultFlushIntervalMs)
+        int flushIntervalMs = DefaultFlushIntervalMs,
+        TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(dispatch);
         ArgumentNullException.ThrowIfNull(onFlush);
@@ -34,8 +35,12 @@ public sealed class GrblUiFlushBatcher : IProgress<JobProgress>, IDisposable
 
         _dispatch = dispatch;
         _onFlush = onFlush;
-        _flushIntervalMs = flushIntervalMs;
-        _timer = new Timer(OnTimerTick, null, Timeout.Infinite, Timeout.Infinite);
+        _flushInterval = TimeSpan.FromMilliseconds(flushIntervalMs);
+        _timer = (timeProvider ?? TimeProvider.System).CreateTimer(
+            OnTimerTick,
+            null,
+            Timeout.InfiniteTimeSpan,
+            Timeout.InfiniteTimeSpan);
     }
 
     public static string FormatLogEntry(GrblLogEntry entry)
@@ -120,7 +125,7 @@ public sealed class GrblUiFlushBatcher : IProgress<JobProgress>, IDisposable
                 return;
             }
 
-            _timer.Change(_flushIntervalMs, _flushIntervalMs);
+            _timer.Change(_flushInterval, _flushInterval);
             _timerRunning = true;
         }
     }
@@ -141,7 +146,7 @@ public sealed class GrblUiFlushBatcher : IProgress<JobProgress>, IDisposable
 
             if (_logQueue.IsEmpty && Volatile.Read(ref _pendingProgress) == null)
             {
-                _timer.Change(Timeout.Infinite, Timeout.Infinite);
+                _timer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
                 _timerRunning = false;
             }
         }

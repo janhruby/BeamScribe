@@ -290,8 +290,13 @@ public class GrblUiBatchingAndTimerTests
     }
 
     [Fact]
-    public async Task SustainedStreaming_MaintainsBoundedFlushCadenceAtOrBelow20Hz()
+    public void SustainedStreaming_MaintainsBoundedFlushCadenceAtOrBelow20Hz()
     {
+        const int simulatedDurationMs = 600;
+        const int stepMs = 5;
+        const int itemsPerStep = 25;
+
+        var timeProvider = new ManualTimeProvider();
         int dispatchCallbacks = 0;
         int totalLinesFlushed = 0;
         var uiLock = new object();
@@ -309,26 +314,28 @@ public class GrblUiBatchingAndTimerTests
             {
                 totalLinesFlushed += lines.Count;
             },
-            flushIntervalMs: GrblUiFlushBatcher.DefaultFlushIntervalMs);
+            flushIntervalMs: GrblUiFlushBatcher.DefaultFlushIntervalMs,
+            timeProvider: timeProvider);
 
-        // Emit continuous updates for ~450 ms (~7-8 ticks at 60 ms = ~16.7 Hz)
-        var sw = Stopwatch.StartNew();
+        // Simulate continuous streaming for 600 ms in 5 ms steps (10 ticks at 60 ms = 16.7 Hz)
         int emitted = 0;
-        while (sw.ElapsedMilliseconds < 450)
+        int steps = simulatedDurationMs / stepMs;
+        for (int step = 0; step < steps; step++)
         {
-            batcher.EnqueueLog(new GrblLogEntry(DateTime.Now, LogDirection.Tx, $"G1 X{emitted} Y0 F3000"));
-            batcher.EnqueueLog(new GrblLogEntry(DateTime.Now, LogDirection.Rx, "ok"));
-            batcher.Report(new JobProgress(emitted, 10_000, emitted / 100.0));
-            emitted++;
-            if (emitted % 25 == 0)
+            for (int i = 0; i < itemsPerStep; i++)
             {
-                await Task.Delay(5);
+                batcher.EnqueueLog(new GrblLogEntry(timeProvider.GetUtcNow().UtcDateTime, LogDirection.Tx, $"G1 X{emitted} Y0 F3000"));
+                batcher.EnqueueLog(new GrblLogEntry(timeProvider.GetUtcNow().UtcDateTime, LogDirection.Rx, "ok"));
+                batcher.Report(new JobProgress(emitted, 10_000, emitted / 100.0));
+                emitted++;
             }
+
+            timeProvider.Advance(TimeSpan.FromMilliseconds(stepMs));
         }
-        sw.Stop();
 
         int callbacksDuringStream = Volatile.Read(ref dispatchCallbacks);
-        double callbacksPerSecond = callbacksDuringStream / sw.Elapsed.TotalSeconds;
+        double elapsedSeconds = simulatedDurationMs / 1000.0;
+        double callbacksPerSecond = callbacksDuringStream / elapsedSeconds;
 
         lock (uiLock)
         {
@@ -336,12 +343,23 @@ public class GrblUiBatchingAndTimerTests
         }
 
         _output.WriteLine(
-            $"Sustained stream ({sw.ElapsedMilliseconds} ms, {emitted * 2} log lines): " +
+            $"Sustained stream ({simulatedDurationMs} ms simulated, {emitted * 2} log lines): " +
             $"dispatchCallbacks={callbacksDuringStream} ({callbacksPerSecond:0.0}/s), totalLinesFlushed={totalLinesFlushed}");
 
-        Assert.True(callbacksDuringStream >= 3, $"Expected multiple periodic flushes over {sw.ElapsedMilliseconds} ms, got {callbacksDuringStream}.");
+        int expectedTicks = simulatedDurationMs / GrblUiFlushBatcher.DefaultFlushIntervalMs;
+        Assert.Equal(expectedTicks, callbacksDuringStream);
+        Assert.True(callbacksDuringStream >= 3, $"Expected multiple periodic flushes over {simulatedDurationMs} ms, got {callbacksDuringStream}.");
         Assert.True(callbacksPerSecond <= 20.0, $"Expected <= 20 Hz flush rate, got {callbacksPerSecond:0.0} Hz.");
         Assert.Equal(emitted * 2, totalLinesFlushed);
+
+        // Verify the timer stays idle when no new updates arrive, and restarts cleanly on new input.
+        timeProvider.Advance(TimeSpan.FromMilliseconds(GrblUiFlushBatcher.DefaultFlushIntervalMs * 5));
+        Assert.Equal(callbacksDuringStream, Volatile.Read(ref dispatchCallbacks));
+
+        batcher.EnqueueLine("post-idle-line");
+        timeProvider.Advance(TimeSpan.FromMilliseconds(GrblUiFlushBatcher.DefaultFlushIntervalMs));
+        Assert.Equal(callbacksDuringStream + 1, Volatile.Read(ref dispatchCallbacks));
+        Assert.Equal((emitted * 2) + 1, totalLinesFlushed);
     }
 
     [Fact]
@@ -491,6 +509,110 @@ public class GrblUiBatchingAndTimerTests
             batchedScrollCalls * 100 < baselineScrollCalls,
             $"Expected >100x scroll call reduction (baseline={baselineScrollCalls}, batched={batchedScrollCalls}).");
         Assert.Equal(maxConsoleLines, batchedCollection.Count);
+    }
+
+    private sealed class ManualTimeProvider : TimeProvider
+    {
+        private readonly List<ManualTimer> _timers = [];
+        private long _currentTicks = new DateTimeOffset(2026, 5, 10, 9, 0, 0, TimeSpan.Zero).Ticks;
+
+        public long CurrentTicks => _currentTicks;
+
+        public override DateTimeOffset GetUtcNow() => new(_currentTicks, TimeSpan.Zero);
+
+        public override long GetTimestamp() => _currentTicks;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = new ManualTimer(this, callback, state);
+            timer.Change(dueTime, period);
+            _timers.Add(timer);
+            return timer;
+        }
+
+        public void Advance(TimeSpan delta)
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(delta, TimeSpan.Zero);
+
+            long targetTicks = _currentTicks + delta.Ticks;
+            while (true)
+            {
+                ManualTimer? nextTimer = null;
+                long earliestDue = long.MaxValue;
+
+                foreach (ManualTimer timer in _timers)
+                {
+                    if (timer.NextDueTicks is long due && due <= targetTicks && due < earliestDue)
+                    {
+                        earliestDue = due;
+                        nextTimer = timer;
+                    }
+                }
+
+                if (nextTimer == null)
+                {
+                    _currentTicks = targetTicks;
+                    break;
+                }
+
+                _currentTicks = earliestDue;
+                nextTimer.Fire(earliestDue);
+            }
+        }
+
+        private sealed class ManualTimer(ManualTimeProvider provider, TimerCallback callback, object? state) : ITimer
+        {
+            private long _periodTicks = Timeout.Infinite;
+            private bool _disposed;
+
+            public long? NextDueTicks { get; private set; }
+
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                if (_disposed)
+                {
+                    return false;
+                }
+
+                if (dueTime == Timeout.InfiniteTimeSpan)
+                {
+                    NextDueTicks = null;
+                    _periodTicks = Timeout.Infinite;
+                    return true;
+                }
+
+                ArgumentOutOfRangeException.ThrowIfLessThan(dueTime, TimeSpan.Zero);
+                NextDueTicks = provider.CurrentTicks + dueTime.Ticks;
+                _periodTicks = period == Timeout.InfiniteTimeSpan || period <= TimeSpan.Zero
+                    ? Timeout.Infinite
+                    : period.Ticks;
+                return true;
+            }
+
+            public void Fire(long fireTicks)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                // Update next due time before invoking callback so re-entrant Change/Dispose calls win.
+                NextDueTicks = _periodTicks > 0 ? fireTicks + _periodTicks : null;
+                callback(state);
+            }
+
+            public void Dispose()
+            {
+                _disposed = true;
+                NextDueTicks = null;
+            }
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
     }
 
     private sealed class InlineProgress<T>(Action<T> handler) : IProgress<T>
