@@ -14,6 +14,7 @@ namespace BeamScribe.Core.Import;
 public sealed class DxfImporter
 {
     public const long MaxDxfFileBytes = 100L * 1024 * 1024;
+    public const int MaxExpandedEntities = 100_000;
 
     public ImportResult ImportFile(string filePath, LaserDocument document, ImportOptions? options = null)
     {
@@ -41,7 +42,22 @@ public sealed class DxfImporter
         options ??= new ImportOptions();
         try
         {
-            var dxf = DxfFile.Load(stream);
+            if (stream.CanSeek && (stream.Length - stream.Position) > MaxDxfFileBytes)
+            {
+                throw new InvalidDataException($"DXF file exceeds maximum supported size of {MaxDxfFileBytes / (1024 * 1024)} MB.");
+            }
+
+            DxfFile dxf;
+            if (stream.CanSeek)
+            {
+                dxf = DxfFile.Load(stream);
+            }
+            else
+            {
+                using var bounded = new BoundedReadStream(stream, MaxDxfFileBytes);
+                dxf = DxfFile.Load(bounded);
+            }
+
             return ImportDxf(dxf, groupName, document, options);
         }
         catch (Exception ex)
@@ -75,10 +91,16 @@ public sealed class DxfImporter
 
         var perLayerPolylines = new Dictionary<Guid, List<Polyline2D>>();
         var scaleMatrix = Matrix2D.CreateScale(unitScaleMm, unitScaleMm);
+        var activeBlocks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var entity in dxf.Entities)
         {
-            ExtractEntity(entity, scaleMatrix, unitScaleMm, "0", blocks, layerColors, mapper, options, counters, perLayerPolylines, depth: 0);
+            if (counters.EntityLimitReached)
+            {
+                break;
+            }
+
+            ExtractEntity(entity, scaleMatrix, unitScaleMm, "0", blocks, layerColors, mapper, options, counters, perLayerPolylines, activeBlocks, depth: 0);
         }
 
         int autoJoinedCount = 0;
@@ -276,6 +298,30 @@ public sealed class DxfImporter
                 counters.BlockDepthExceededCount));
         }
 
+        if (counters.CyclicBlockCount > 0)
+        {
+            result.AddIssue(new ImportIssue(
+                ImportIssueSeverity.Warning,
+                "DXF_BLOCK_CYCLE",
+                "Circular DXF block references skipped",
+                $"{counters.CyclicBlockCount} cyclic INSERT reference(s) were skipped to prevent infinite block expansion.",
+                "Explode or remove circular block references in your CAD tool before exporting DXF.",
+                counters.CyclicBlockCount));
+        }
+
+        if (counters.EntityLimitReached)
+        {
+            result.AddIssue(new ImportIssue(
+                ImportIssueSeverity.Warning,
+                "DXF_ENTITY_LIMIT",
+                "DXF entity expansion limit reached",
+                string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Stopped expanding DXF entities after reaching the maximum limit of {0:N0} entities; remaining geometry was omitted.",
+                    MaxExpandedEntities),
+                "Simplify or split the DXF drawing into smaller files, or reduce deeply nested repeated block instances before exporting."));
+        }
+
         if (counters.SplineFallbackCount > 0)
         {
             result.AddIssue(new ImportIssue(
@@ -312,8 +358,17 @@ public sealed class DxfImporter
         ImportOptions options,
         DxfValidationCounters counters,
         Dictionary<Guid, List<Polyline2D>> perLayerPolylines,
+        HashSet<string> activeBlocks,
         int depth)
     {
+        if (counters.ExpandedEntityCount >= MaxExpandedEntities)
+        {
+            counters.EntityLimitReached = true;
+            return;
+        }
+
+        counters.ExpandedEntityCount++;
+
         if (depth > 16)
         {
             counters.BlockDepthExceededCount++;
@@ -333,18 +388,37 @@ public sealed class DxfImporter
                 return;
             }
 
-            counters.RecordZ(insert.Location.Z * unitScaleMm);
-            var blockStep = Matrix2D.Multiply(
-                Matrix2D.CreateTranslation(insert.Location.X, insert.Location.Y),
-                Matrix2D.Multiply(
-                    Matrix2D.CreateRotationDegrees(insert.Rotation),
-                    Matrix2D.CreateScale(insert.XScaleFactor, insert.YScaleFactor)));
-
-            var combined = Matrix2D.Multiply(transform, blockStep);
-            foreach (var sub in block.Entities)
+            if (!activeBlocks.Add(blockName))
             {
-                ExtractEntity(sub, combined, unitScaleMm, layerName, blocks, layerColors, mapper, options, counters, perLayerPolylines, depth + 1);
+                counters.CyclicBlockCount++;
+                return;
             }
+
+            try
+            {
+                counters.RecordZ(insert.Location.Z * unitScaleMm);
+                var blockStep = Matrix2D.Multiply(
+                    Matrix2D.CreateTranslation(insert.Location.X, insert.Location.Y),
+                    Matrix2D.Multiply(
+                        Matrix2D.CreateRotationDegrees(insert.Rotation),
+                        Matrix2D.CreateScale(insert.XScaleFactor, insert.YScaleFactor)));
+
+                var combined = Matrix2D.Multiply(transform, blockStep);
+                foreach (var sub in block.Entities)
+                {
+                    if (counters.EntityLimitReached)
+                    {
+                        break;
+                    }
+
+                    ExtractEntity(sub, combined, unitScaleMm, layerName, blocks, layerColors, mapper, options, counters, perLayerPolylines, activeBlocks, depth + 1);
+                }
+            }
+            finally
+            {
+                activeBlocks.Remove(blockName);
+            }
+
             return;
         }
 
@@ -708,6 +782,9 @@ public sealed class DxfImporter
         public int ImageCount { get; set; }
         public int AnnotationCount { get; set; }
         public int BlockDepthExceededCount { get; set; }
+        public int CyclicBlockCount { get; set; }
+        public int ExpandedEntityCount { get; set; }
+        public bool EntityLimitReached { get; set; }
         public int SplineFallbackCount { get; set; }
         public int DegenerateCount { get; set; }
         public Dictionary<string, int> OtherUnsupportedCounts { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -751,6 +828,68 @@ public sealed class DxfImporter
                 default:
                     OtherUnsupportedCounts[type] = OtherUnsupportedCounts.TryGetValue(type, out int c) ? c + 1 : 1;
                     break;
+            }
+        }
+    }
+
+    private sealed class BoundedReadStream(Stream inner, long maxBytes) : Stream
+    {
+        private readonly Stream _inner = inner;
+        private readonly long _maxBytes = maxBytes;
+        private long _bytesRead;
+
+        public override bool CanRead => _inner.CanRead;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => _bytesRead;
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush() => _inner.Flush();
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            int read = _inner.Read(buffer, offset, count);
+            AccountBytes(read);
+            return read;
+        }
+
+        public override int Read(Span<byte> buffer)
+        {
+            int read = _inner.Read(buffer);
+            AccountBytes(read);
+            return read;
+        }
+
+        public override int ReadByte()
+        {
+            int value = _inner.ReadByte();
+            if (value != -1)
+            {
+                AccountBytes(1);
+            }
+
+            return value;
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        private void AccountBytes(int read)
+        {
+            if (read <= 0)
+            {
+                return;
+            }
+
+            _bytesRead += read;
+            if (_bytesRead > _maxBytes)
+            {
+                throw new InvalidDataException($"DXF file exceeds maximum supported size of {_maxBytes / (1024 * 1024)} MB.");
             }
         }
     }
