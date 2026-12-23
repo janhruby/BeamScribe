@@ -1,5 +1,3 @@
-using System;
-
 namespace BeamScribe.Core.Models;
 
 public enum OriginMode

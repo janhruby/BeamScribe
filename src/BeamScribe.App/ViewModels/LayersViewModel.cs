@@ -1,6 +1,4 @@
-using System;
 using System.Collections.ObjectModel;
-using System.Linq;
 using BeamScribe.App.Services;
 using BeamScribe.Core.Editing;
 using BeamScribe.Core.Models;

@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using Clipper2Lib;
 
 namespace BeamScribe.Core.Geometry;
