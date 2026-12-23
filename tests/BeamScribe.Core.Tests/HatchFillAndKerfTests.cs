@@ -33,6 +33,49 @@ public class HatchFillAndKerfTests
     }
 
     [Fact]
+    public void KerfOffset_DirectCallerWithUnnormalizedHollowSquare_NormalizesWindingBeforeInflating()
+    {
+        // Both outer and inner rings use the same (unnormalized) winding; EvenOdd union must
+        // orient the outer ring positively (expanded outward) and the inner hole negatively
+        // (shrunk inward) before inflating.
+        var outer = new Polyline2D(new[]
+        {
+            new Point2D(10, 10),
+            new Point2D(30, 10),
+            new Point2D(30, 30),
+            new Point2D(10, 30)
+        }, isClosed: true);
+        var innerHole = new Polyline2D(new[]
+        {
+            new Point2D(16, 16),
+            new Point2D(24, 16),
+            new Point2D(24, 24),
+            new Point2D(16, 24)
+        }, isClosed: true);
+
+        var rawPaths = Clipper2Helper.ToPaths64(new[] { outer, innerHole });
+        var expanded = Clipper2Helper.ApplyKerfOffset(rawPaths, kerfMm: 0.25);
+        var outPolys = Clipper2Helper.ToPolylines2D(expanded, isClosed: true);
+
+        Assert.Equal(2, outPolys.Count);
+        var orderedByWidth = outPolys.OrderBy(p => p.GetBounds().Width).ToList();
+        var holeBounds = orderedByWidth[0].GetBounds();
+        var outerBounds = orderedByWidth[1].GetBounds();
+
+        // Outer ring expands outward by 0.25mm on each side: [9.75, 30.25] (width/height = 20.5)
+        Assert.Equal(20.5, outerBounds.Width, 2);
+        Assert.Equal(20.5, outerBounds.Height, 2);
+        Assert.Equal(9.75, outerBounds.MinX, 2);
+        Assert.Equal(9.75, outerBounds.MinY, 2);
+
+        // Inner hole shrinks inward by 0.25mm on each side: [16.25, 23.75] (width/height = 7.5)
+        Assert.Equal(7.5, holeBounds.Width, 2);
+        Assert.Equal(7.5, holeBounds.Height, 2);
+        Assert.Equal(16.25, holeBounds.MinX, 2);
+        Assert.Equal(16.25, holeBounds.MinY, 2);
+    }
+
+    [Fact]
     public void HatchFill_HollowSquare_LeavesHoleUnburnedAndAddsBidirectionalOverscan()
     {
         var outer = new Polyline2D(new[]

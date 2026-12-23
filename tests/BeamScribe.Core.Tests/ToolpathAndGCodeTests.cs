@@ -326,4 +326,154 @@ public class ToolpathAndGCodeTests
         Assert.Equal(20.5, job.Bounds.Height, 2);
         Assert.True(job.TotalCutDistanceMm < 82.0);
     }
+
+    [Fact]
+    public void ToolpathGenerator_MultiPassFill_MatchesSequentialHatchGenerationAndEmitsWarnings()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var fillLayer = doc.Layers[0];
+        fillLayer.Name = "FillLayer";
+        fillLayer.Mode = LaserOperationMode.Fill;
+        fillLayer.Passes = 3;
+        fillLayer.SpeedMmPerMin = 2400;
+        fillLayer.PowerPercent = 60;
+        fillLayer.HatchIntervalMm = 1.0;
+        fillLayer.HatchAngleDeg = 30;
+        fillLayer.OverscanMm = 1.5;
+        fillLayer.KerfOffsetMm = 0.1;
+
+        var outer = new RectangleShape
+        {
+            LayerId = fillLayer.Id,
+            LocalWidth = 20,
+            LocalHeight = 20,
+            Transform = Matrix2D.CreateTranslation(10, 10)
+        };
+        var innerHole = new RectangleShape
+        {
+            LayerId = fillLayer.Id,
+            LocalWidth = 8,
+            LocalHeight = 8,
+            Transform = Matrix2D.CreateTranslation(16, 16)
+        };
+        var openLine = new LineShape
+        {
+            LayerId = fillLayer.Id,
+            X1 = 0,
+            Y1 = 0,
+            X2 = 5,
+            Y2 = 5
+        };
+
+        doc.Shapes.Add(outer);
+        doc.Shapes.Add(innerHole);
+        doc.Shapes.Add(openLine);
+
+        var machine = new MachineProfile { MaxSValue = 1000 };
+        var job = new ToolpathGenerator().Generate(doc, machine);
+
+        Assert.Single(job.Warnings);
+        Assert.Contains("skipped 1 open path(s)", job.Warnings[0], StringComparison.Ordinal);
+
+        // Compare against sequential per-pass HatchFillGenerator.GenerateHatchMoves calls
+        var closedPolys = outer.GetWorldPolylines(machine.CurveToleranceMm)
+            .Concat(innerHole.GetWorldPolylines(machine.CurveToleranceMm))
+            .ToList();
+        var expectedMoves = new System.Collections.Generic.List<ToolpathMove>();
+        var head = Point2D.Zero;
+        for (int pass = 0; pass < fillLayer.Passes; pass++)
+        {
+            expectedMoves.AddRange(HatchFillGenerator.GenerateHatchMoves(closedPolys, fillLayer, machine, ref head));
+        }
+
+        Assert.Equal(expectedMoves.Count, job.Moves.Count);
+        for (int i = 0; i < expectedMoves.Count; i++)
+        {
+            Assert.Equal(expectedMoves[i], job.Moves[i]);
+        }
+    }
+
+    [Fact]
+    public void ToolpathGenerator_MultiPassLine_ReplaysOptimizedOrderAndCutsHolesFirstEachPass()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var lineLayer = doc.Layers[0];
+        lineLayer.Mode = LaserOperationMode.Line;
+        lineLayer.Passes = 3;
+        lineLayer.KerfOffsetMm = 0.15;
+
+        doc.Shapes.Add(new RectangleShape
+        {
+            Name = "Outer",
+            LayerId = lineLayer.Id,
+            LocalWidth = 40,
+            LocalHeight = 40,
+            Transform = Matrix2D.CreateTranslation(10, 10)
+        });
+        doc.Shapes.Add(new RectangleShape
+        {
+            Name = "InnerHole",
+            LayerId = lineLayer.Id,
+            LocalWidth = 10,
+            LocalHeight = 10,
+            Transform = Matrix2D.CreateTranslation(25, 25)
+        });
+        doc.Shapes.Add(new LineShape
+        {
+            Name = "OpenCut",
+            LayerId = lineLayer.Id,
+            X1 = 70,
+            Y1 = 10,
+            X2 = 90,
+            Y2 = 10
+        });
+
+        var machine = new MachineProfile { MaxSValue = 1000 };
+        var multiPassJob = new ToolpathGenerator().Generate(doc, machine);
+
+        lineLayer.Passes = 1;
+        var singlePassJob = new ToolpathGenerator().Generate(doc, machine);
+
+        var singleBurn = singlePassJob.Moves.Where(m => !m.IsTravel).ToList();
+        var multiBurn = multiPassJob.Moves.Where(m => !m.IsTravel).ToList();
+
+        Assert.NotEmpty(singleBurn);
+        Assert.Equal(singleBurn.Count * 3, multiBurn.Count);
+
+        for (int pass = 0; pass < 3; pass++)
+        {
+            int offset = pass * singleBurn.Count;
+            for (int i = 0; i < singleBurn.Count; i++)
+            {
+                Assert.Equal(singleBurn[i], multiBurn[offset + i]);
+            }
+        }
+
+        Assert.Empty(multiPassJob.Warnings);
+    }
+
+    [Fact]
+    public void PathOptimizer_OptimizeLineOrder_OrdersOpenAndClosedDeterministicWithReversal()
+    {
+        var farLine = new Polyline2D(new[] { new Point2D(50, 0), new Point2D(40, 0) }, isClosed: false);
+        var nearLineReversed = new Polyline2D(new[] { new Point2D(20, 0), new Point2D(5, 0) }, isClosed: false);
+        var tieA = new Polyline2D(new[] { new Point2D(0, 100), new Point2D(10, 100) }, isClosed: false);
+        var tieB = new Polyline2D(new[] { new Point2D(0, -100), new Point2D(10, -100) }, isClosed: false);
+
+        var ordered = PathOptimizer.OptimizeLineOrder(
+            Array.Empty<Polyline2D>(),
+            new[] { farLine, nearLineReversed, tieA, tieB },
+            Point2D.Zero);
+
+        Assert.Equal(4, ordered.Count);
+        // nearLineReversed is closest at (5,0) so it must be picked first and reversed to (5,0)->(20,0)
+        Assert.Equal(new Point2D(5, 0), ordered[0].Points[0]);
+        Assert.Equal(new Point2D(20, 0), ordered[0].Points[^1]);
+        // farLine is closest at (40,0) so it must be reversed to (40,0)->(50,0)
+        Assert.Equal(new Point2D(40, 0), ordered[1].Points[0]);
+        Assert.Equal(new Point2D(50, 0), ordered[1].Points[^1]);
+        // tieA and tieB are equidistant from (50,0); original order tieA before tieB is preserved
+        Assert.Equal(100, ordered[2].Points[0].Y, 4);
+        Assert.Equal(-100, ordered[3].Points[0].Y, 4);
+    }
 }

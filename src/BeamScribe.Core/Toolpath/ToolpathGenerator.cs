@@ -76,13 +76,13 @@ public sealed class ToolpathGenerator
                 }
                 if (closed.Count == 0) continue;
 
+                var hatchPlan = HatchFillGenerator.PrepareHatchPlan(closed, layer, profile, _limits, cancellationToken);
+                if (hatchPlan.IsEmpty) continue;
+
                 for (int pass = 0; pass < passes; pass++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    int remainingBudget = _limits.MaxTotalMovesPerJob - job.Moves.Count;
-                    var hatchMoves = HatchFillGenerator.GenerateHatchMoves(closed, layer, profile, ref headPos, _limits, remainingBudget, cancellationToken);
-                    _limits.ValidateMoveCount((long)job.Moves.Count + hatchMoves.Count);
-                    job.Moves.AddRange(hatchMoves);
+                    hatchPlan.EmitMovesInto(job.Moves, ref headPos, _limits, _limits.MaxTotalMovesPerJob, cancellationToken);
                 }
             }
             else
@@ -123,10 +123,11 @@ public sealed class ToolpathGenerator
                 }
                 else
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var optimized = PathOptimizer.OptimizeLineOrder(closed, open, headPos);
                     for (int pass = 0; pass < passes; pass++)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        var optimized = PathOptimizer.OptimizeLineOrder(closed, open, headPos);
                         foreach (var poly in optimized)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
