@@ -1,4 +1,5 @@
 using System;
+using BeamScribe.Core.Toolpath;
 
 namespace BeamScribe.Core.Models;
 
@@ -24,16 +25,18 @@ public sealed class CuttingPreset
 
     public void ApplyTo(LaserLayer layer)
     {
+        ArgumentNullException.ThrowIfNull(layer);
+
         layer.Mode = Mode;
-        layer.SpeedMmPerMin = SpeedMmPerMin;
-        layer.PowerPercent = PowerPercent;
-        layer.Passes = Math.Max(1, Passes);
-        layer.HatchIntervalMm = Math.Max(0.02, HatchIntervalMm);
-        layer.HatchAngleDeg = HatchAngleDeg;
-        layer.OverscanMm = Math.Max(0, OverscanMm);
-        layer.KerfOffsetMm = KerfOffsetMm;
-        layer.DashLengthMm = Math.Max(0.1, DashLengthMm);
-        layer.DashGapMm = Math.Max(0.0, DashGapMm);
+        layer.SpeedMmPerMin = double.IsFinite(SpeedMmPerMin) ? Math.Max(1.0, SpeedMmPerMin) : 600;
+        layer.PowerPercent = double.IsFinite(PowerPercent) ? Math.Clamp(PowerPercent, 0, 100) : 80;
+        layer.Passes = ToolpathLimits.ClampPasses(Passes);
+        layer.HatchIntervalMm = ToolpathLimits.ClampHatchIntervalMm(HatchIntervalMm);
+        layer.HatchAngleDeg = double.IsFinite(HatchAngleDeg) ? HatchAngleDeg : 0;
+        layer.OverscanMm = ToolpathLimits.ClampOverscanMm(OverscanMm);
+        layer.KerfOffsetMm = ToolpathLimits.ClampKerfOffsetMm(KerfOffsetMm);
+        layer.DashLengthMm = ToolpathLimits.ClampDashLengthMm(DashLengthMm);
+        layer.DashGapMm = ToolpathLimits.ClampDashGapMm(DashGapMm);
     }
 
     public static CuttingPreset FromLayer(LaserLayer layer, string name, string material, double thicknessMm, string notes = "") => new()
