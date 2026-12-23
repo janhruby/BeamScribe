@@ -11,7 +11,7 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
 {
     private const int MaxPlannerBlocks = 12;
 
-    private readonly object _stateLock = new();
+    private readonly Lock _stateLock = new();
     private readonly double _speedMultiplier;
     private readonly Queue<(double X, double Y, double Feed, int S, bool IsRapid)> _motionQueue = new();
     private readonly Queue<string> _pendingCommands = new();
