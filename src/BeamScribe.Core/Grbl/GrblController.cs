@@ -10,7 +10,7 @@ public sealed class GrblController : IDisposable
     public const int MaxRxBufferBytes = 127;
 
     private readonly GrblStatusParser _statusParser = new();
-    private readonly object _streamLock = new();
+    private readonly Lock _streamLock = new();
     private readonly Queue<int> _pendingLineBytes = new();
     private readonly Func<string, IGrblTransport> _transportFactory;
 
