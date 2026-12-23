@@ -16,46 +16,169 @@ namespace BeamScribe.Core.Models;
 [JsonDerivedType(typeof(GroupShape), "group")]
 public abstract class ShapeItem
 {
+    private sealed class CachedWorldGeometry
+    {
+        public Matrix2D WorldTransform;
+        public long Stamp;
+        public List<Polyline2D>? Polylines;
+        public Rect2D Bounds;
+        public bool HasBounds;
+    }
+
+    private Matrix2D _transform = Matrix2D.Identity;
+    private bool _isVisible = true;
+    private long _geometryVersion;
+    private double _primaryCacheTol = double.NaN;
+    private CachedWorldGeometry? _primaryCacheEntry;
+    private Dictionary<double, CachedWorldGeometry>? _worldCache;
+
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = string.Empty;
     public Guid LayerId { get; set; }
-    public Matrix2D Transform { get; set; } = Matrix2D.Identity;
-    public bool IsVisible { get; set; } = true;
+
+    public Matrix2D Transform
+    {
+        get => _transform;
+        set
+        {
+            if (_transform == value) return;
+            _transform = value;
+            InvalidateCache();
+        }
+    }
+
+    public bool IsVisible
+    {
+        get => _isVisible;
+        set
+        {
+            if (_isVisible == value) return;
+            _isVisible = value;
+            InvalidateCache();
+        }
+    }
+
     public bool IsLocked { get; set; }
+
+    protected virtual bool LocalGeometryDependsOnTolerance => true;
+
+    internal virtual long GetGeometryStamp() => _geometryVersion;
+
+    public void InvalidateCache()
+    {
+        _geometryVersion++;
+        _primaryCacheTol = double.NaN;
+        _primaryCacheEntry = null;
+        _worldCache?.Clear();
+        OnCacheInvalidated();
+    }
+
+    protected virtual void OnCacheInvalidated() { }
+
+    internal static Matrix2D CombineTransforms(Matrix2D parentTransform, Matrix2D childTransform)
+    {
+        if (parentTransform == Matrix2D.Identity) return childTransform;
+        if (childTransform == Matrix2D.Identity) return parentTransform;
+        return Matrix2D.Multiply(parentTransform, childTransform);
+    }
 
     public abstract List<Polyline2D> GetLocalPolylines(double toleranceMm = 0.05);
 
+    protected virtual IReadOnlyList<Polyline2D> GetLocalPolylinesInternal(double toleranceMm = 0.05)
+        => GetLocalPolylines(toleranceMm);
+
     public virtual List<Polyline2D> GetWorldPolylines(double toleranceMm = 0.05)
     {
-        var local = GetLocalPolylines(toleranceMm);
-        var result = new List<Polyline2D>(local.Count);
-        foreach (var poly in local)
+        var cached = GetCachedWorldPolylines(Transform, toleranceMm);
+        return new List<Polyline2D>(cached);
+    }
+
+    public virtual IReadOnlyList<Polyline2D> GetCachedWorldPolylines(Matrix2D worldTransform, double toleranceMm = 0.05)
+    {
+        double cacheTol = LocalGeometryDependsOnTolerance ? toleranceMm : 0.0;
+        long stamp = GetGeometryStamp();
+        var entry = GetOrCreateCacheEntry(cacheTol);
+
+        if (entry.Polylines != null && entry.WorldTransform == worldTransform && entry.Stamp == stamp)
         {
-            result.Add(poly.Transform(Transform));
+            return entry.Polylines;
         }
+
+        var local = GetLocalPolylinesInternal(toleranceMm);
+        var result = new List<Polyline2D>(local.Count);
+        var bounds = Rect2D.Empty;
+        for (int i = 0; i < local.Count; i++)
+        {
+            var transformed = local[i].Transform(worldTransform);
+            result.Add(transformed);
+            bounds = bounds.Union(transformed.GetBounds());
+        }
+
+        entry.WorldTransform = worldTransform;
+        entry.Stamp = stamp;
+        entry.Polylines = result;
+        entry.Bounds = bounds;
+        entry.HasBounds = true;
         return result;
     }
 
     public virtual Rect2D GetWorldBounds(double toleranceMm = 0.05)
+        => GetWorldBounds(Transform, toleranceMm);
+
+    public virtual Rect2D GetWorldBounds(Matrix2D worldTransform, double toleranceMm = 0.05)
     {
-        var bounds = Rect2D.Empty;
-        foreach (var poly in GetWorldPolylines(toleranceMm))
+        double cacheTol = LocalGeometryDependsOnTolerance ? toleranceMm : 0.0;
+        long stamp = GetGeometryStamp();
+        var entry = GetOrCreateCacheEntry(cacheTol);
+
+        if (entry.HasBounds && entry.WorldTransform == worldTransform && entry.Stamp == stamp)
         {
-            bounds = bounds.Union(poly.GetBounds());
+            return entry.Bounds;
         }
-        return bounds;
+
+        // Compute world polylines and bounds together in a single pass.
+        _ = GetCachedWorldPolylines(worldTransform, toleranceMm);
+        return entry.Bounds;
+    }
+
+    private CachedWorldGeometry GetOrCreateCacheEntry(double cacheTol)
+    {
+        if (_primaryCacheEntry != null && _primaryCacheTol == cacheTol)
+        {
+            return _primaryCacheEntry;
+        }
+
+        if (_primaryCacheEntry == null)
+        {
+            _primaryCacheTol = cacheTol;
+            _primaryCacheEntry = new CachedWorldGeometry();
+            return _primaryCacheEntry;
+        }
+
+        _worldCache ??= new Dictionary<double, CachedWorldGeometry>(2);
+        if (!_worldCache.TryGetValue(cacheTol, out var entry))
+        {
+            entry = new CachedWorldGeometry();
+            _worldCache[cacheTol] = entry;
+        }
+        return entry;
     }
 
     public virtual bool HitTest(Point2D worldPoint, double toleranceMm = 2.0)
+        => HitTestWithTransform(worldPoint, toleranceMm, Transform);
+
+    protected internal virtual bool HitTestWithTransform(Point2D worldPoint, double toleranceMm, Matrix2D worldTransform)
     {
-        var bounds = GetWorldBounds();
+        var bounds = GetWorldBounds(worldTransform);
         if (bounds.IsEmpty || !bounds.Inflate(toleranceMm).Contains(worldPoint))
         {
             return false;
         }
 
-        foreach (var poly in GetWorldPolylines())
+        var polylines = GetCachedWorldPolylines(worldTransform);
+        for (int p = 0; p < polylines.Count; p++)
         {
+            var poly = polylines[p];
             var pts = poly.Points;
             if (pts.Count < 2) continue;
 
@@ -92,6 +215,14 @@ public abstract class ShapeItem
     public virtual IEnumerable<ShapeItem> EnumerateLeafShapes()
     {
         yield return this;
+    }
+
+    public virtual IEnumerable<(ShapeItem Leaf, Matrix2D WorldTransform)> EnumerateLeafShapesWithTransform()
+        => EnumerateLeafShapesWithTransform(Matrix2D.Identity);
+
+    protected internal virtual IEnumerable<(ShapeItem Leaf, Matrix2D WorldTransform)> EnumerateLeafShapesWithTransform(Matrix2D parentTransform)
+    {
+        yield return (this, CombineTransforms(parentTransform, Transform));
     }
 
     public virtual void TranslateWorld(double dx, double dy)
@@ -150,18 +281,45 @@ public abstract class ShapeItem
 
 public sealed class LineShape : ShapeItem
 {
-    public double X1 { get; set; }
-    public double Y1 { get; set; }
-    public double X2 { get; set; }
-    public double Y2 { get; set; }
+    private double _x1;
+    private double _y1;
+    private double _x2;
+    private double _y2;
+
+    public double X1
+    {
+        get => _x1;
+        set { if (_x1 == value) return; _x1 = value; InvalidateCache(); }
+    }
+
+    public double Y1
+    {
+        get => _y1;
+        set { if (_y1 == value) return; _y1 = value; InvalidateCache(); }
+    }
+
+    public double X2
+    {
+        get => _x2;
+        set { if (_x2 == value) return; _x2 = value; InvalidateCache(); }
+    }
+
+    public double Y2
+    {
+        get => _y2;
+        set { if (_y2 == value) return; _y2 = value; InvalidateCache(); }
+    }
+
+    protected override bool LocalGeometryDependsOnTolerance => false;
 
     public LineShape() { Name = "Line"; }
 
     public override List<Polyline2D> GetLocalPolylines(double toleranceMm = 0.05)
     {
-        return new List<Polyline2D>
+        var pts = new List<Point2D>(2) { new(X1, Y1), new(X2, Y2) };
+        return new List<Polyline2D>(1)
         {
-            new(new[] { new Point2D(X1, Y1), new Point2D(X2, Y2) }, isClosed: false)
+            new(pts, isClosed: false, takeOwnership: true)
         };
     }
 
@@ -182,9 +340,29 @@ public sealed class LineShape : ShapeItem
 
 public sealed class RectangleShape : ShapeItem
 {
-    public double LocalWidth { get; set; } = 50;
-    public double LocalHeight { get; set; } = 30;
-    public double CornerRadius { get; set; }
+    private double _localWidth = 50;
+    private double _localHeight = 30;
+    private double _cornerRadius;
+
+    public double LocalWidth
+    {
+        get => _localWidth;
+        set { if (_localWidth == value) return; _localWidth = value; InvalidateCache(); }
+    }
+
+    public double LocalHeight
+    {
+        get => _localHeight;
+        set { if (_localHeight == value) return; _localHeight = value; InvalidateCache(); }
+    }
+
+    public double CornerRadius
+    {
+        get => _cornerRadius;
+        set { if (_cornerRadius == value) return; _cornerRadius = value; InvalidateCache(); }
+    }
+
+    protected override bool LocalGeometryDependsOnTolerance => _cornerRadius > 1e-4;
 
     public RectangleShape() { Name = "Rectangle"; }
 
@@ -225,15 +403,16 @@ public sealed class RectangleShape : ShapeItem
 
         if (r <= 1e-4)
         {
-            return new List<Polyline2D>
+            var pts = new List<Point2D>(4)
             {
-                new(new[]
-                {
-                    new Point2D(0, 0),
-                    new Point2D(w, 0),
-                    new Point2D(w, h),
-                    new Point2D(0, h)
-                }, isClosed: true)
+                new(0, 0),
+                new(w, 0),
+                new(w, h),
+                new(0, h)
+            };
+            return new List<Polyline2D>(1)
+            {
+                new(pts, isClosed: true, takeOwnership: true)
             };
         }
 
@@ -259,8 +438,20 @@ public sealed class RectangleShape : ShapeItem
 
 public sealed class EllipseShape : ShapeItem
 {
-    public double LocalWidth { get; set; } = 40;
-    public double LocalHeight { get; set; } = 40;
+    private double _localWidth = 40;
+    private double _localHeight = 40;
+
+    public double LocalWidth
+    {
+        get => _localWidth;
+        set { if (_localWidth == value) return; _localWidth = value; InvalidateCache(); }
+    }
+
+    public double LocalHeight
+    {
+        get => _localHeight;
+        set { if (_localHeight == value) return; _localHeight = value; InvalidateCache(); }
+    }
 
     public EllipseShape() { Name = "Ellipse"; }
 
@@ -307,7 +498,7 @@ public sealed class EllipseShape : ShapeItem
             double angle = 2.0 * Math.PI * i / steps;
             pts.Add(new Point2D(rx + rx * Math.Cos(angle), ry + ry * Math.Sin(angle)));
         }
-        return new List<Polyline2D> { new(pts, isClosed: true) };
+        return new List<Polyline2D>(1) { new(pts, isClosed: true, takeOwnership: true) };
     }
 
     public override ShapeItem CloneWithNewIds(bool preserveIds = false) => new EllipseShape
@@ -325,14 +516,47 @@ public sealed class EllipseShape : ShapeItem
 
 public sealed class PathShape : ShapeItem
 {
-    public List<Polyline2D> SubPaths { get; set; } = new();
+    private List<Polyline2D> _subPaths = new();
+
+    public List<Polyline2D> SubPaths
+    {
+        get => _subPaths;
+        set
+        {
+            var next = value ?? new List<Polyline2D>();
+            if (ReferenceEquals(_subPaths, next)) return;
+            _subPaths = next;
+            InvalidateCache();
+        }
+    }
+
+    protected override bool LocalGeometryDependsOnTolerance => false;
 
     public PathShape() { Name = "Path"; }
+
+    internal override long GetGeometryStamp()
+    {
+        unchecked
+        {
+            long hash = base.GetGeometryStamp();
+            hash = (hash * 397) ^ _subPaths.Count;
+            for (int i = 0; i < _subPaths.Count; i++)
+            {
+                var sp = _subPaths[i];
+                hash = (hash * 397) ^ sp.Points.Count;
+                hash = (hash * 397) ^ (sp.IsClosed ? 1 : 0);
+            }
+            return hash;
+        }
+    }
 
     public override List<Polyline2D> GetLocalPolylines(double toleranceMm = 0.05)
     {
         return SubPaths.Select(p => p.Clone()).ToList();
     }
+
+    protected override IReadOnlyList<Polyline2D> GetLocalPolylinesInternal(double toleranceMm = 0.05)
+        => _subPaths;
 
     public override ShapeItem CloneWithNewIds(bool preserveIds = false) => new PathShape
     {
@@ -348,26 +572,99 @@ public sealed class PathShape : ShapeItem
 
 public sealed class TextShape : ShapeItem
 {
-    private (string Text, string FontFamily, double FontSizeMm, bool IsBold, bool IsItalic, double Tol)? _cacheKey;
-    private List<Polyline2D>? _cachedLocalPolylines;
+    private readonly Dictionary<double, List<Polyline2D>> _localPolylinesByTolerance = new(2);
+    private string _text = "Text";
+    private string _fontFamily = "Arial";
+    private double _fontSizeMm = 20;
+    private bool _isBold;
+    private bool _isItalic;
 
-    public string Text { get; set; } = "Text";
-    public string FontFamily { get; set; } = "Arial";
-    public double FontSizeMm { get; set; } = 20;
-    public bool IsBold { get; set; }
-    public bool IsItalic { get; set; }
+    internal int LocalOutlineBuildCount { get; private set; }
+
+    public string Text
+    {
+        get => _text;
+        set
+        {
+            if (string.Equals(_text, value, StringComparison.Ordinal)) return;
+            _text = value;
+            InvalidateLocalOutlines();
+        }
+    }
+
+    public string FontFamily
+    {
+        get => _fontFamily;
+        set
+        {
+            if (string.Equals(_fontFamily, value, StringComparison.Ordinal)) return;
+            _fontFamily = value;
+            InvalidateLocalOutlines();
+        }
+    }
+
+    public double FontSizeMm
+    {
+        get => _fontSizeMm;
+        set
+        {
+            if (_fontSizeMm == value) return;
+            _fontSizeMm = value;
+            InvalidateLocalOutlines();
+        }
+    }
+
+    public bool IsBold
+    {
+        get => _isBold;
+        set
+        {
+            if (_isBold == value) return;
+            _isBold = value;
+            InvalidateLocalOutlines();
+        }
+    }
+
+    public bool IsItalic
+    {
+        get => _isItalic;
+        set
+        {
+            if (_isItalic == value) return;
+            _isItalic = value;
+            InvalidateLocalOutlines();
+        }
+    }
 
     public TextShape() { Name = "Text"; }
 
+    private void InvalidateLocalOutlines()
+    {
+        _localPolylinesByTolerance.Clear();
+        InvalidateCache();
+    }
+
     public override List<Polyline2D> GetLocalPolylines(double toleranceMm = 0.05)
     {
-        if (string.IsNullOrEmpty(Text)) return new List<Polyline2D>();
-
-        var key = (Text, FontFamily, FontSizeMm, IsBold, IsItalic, toleranceMm);
-        if (_cachedLocalPolylines != null && _cacheKey == key)
+        var cached = GetLocalPolylinesInternal(toleranceMm);
+        var clones = new List<Polyline2D>(cached.Count);
+        for (int i = 0; i < cached.Count; i++)
         {
-            return _cachedLocalPolylines.Select(p => p.Clone()).ToList();
+            clones.Add(cached[i].Clone());
         }
+        return clones;
+    }
+
+    protected override IReadOnlyList<Polyline2D> GetLocalPolylinesInternal(double toleranceMm = 0.05)
+    {
+        if (string.IsNullOrEmpty(Text)) return Array.Empty<Polyline2D>();
+
+        if (_localPolylinesByTolerance.TryGetValue(toleranceMm, out var cached))
+        {
+            return cached;
+        }
+
+        LocalOutlineBuildCount++;
 
         var slant = IsItalic ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright;
         var weight = IsBold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal;
@@ -375,10 +672,19 @@ public sealed class TextShape : ShapeItem
                              ?? SKTypeface.Default;
         using var font = new SKFont(typeface, (float)Math.Max(1.0, FontSizeMm));
         using var path = font.GetTextPath(Text, SKPoint.Empty);
-        if (path == null || path.IsEmpty) return new List<Polyline2D>();
+        if (path == null || path.IsEmpty)
+        {
+            var empty = new List<Polyline2D>();
+            _localPolylinesByTolerance[toleranceMm] = empty;
+            return empty;
+        }
 
         var raw = PathFlattener.FlattenSKPath(path, toleranceMm);
-        if (raw.Count == 0) return raw;
+        if (raw.Count == 0)
+        {
+            _localPolylinesByTolerance[toleranceMm] = raw;
+            return raw;
+        }
 
         // Skia text path has Y pointing down (negative Y above baseline).
         // Flip Y around Y=0 and shift so local bounds start at (0, 0).
@@ -394,7 +700,12 @@ public sealed class TextShape : ShapeItem
             }
         }
 
-        if (double.IsInfinity(minX)) return new List<Polyline2D>();
+        if (double.IsInfinity(minX))
+        {
+            var empty = new List<Polyline2D>();
+            _localPolylinesByTolerance[toleranceMm] = empty;
+            return empty;
+        }
 
         var flipped = new List<Polyline2D>(raw.Count);
         foreach (var poly in raw)
@@ -404,12 +715,11 @@ public sealed class TextShape : ShapeItem
             {
                 pts.Add(new Point2D(p.X - minX, -p.Y - minY));
             }
-            flipped.Add(new Polyline2D(pts, poly.IsClosed));
+            flipped.Add(new Polyline2D(pts, poly.IsClosed, takeOwnership: true));
         }
 
-        _cacheKey = key;
-        _cachedLocalPolylines = flipped;
-        return flipped.Select(p => p.Clone()).ToList();
+        _localPolylinesByTolerance[toleranceMm] = flipped;
+        return flipped;
     }
 
     public override ShapeItem CloneWithNewIds(bool preserveIds = false) => new TextShape
@@ -430,9 +740,146 @@ public sealed class TextShape : ShapeItem
 
 public sealed class GroupShape : ShapeItem
 {
-    public List<ShapeItem> Children { get; set; } = new();
+    private sealed class CachedGroupBounds
+    {
+        public Matrix2D WorldTransform;
+        public long Stamp;
+        public Rect2D Bounds;
+        public ShapeItem[] AllChildren = Array.Empty<ShapeItem>();
+        public ShapeItem[] VisibleChildren = Array.Empty<ShapeItem>();
+        public Matrix2D[] ChildWorldTransforms = Array.Empty<Matrix2D>();
+        public Rect2D[] ChildBounds = Array.Empty<Rect2D>();
+        public bool Valid;
+    }
+
+    private List<ShapeItem> _children = new();
+    private double _primaryGroupTol = double.NaN;
+    private CachedGroupBounds? _primaryGroupEntry;
+    private Dictionary<double, CachedGroupBounds>? _groupBoundsCache;
+
+    public List<ShapeItem> Children
+    {
+        get => _children;
+        set
+        {
+            var next = value ?? new List<ShapeItem>();
+            if (ReferenceEquals(_children, next)) return;
+            _children = next;
+            InvalidateCache();
+        }
+    }
 
     public GroupShape() { Name = "Group"; }
+
+    protected override void OnCacheInvalidated()
+    {
+        _primaryGroupTol = double.NaN;
+        _primaryGroupEntry = null;
+        _groupBoundsCache?.Clear();
+    }
+
+    internal override long GetGeometryStamp()
+    {
+        unchecked
+        {
+            long hash = base.GetGeometryStamp();
+            int count = _children.Count;
+            hash = (hash * 397) ^ count;
+            for (int i = 0; i < count; i++)
+            {
+                hash = (hash * 397) ^ _children[i].GetGeometryStamp();
+            }
+            return hash;
+        }
+    }
+
+    private CachedGroupBounds GetOrCreateGroupEntry(double toleranceMm)
+    {
+        if (_primaryGroupEntry != null && _primaryGroupTol == toleranceMm)
+        {
+            return _primaryGroupEntry;
+        }
+
+        if (_primaryGroupEntry == null)
+        {
+            _primaryGroupTol = toleranceMm;
+            _primaryGroupEntry = new CachedGroupBounds();
+            return _primaryGroupEntry;
+        }
+
+        _groupBoundsCache ??= new Dictionary<double, CachedGroupBounds>(2);
+        if (!_groupBoundsCache.TryGetValue(toleranceMm, out var entry))
+        {
+            entry = new CachedGroupBounds();
+            _groupBoundsCache[toleranceMm] = entry;
+        }
+        return entry;
+    }
+
+    private CachedGroupBounds GetValidatedGroupBoundsEntry(Matrix2D worldTransform, double toleranceMm)
+    {
+        var entry = GetOrCreateGroupEntry(toleranceMm);
+        long stamp = GetGeometryStamp();
+
+        if (entry.Valid &&
+            entry.WorldTransform == worldTransform &&
+            entry.Stamp == stamp &&
+            entry.AllChildren.Length == _children.Count)
+        {
+            bool sameChildren = true;
+            for (int i = 0; i < _children.Count; i++)
+            {
+                if (!ReferenceEquals(entry.AllChildren[i], _children[i]))
+                {
+                    sameChildren = false;
+                    break;
+                }
+            }
+            if (sameChildren)
+            {
+                return entry;
+            }
+        }
+
+        int totalCount = _children.Count;
+        var allChildren = totalCount == 0 ? Array.Empty<ShapeItem>() : new ShapeItem[totalCount];
+        int visibleCount = 0;
+        for (int i = 0; i < totalCount; i++)
+        {
+            var child = _children[i];
+            allChildren[i] = child;
+            if (child.IsVisible) visibleCount++;
+        }
+
+        var visibleChildren = visibleCount == 0 ? Array.Empty<ShapeItem>() : new ShapeItem[visibleCount];
+        var childTransforms = visibleCount == 0 ? Array.Empty<Matrix2D>() : new Matrix2D[visibleCount];
+        var childBounds = visibleCount == 0 ? Array.Empty<Rect2D>() : new Rect2D[visibleCount];
+
+        var bounds = Rect2D.Empty;
+        int vi = 0;
+        for (int i = 0; i < totalCount; i++)
+        {
+            var child = _children[i];
+            if (!child.IsVisible) continue;
+            var childWorld = CombineTransforms(worldTransform, child.Transform);
+            var cb = child.GetWorldBounds(childWorld, toleranceMm);
+            visibleChildren[vi] = child;
+            childTransforms[vi] = childWorld;
+            childBounds[vi] = cb;
+            bounds = bounds.Union(cb);
+            vi++;
+        }
+
+        entry.WorldTransform = worldTransform;
+        entry.Stamp = stamp;
+        entry.Bounds = bounds;
+        entry.AllChildren = allChildren;
+        entry.VisibleChildren = visibleChildren;
+        entry.ChildWorldTransforms = childTransforms;
+        entry.ChildBounds = childBounds;
+        entry.Valid = true;
+        return entry;
+    }
 
     public override List<Polyline2D> GetLocalPolylines(double toleranceMm = 0.05)
     {
@@ -440,12 +887,68 @@ public sealed class GroupShape : ShapeItem
         foreach (var child in Children)
         {
             if (!child.IsVisible) continue;
-            foreach (var poly in child.GetWorldPolylines(toleranceMm))
+            foreach (var poly in child.GetCachedWorldPolylines(child.Transform, toleranceMm))
             {
                 result.Add(poly);
             }
         }
         return result;
+    }
+
+    public override IReadOnlyList<Polyline2D> GetCachedWorldPolylines(Matrix2D worldTransform, double toleranceMm = 0.05)
+    {
+        var result = new List<Polyline2D>();
+        for (int i = 0; i < _children.Count; i++)
+        {
+            var child = _children[i];
+            if (!child.IsVisible) continue;
+            var childWorld = CombineTransforms(worldTransform, child.Transform);
+            var childPolys = child.GetCachedWorldPolylines(childWorld, toleranceMm);
+            for (int j = 0; j < childPolys.Count; j++)
+            {
+                result.Add(childPolys[j]);
+            }
+        }
+        return result;
+    }
+
+    public override Rect2D GetWorldBounds(Matrix2D worldTransform, double toleranceMm = 0.05)
+    {
+        return GetValidatedGroupBoundsEntry(worldTransform, toleranceMm).Bounds;
+    }
+
+    protected internal override bool HitTestWithTransform(Point2D worldPoint, double toleranceMm, Matrix2D worldTransform)
+    {
+        var entry = GetValidatedGroupBoundsEntry(worldTransform, 0.05);
+        var bounds = entry.Bounds;
+        if (bounds.IsEmpty || !bounds.Inflate(toleranceMm).Contains(worldPoint))
+        {
+            return false;
+        }
+
+        double px = worldPoint.X;
+        double py = worldPoint.Y;
+        var childBounds = entry.ChildBounds;
+        var visibleChildren = entry.VisibleChildren;
+        var childTransforms = entry.ChildWorldTransforms;
+
+        for (int i = 0; i < childBounds.Length; i++)
+        {
+            var cb = childBounds[i];
+            if (cb.IsEmpty ||
+                px < cb.X - toleranceMm || px > cb.X + cb.Width + toleranceMm ||
+                py < cb.Y - toleranceMm || py > cb.Y + cb.Height + toleranceMm)
+            {
+                continue;
+            }
+
+            if (visibleChildren[i].HitTestWithTransform(worldPoint, toleranceMm, childTransforms[i]))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public override IEnumerable<ShapeItem> EnumerateLeafShapes()
@@ -459,6 +962,19 @@ public sealed class GroupShape : ShapeItem
                 var baked = leaf.CloneWithNewIds(preserveIds: true);
                 baked.Transform = Matrix2D.Multiply(Transform, leaf.Transform);
                 yield return baked;
+            }
+        }
+    }
+
+    protected internal override IEnumerable<(ShapeItem Leaf, Matrix2D WorldTransform)> EnumerateLeafShapesWithTransform(Matrix2D parentTransform)
+    {
+        var combined = CombineTransforms(parentTransform, Transform);
+        foreach (var child in _children)
+        {
+            if (!child.IsVisible) continue;
+            foreach (var entry in child.EnumerateLeafShapesWithTransform(combined))
+            {
+                yield return entry;
             }
         }
     }

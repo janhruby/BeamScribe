@@ -60,6 +60,10 @@ public sealed class CanvasRenderer : IDisposable
     private readonly SKPaint _rulerLine = new() { Color = new SKColor(0x52, 0x58, 0x66), StrokeWidth = 1f };
     private readonly SKPaint _rulerText = new() { Color = new SKColor(0xB8, 0xBF, 0xCC), IsAntialias = true };
     private readonly SKFont _rulerFont = new(SKTypeface.Default, 10f);
+    private readonly Dictionary<Guid, LaserLayer> _layerMap = new();
+
+    internal int LastDrawnLeafCount { get; private set; }
+    internal int LastCulledShapeCount { get; private set; }
 
     public CanvasRenderer()
     {
@@ -90,7 +94,7 @@ public sealed class CanvasRenderer : IDisposable
         canvas.Save();
         canvas.ClipRect(new SKRect(CanvasViewport.RulerPx, CanvasViewport.RulerPx, viewW, viewH));
         DrawWorkBed(canvas, viewport, state.Machine);
-        DrawShapes(canvas, viewport, state.Document, state.SelectedIds);
+        DrawShapes(canvas, viewport, viewW, viewH, state.Document, state.SelectedIds);
         DrawToolpathOverlay(canvas, viewport, state);
         DrawSelectionGizmo(canvas, viewport, state.SelectionBounds);
         DrawInteractivePreview(canvas, viewport, state);
@@ -136,26 +140,69 @@ public sealed class CanvasRenderer : IDisposable
         canvas.DrawLine(bl.X, bl.Y, bl.X, bl.Y - axisLen, _yAxis);
     }
 
-    private void DrawShapes(SKCanvas canvas, CanvasViewport viewport, LaserDocument doc, IReadOnlySet<Guid> selectedIds)
+    internal static Rect2D ComputeVisibleWorldBounds(CanvasViewport viewport, float viewW, float viewH)
     {
-        var layerMap = doc.Layers.ToDictionary(l => l.Id);
+        if (viewW <= CanvasViewport.RulerPx || viewH <= CanvasViewport.RulerPx)
+            return Rect2D.Empty;
+
+        var bl = viewport.ScreenToWorld(new Point(CanvasViewport.RulerPx, viewH));
+        var tr = viewport.ScreenToWorld(new Point(viewW, CanvasViewport.RulerPx));
+        double marginMm = Math.Max(1.0, 4.0 / Math.Max(viewport.Zoom, 1e-6));
+        return Rect2D.FromMinMax(
+            Math.Min(bl.X, tr.X),
+            Math.Min(bl.Y, tr.Y),
+            Math.Max(bl.X, tr.X),
+            Math.Max(bl.Y, tr.Y)).Inflate(marginMm);
+    }
+
+    private void DrawShapes(SKCanvas canvas, CanvasViewport viewport, float viewW, float viewH, LaserDocument doc, IReadOnlySet<Guid> selectedIds)
+    {
+        const double renderToleranceMm = 0.08;
+        LastDrawnLeafCount = 0;
+        LastCulledShapeCount = 0;
+
+        var visibleWorldBounds = ComputeVisibleWorldBounds(viewport, viewW, viewH);
+        if (visibleWorldBounds.IsEmpty) return;
+
+        _layerMap.Clear();
+        for (int i = 0; i < doc.Layers.Count; i++)
+        {
+            var l = doc.Layers[i];
+            _layerMap[l.Id] = l;
+        }
 
         foreach (var shape in doc.Shapes)
         {
             if (!shape.IsVisible) continue;
+            var shapeBounds = shape.GetWorldBounds(renderToleranceMm);
+            if (shapeBounds.IsEmpty || !shapeBounds.Intersects(visibleWorldBounds))
+            {
+                LastCulledShapeCount++;
+                continue;
+            }
+
             bool isSelected = selectedIds.Contains(shape.Id);
 
-            foreach (var leaf in shape.EnumerateLeafShapes())
+            foreach (var (leaf, worldTransform) in shape.EnumerateLeafShapesWithTransform())
             {
                 if (!leaf.IsVisible) continue;
-                layerMap.TryGetValue(leaf.LayerId, out var layer);
+                _layerMap.TryGetValue(leaf.LayerId, out var layer);
                 if (layer is { IsVisible: false }) continue;
+
+                var leafBounds = leaf.GetWorldBounds(worldTransform, renderToleranceMm);
+                if (leafBounds.IsEmpty || !leafBounds.Intersects(visibleWorldBounds))
+                {
+                    LastCulledShapeCount++;
+                    continue;
+                }
 
                 var color = ParseSkColor(layer?.ColorHex ?? "#2563EB");
                 bool isFill = layer?.Mode == LaserOperationMode.Fill;
 
-                var polys = leaf.GetWorldPolylines(0.08);
+                var polys = leaf.GetCachedWorldPolylines(worldTransform, renderToleranceMm);
                 if (polys.Count == 0) continue;
+
+                LastDrawnLeafCount++;
 
                 var builder = new SKPathBuilder();
                 foreach (var poly in polys)

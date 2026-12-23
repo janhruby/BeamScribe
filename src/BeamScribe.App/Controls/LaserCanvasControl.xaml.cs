@@ -815,7 +815,7 @@ public partial class LaserCanvasControl : UserControl
 
     private bool IsShapeLayerVisible(ShapeItem shape)
     {
-        foreach (var leaf in shape.EnumerateLeafShapes())
+        foreach (var (leaf, _) in shape.EnumerateLeafShapesWithTransform())
         {
             var layer = Document.GetLayer(leaf.LayerId);
             if (layer == null || layer.IsVisible) return true;
