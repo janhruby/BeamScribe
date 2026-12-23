@@ -31,12 +31,28 @@
                 </DockPanel>
             </TabItem>
             <TabItem Header="Raw G-Code" Style="{StaticResource PanelTabItemStyle}">
-                <TextBox Text="{Binding RawGCodeText, Mode=OneWay}"
-                         IsReadOnly="True"
+                <ListBox ItemsSource="{Binding GCodeLines, Mode=OneWay}"
+                         VirtualizingPanel.IsVirtualizing="True"
+                         VirtualizingPanel.VirtualizationMode="Recycling"
+                         ScrollViewer.CanContentScroll="True"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         ScrollViewer.HorizontalScrollBarVisibility="Auto"
                          FontFamily="Consolas"
-                         FontSize="12"
-                         VerticalScrollBarVisibility="Auto"
-                         HorizontalScrollBarVisibility="Auto"/>
+                         FontSize="12">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                            <Setter Property="MinHeight" Value="0"/>
+                            <Setter Property="Padding" Value="4,1"/>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding ., Mode=OneWay}"
+                                       FontFamily="Consolas"
+                                       FontSize="12"/>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
             </TabItem>
         </TabControl>
 
