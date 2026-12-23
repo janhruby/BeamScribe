@@ -80,7 +80,27 @@ BeamScribe uses [Velopack](https://velopack.io/) to build a framework-dependent 
 .\scripts\pack-velopack.ps1 -Version 1.0.0
 ```
 
-Outputs in `Releases/` include `BeamScribe-win-Setup.exe`, `BeamScribe-<version>-full.nupkg`, and `releases.win.json`. Pushing a version tag (e.g., `git tag v1.0.0 && git push origin v1.0.0`) automatically builds and publishes the GitHub Release via [`.github/workflows/release.yml`](.github/workflows/release.yml).
+Outputs in `Releases/` include `BeamScribe-win-Setup.exe`, `BeamScribe-<version>-full.nupkg`, and `releases.win.json`. Pushing a version tag (e.g., `git tag v1.0.0 && git push origin v1.0.0`) automatically builds and publishes the GitHub Release via [`.github/workflows/release.yml`](.github/workflows/release.yml), along with a `SHA256SUMS.txt` checksum manifest and GitHub build provenance attestations.
+
+#### Verifying Downloaded Releases
+
+Download `BeamScribe-win-Setup.exe` and `SHA256SUMS.txt` from the GitHub Release, then verify file integrity and build provenance:
+
+```powershell
+# PowerShell: compare the installer's SHA-256 hash against SHA256SUMS.txt
+(Get-FileHash .\BeamScribe-win-Setup.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+Select-String -Path .\SHA256SUMS.txt -Pattern 'BeamScribe-win-Setup.exe'
+```
+
+```bash
+# Git Bash / Linux / macOS: verify checksums from SHA256SUMS.txt
+sha256sum -c --ignore-missing SHA256SUMS.txt
+```
+
+```powershell
+# GitHub CLI: verify Sigstore-backed build provenance attestation
+gh attestation verify .\BeamScribe-win-Setup.exe -R janhruby/BeamScribe
+```
 
 ---
 
