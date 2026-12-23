@@ -20,6 +20,8 @@ namespace BeamScribe.App.ViewModels;
 
 public partial class MachineControlViewModel : ObservableObject, IDisposable
 {
+    private const int MaxConsoleLines = 500;
+
     private readonly GrblController _grbl = new();
     private readonly ToolpathGenerator _toolpathGenerator = new();
     private readonly Func<LaserDocument> _getDocument;
@@ -28,13 +30,15 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
     private readonly JsonStore _store;
     private readonly IDialogService _dialogs;
     private readonly List<string> _consoleHistory = new();
+    private readonly BatchObservableCollection<string> _consoleLines = new();
+    private readonly GrblUiFlushBatcher _uiBatcher;
 
     private CancellationTokenSource? _jobRunCts;
     private int _consoleHistoryIdx = -1;
     private bool _initialPortSelectionApplied;
 
     public ObservableCollection<string> AvailablePorts { get; } = new();
-    public ObservableCollection<string> ConsoleLines { get; } = new();
+    public ObservableCollection<string> ConsoleLines => _consoleLines;
 
     [ObservableProperty] public partial string? SelectedPort { get; set; }
     [ObservableProperty] public partial bool IsConnected { get; set; }
@@ -77,27 +81,60 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
         WorkPosText = "WPos: 0.00, 0.00";
         ConsoleInput = string.Empty;
 
+        _uiBatcher = new GrblUiFlushBatcher(
+            dispatch: DispatchToUiThread,
+            onFlush: ApplyUiFlushBatch,
+            flushIntervalMs: GrblUiFlushBatcher.DefaultFlushIntervalMs);
+
         AvailablePorts.Add(SerialGrblTransport.VirtualPortName);
         SelectedPort = SerialGrblTransport.VirtualPortName;
 
         _grbl.StatusUpdated += OnGrblStatusUpdated;
         _grbl.LogAdded += OnGrblLogAdded;
-        _grbl.AlarmOrErrorReceived += msg => AppendConsole($"[ALERT] {msg}");
+        _grbl.AlarmOrErrorReceived += OnGrblAlarmOrErrorReceived;
     }
 
     public void AppendConsole(string line)
     {
-        void Add()
-        {
-            ConsoleLines.Add(line);
-            while (ConsoleLines.Count > 500) ConsoleLines.RemoveAt(0);
-        }
+        _uiBatcher.EnqueueLine(line);
+    }
 
+    private static void DispatchToUiThread(Action action)
+    {
         var disp = Application.Current?.Dispatcher;
         if (disp != null && !disp.CheckAccess())
-            disp.BeginInvoke(Add);
+        {
+            disp.BeginInvoke(action);
+        }
         else
-            Add();
+        {
+            action();
+        }
+    }
+
+    private void ApplyUiFlushBatch(IReadOnlyList<string> lines, JobProgress? progress)
+    {
+        if (lines.Count > 0)
+        {
+            _consoleLines.AppendBatch(lines, MaxConsoleLines);
+        }
+
+        if (progress != null)
+        {
+            JobProgressPercent = progress.Percent;
+            JobProgressText = string.Format(
+                CultureInfo.InvariantCulture,
+                "{0}/{1} ({2:0.0}%)",
+                progress.CompletedLines,
+                progress.TotalLines,
+                progress.Percent);
+        }
+    }
+
+    private void OnGrblAlarmOrErrorReceived(string msg)
+    {
+        _uiBatcher.EnqueueLine($"[ALERT] {msg}");
+        _uiBatcher.RequestImmediateFlush();
     }
 
     [RelayCommand]
@@ -270,6 +307,7 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
         }
         finally
         {
+            _uiBatcher.FlushNow();
             IsJobRunning = false;
         }
     }
@@ -300,12 +338,6 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
         IsJobPaused = false;
         JobProgressPercent = 0;
 
-        var progress = new Progress<JobProgress>(p =>
-        {
-            JobProgressPercent = p.Percent;
-            JobProgressText = string.Format(CultureInfo.InvariantCulture, "{0}/{1} ({2:0.0}%)", p.CompletedLines, p.TotalLines, p.Percent);
-        });
-
         try
         {
             if (machine.HasHoming && machine.HomeBeforeStart)
@@ -314,20 +346,24 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
                 await _grbl.HomeAndWaitAsync(_jobRunCts.Token);
             }
 
-            await _grbl.StreamJobAsync(gcode, progress, _jobRunCts.Token);
+            await _grbl.StreamJobAsync(gcode, _uiBatcher, _jobRunCts.Token);
+            _uiBatcher.FlushNow();
             JobProgressText = "Job complete";
         }
         catch (OperationCanceledException)
         {
+            _uiBatcher.FlushNow();
             JobProgressText = "Stopped";
         }
         catch (Exception ex)
         {
+            _uiBatcher.FlushNow();
             JobProgressText = "Error";
             _dialogs.ShowError($"Job stopped with error: {ex.Message}", "GRBL Error");
         }
         finally
         {
+            _uiBatcher.FlushNow();
             IsJobRunning = false;
             IsJobPaused = false;
             _jobRunCts?.Dispose();
@@ -349,6 +385,7 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
             _grbl.PauseJob();
             IsJobPaused = true;
         }
+        _uiBatcher.FlushNow();
     }
 
     [RelayCommand]
@@ -360,6 +397,8 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
         IsJobPaused = false;
         JobProgressText = "E-STOP";
         await _grbl.EmergencyStopAsync();
+        _uiBatcher.FlushNow();
+        JobProgressText = "E-STOP";
     }
 
     [RelayCommand]
@@ -377,6 +416,11 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
         else
         {
             AppendConsole("[Not connected]");
+        }
+
+        if (!IsJobRunning)
+        {
+            _uiBatcher.FlushNow();
         }
     }
 
@@ -422,19 +466,17 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
 
     private void OnGrblLogAdded(GrblLogEntry entry)
     {
-        string prefix = entry.Direction switch
-        {
-            LogDirection.Tx => ">>",
-            LogDirection.Rx => "<<",
-            _ => "**"
-        };
-        AppendConsole($"{entry.Timestamp:HH:mm:ss} {prefix} {entry.Text}");
+        _uiBatcher.EnqueueLog(entry);
     }
 
     public void Dispose()
     {
+        _grbl.StatusUpdated -= OnGrblStatusUpdated;
+        _grbl.LogAdded -= OnGrblLogAdded;
+        _grbl.AlarmOrErrorReceived -= OnGrblAlarmOrErrorReceived;
         _jobRunCts?.Cancel();
         _jobRunCts?.Dispose();
+        _uiBatcher.Dispose();
         _grbl.Dispose();
     }
 }

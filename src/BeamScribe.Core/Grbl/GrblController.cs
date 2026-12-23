@@ -417,14 +417,18 @@ public sealed class GrblController : IDisposable
 
             int remainingMs = (int)Math.Max(1, timeoutSeconds * 1000L - sw.ElapsedMilliseconds);
             int sliceMs = Math.Min(1000, remainingMs);
-            var delayTask = Task.Delay(sliceMs, ct);
+            using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var delayTask = Task.Delay(sliceMs, delayCts.Token);
             var completed = await Task.WhenAny(waitTask, delayTask).ConfigureAwait(false);
             if (completed == waitTask)
             {
+                delayCts.Cancel();
                 await waitTask.ConfigureAwait(false);
                 sw.Restart();
                 continue;
             }
+
+            ct.ThrowIfCancellationRequested();
 
             if (CurrentStatus.State is GrblState.Hold or GrblState.Door)
             {

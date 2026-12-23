@@ -1,0 +1,565 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.Diagnostics;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using BeamScribe.Core.Grbl;
+using BeamScribe.Core.Models;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace BeamScribe.Core.Tests;
+
+public class GrblUiBatchingAndTimerTests
+{
+    private readonly ITestOutputHelper _output;
+
+    public GrblUiBatchingAndTimerTests(ITestOutputHelper output)
+    {
+        _output = output;
+    }
+
+    [Fact]
+    public void BatchObservableCollection_TrimsAndAppendsInSingleNotification()
+    {
+        var collection = new BatchObservableCollection<string>();
+        var events = new List<NotifyCollectionChangedAction>();
+        collection.CollectionChanged += (_, e) => events.Add(e.Action);
+
+        // Single add below cap uses incremental Add
+        collection.AppendBatch(new[] { "line-0" }, maxCount: 500);
+        Assert.Single(events);
+        Assert.Equal(NotifyCollectionChangedAction.Add, events[0]);
+        Assert.Single(collection);
+
+        // Batch append staying under cap raises a single Reset
+        events.Clear();
+        var batch1 = Enumerable.Range(1, 299).Select(i => $"line-{i}").ToList();
+        collection.AppendBatch(batch1, maxCount: 500);
+        Assert.Single(events);
+        Assert.Equal(NotifyCollectionChangedAction.Reset, events[0]);
+        Assert.Equal(300, collection.Count);
+
+        // Batch append overflowing cap trims excess in one step and raises a single Reset
+        events.Clear();
+        var batch2 = Enumerable.Range(300, 350).Select(i => $"line-{i}").ToList();
+        collection.AppendBatch(batch2, maxCount: 500);
+        Assert.Single(events);
+        Assert.Equal(NotifyCollectionChangedAction.Reset, events[0]);
+        Assert.Equal(500, collection.Count);
+        Assert.Equal("line-150", collection[0]);
+        Assert.Equal("line-649", collection[^1]);
+
+        // Batch larger than maxCount keeps only the trailing maxCount items in one Reset
+        events.Clear();
+        var batch3 = Enumerable.Range(1000, 1200).Select(i => $"line-{i}").ToList();
+        collection.AppendBatch(batch3, maxCount: 500);
+        Assert.Single(events);
+        Assert.Equal(NotifyCollectionChangedAction.Reset, events[0]);
+        Assert.Equal(500, collection.Count);
+        Assert.Equal("line-1700", collection[0]);
+        Assert.Equal("line-2199", collection[^1]);
+    }
+
+    [Fact]
+    public void FormatLogEntry_PreservesExactPrefixAndTimestampFormat()
+    {
+        var ts = new DateTime(2026, 5, 10, 9, 4, 7);
+
+        Assert.Equal("09:04:07 >> G1 X10 Y20 F1500", GrblUiFlushBatcher.FormatLogEntry(new GrblLogEntry(ts, LogDirection.Tx, "G1 X10 Y20 F1500")));
+        Assert.Equal("09:04:07 << ok", GrblUiFlushBatcher.FormatLogEntry(new GrblLogEntry(ts, LogDirection.Rx, "ok")));
+        Assert.Equal("09:04:07 ** Connected.", GrblUiFlushBatcher.FormatLogEntry(new GrblLogEntry(ts, LogDirection.System, "Connected.")));
+    }
+
+    [Fact]
+    public async Task StreamJob_10000Lines_CoalescesUiFlushesAtOrBelow20HzAndScrollsOncePerBatch()
+    {
+        const int totalLines = 10_000;
+        const int maxConsoleLines = 500;
+
+        var fake = new AsyncAckGrblTransport();
+        using var grbl = new GrblController(transportFactory: _ => fake);
+        await grbl.ConnectAsync(
+            "COM1",
+            115200,
+            new GrblConnectionOptions(
+                StreamingMode: GrblStreamingMode.Buffered,
+                RxBufferSizeBytes: 127,
+                StatusPollIntervalMs: 0));
+
+        var consoleLines = new BatchObservableCollection<string>();
+        int dispatchCallbacks = 0;
+        int flushCallbacks = 0;
+        int scrollCalls = 0;
+        JobProgress? lastProgress = null;
+        var uiLock = new object();
+
+        consoleLines.CollectionChanged += (_, e) =>
+        {
+            if ((e.Action == NotifyCollectionChangedAction.Add || e.Action == NotifyCollectionChangedAction.Reset)
+                && consoleLines.Count > 0)
+            {
+                scrollCalls++;
+            }
+        };
+
+        using var batcher = new GrblUiFlushBatcher(
+            dispatch: action =>
+            {
+                Interlocked.Increment(ref dispatchCallbacks);
+                lock (uiLock)
+                {
+                    action();
+                }
+            },
+            onFlush: (lines, progress) =>
+            {
+                flushCallbacks++;
+                if (lines.Count > 0)
+                {
+                    consoleLines.AppendBatch(lines, maxConsoleLines);
+                }
+
+                if (progress != null)
+                {
+                    lastProgress = progress;
+                }
+            },
+            flushIntervalMs: GrblUiFlushBatcher.DefaultFlushIntervalMs);
+
+        grbl.LogAdded += batcher.EnqueueLog;
+
+        var jobLines = new List<string>(totalLines);
+        for (int i = 0; i < totalLines; i++)
+        {
+            jobLines.Add($"G1 X{i % 100} Y{i / 100} F3000 S500");
+        }
+
+        var sw = Stopwatch.StartNew();
+        await grbl.StreamJobAsync(jobLines, batcher);
+        sw.Stop();
+
+        lock (uiLock)
+        {
+            batcher.FlushNow();
+        }
+
+        double elapsedSeconds = Math.Max(sw.Elapsed.TotalSeconds, 0.1);
+        double callbacksPerSecond = dispatchCallbacks / elapsedSeconds;
+        int maxAllowedCallbacks = Math.Max(2, (int)Math.Ceiling(elapsedSeconds * 20.0) + 1);
+
+        _output.WriteLine(
+            $"10,000-line buffered stream: elapsed={sw.ElapsedMilliseconds} ms, " +
+            $"dispatchCallbacks={dispatchCallbacks} ({callbacksPerSecond:0.0}/s), " +
+            $"flushCallbacks={flushCallbacks}, scrollCalls={scrollCalls}");
+
+        Assert.True(
+            dispatchCallbacks <= maxAllowedCallbacks,
+            $"Expected <= {maxAllowedCallbacks} UI dispatch callbacks over {elapsedSeconds:0.00}s (<=20 Hz), got {dispatchCallbacks}.");
+        Assert.True(
+            scrollCalls <= flushCallbacks,
+            $"Expected at most one scroll pass per flush batch (scrollCalls={scrollCalls}, flushCallbacks={flushCallbacks}).");
+        Assert.Equal(maxConsoleLines, consoleLines.Count);
+        Assert.NotNull(lastProgress);
+        Assert.Equal(totalLines, lastProgress!.CompletedLines);
+        Assert.Equal(100.0, lastProgress.Percent);
+        Assert.Matches(new Regex(@"^\d{2}:\d{2}:\d{2} (>>|<<|\*\*) "), consoleLines[^1]);
+
+        await grbl.DisconnectAsync();
+    }
+
+    [Fact]
+    public async Task WaitUntilAsync_CancelsDelayTimersImmediatelyOnAck()
+    {
+        const int lineCount = 1_500;
+        var fake = new AsyncAckGrblTransport();
+
+        using var grbl = new GrblController(transportFactory: _ => fake);
+        await grbl.ConnectAsync(
+            "COM1",
+            115200,
+            new GrblConnectionOptions(
+                StreamingMode: GrblStreamingMode.Synchronous,
+                StatusPollIntervalMs: 0,
+                CommandAckTimeoutSeconds: 60));
+
+        var lines = Enumerable.Range(0, lineCount)
+            .Select(i => $"G1 X{i % 50} Y{i / 50} F3000")
+            .ToList();
+
+        // Warm up thread pool and measure baseline timer count
+        await grbl.StreamJobAsync(new[] { "G21", "G90" });
+        long timersBefore = Timer.ActiveCount;
+
+        await grbl.StreamJobAsync(lines);
+
+        // Measure immediately (well before the 1,000 ms Task.Delay slice would naturally expire)
+        long timersAfter = Timer.ActiveCount;
+        long timerDelta = timersAfter - timersBefore;
+
+        _output.WriteLine($"Timer.ActiveCount before={timersBefore}, after={timersAfter}, delta={timerDelta} for {lineCount} synchronous waits");
+
+        // Without linked CTS cancellation, ~1,000-1,500 1-second delay timers remain queued in TimerQueue.
+        Assert.True(
+            timerDelta < 50,
+            $"Expected per-wait delay timers to be cancelled immediately (delta < 50), but Timer.ActiveCount grew by {timerDelta}.");
+
+        await grbl.DisconnectAsync();
+    }
+
+    [Fact]
+    public async Task ImmediateFlush_DeliversAlarmAndEmergencyStopLinesWithoutWaitingForTimer()
+    {
+        var fake = new FakeCallbackTransport();
+        int sent = 0;
+        fake.OnSendLine = _ =>
+        {
+            sent++;
+            if (sent <= 3)
+            {
+                fake.EmitLine("ok");
+            }
+            else
+            {
+                fake.EmitLine("ALARM:1");
+            }
+        };
+
+        using var grbl = new GrblController(transportFactory: _ => fake);
+        await grbl.ConnectAsync("COM1", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 0));
+
+        var consoleLines = new BatchObservableCollection<string>();
+        using var alertFlushed = new ManualResetEventSlim(false);
+        var uiLock = new object();
+
+        // Use a very long timer interval (10 seconds) to prove immediate flush bypasses the timer.
+        using var batcher = new GrblUiFlushBatcher(
+            dispatch: action =>
+            {
+                lock (uiLock)
+                {
+                    action();
+                }
+            },
+            onFlush: (lines, _) =>
+            {
+                if (lines.Count > 0)
+                {
+                    consoleLines.AppendBatch(lines, 500);
+                    if (lines.Any(l => l.StartsWith("[ALERT]", StringComparison.Ordinal)))
+                    {
+                        alertFlushed.Set();
+                    }
+                }
+            },
+            flushIntervalMs: 10_000);
+
+        grbl.LogAdded += batcher.EnqueueLog;
+        grbl.AlarmOrErrorReceived += msg =>
+        {
+            batcher.EnqueueLine($"[ALERT] {msg}");
+            batcher.RequestImmediateFlush();
+        };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            grbl.StreamJobAsync(new[] { "G21", "G90", "G0 X10", "G1 X20 F1000", "G1 X30 F1000" }, batcher));
+
+        Assert.True(alertFlushed.Wait(TimeSpan.FromMilliseconds(250)), "Expected [ALERT] line to flush immediately without waiting for timer.");
+
+        lock (uiLock)
+        {
+            batcher.FlushNow();
+        }
+
+        Assert.Contains(consoleLines, l => l.Contains("ALARM:1", StringComparison.Ordinal));
+        Assert.Contains(consoleLines, l => l.StartsWith("[ALERT]", StringComparison.Ordinal) && l.Contains("Hard limit", StringComparison.Ordinal));
+
+        // Verify EmergencyStopAsync + FlushNow immediately surfaces the E-STOP log entry
+        await grbl.EmergencyStopAsync();
+        lock (uiLock)
+        {
+            batcher.FlushNow();
+        }
+
+        Assert.Contains(consoleLines, l => l.Contains("EMERGENCY STOP", StringComparison.Ordinal));
+        await grbl.DisconnectAsync();
+    }
+
+    [Fact]
+    public async Task SustainedStreaming_MaintainsBoundedFlushCadenceAtOrBelow20Hz()
+    {
+        int dispatchCallbacks = 0;
+        int totalLinesFlushed = 0;
+        var uiLock = new object();
+
+        using var batcher = new GrblUiFlushBatcher(
+            dispatch: action =>
+            {
+                Interlocked.Increment(ref dispatchCallbacks);
+                lock (uiLock)
+                {
+                    action();
+                }
+            },
+            onFlush: (lines, _) =>
+            {
+                totalLinesFlushed += lines.Count;
+            },
+            flushIntervalMs: GrblUiFlushBatcher.DefaultFlushIntervalMs);
+
+        // Emit continuous updates for ~450 ms (~7-8 ticks at 60 ms = ~16.7 Hz)
+        var sw = Stopwatch.StartNew();
+        int emitted = 0;
+        while (sw.ElapsedMilliseconds < 450)
+        {
+            batcher.EnqueueLog(new GrblLogEntry(DateTime.Now, LogDirection.Tx, $"G1 X{emitted} Y0 F3000"));
+            batcher.EnqueueLog(new GrblLogEntry(DateTime.Now, LogDirection.Rx, "ok"));
+            batcher.Report(new JobProgress(emitted, 10_000, emitted / 100.0));
+            emitted++;
+            if (emitted % 25 == 0)
+            {
+                await Task.Delay(5);
+            }
+        }
+        sw.Stop();
+
+        int callbacksDuringStream = Volatile.Read(ref dispatchCallbacks);
+        double callbacksPerSecond = callbacksDuringStream / sw.Elapsed.TotalSeconds;
+
+        lock (uiLock)
+        {
+            batcher.FlushNow();
+        }
+
+        _output.WriteLine(
+            $"Sustained stream ({sw.ElapsedMilliseconds} ms, {emitted * 2} log lines): " +
+            $"dispatchCallbacks={callbacksDuringStream} ({callbacksPerSecond:0.0}/s), totalLinesFlushed={totalLinesFlushed}");
+
+        Assert.True(callbacksDuringStream >= 3, $"Expected multiple periodic flushes over {sw.ElapsedMilliseconds} ms, got {callbacksDuringStream}.");
+        Assert.True(callbacksPerSecond <= 20.0, $"Expected <= 20 Hz flush rate, got {callbacksPerSecond:0.0} Hz.");
+        Assert.Equal(emitted * 2, totalLinesFlushed);
+    }
+
+    [Fact]
+    public async Task BatcherDispose_StopsTimerAndPreventsFurtherCallbacks()
+    {
+        int dispatchCount = 0;
+        var batcher = new GrblUiFlushBatcher(
+            dispatch: action =>
+            {
+                Interlocked.Increment(ref dispatchCount);
+                action();
+            },
+            onFlush: (_, _) => { },
+            flushIntervalMs: 50);
+
+        batcher.EnqueueLine("before-dispose");
+        batcher.Dispose();
+
+        // Subsequent enqueues after dispose must be ignored
+        batcher.EnqueueLine("after-dispose");
+        batcher.Report(new JobProgress(1, 1, 100.0));
+        batcher.RequestImmediateFlush();
+        batcher.FlushNow();
+
+        await Task.Delay(150);
+        Assert.Equal(0, Volatile.Read(ref dispatchCount));
+    }
+
+    [Fact]
+    public async Task Benchmark_BaselinePerLineDispatchVsBatchedFlush_ShowsDramaticCallbackReduction()
+    {
+        const int lineCount = 4_000;
+        const int maxConsoleLines = 500;
+        var jobLines = Enumerable.Range(0, lineCount)
+            .Select(i => $"G1 X{i * 0.5:0.0} Y{(i % 20) * 0.5:0.0} F3000 S500")
+            .ToList();
+
+        // 1. Baseline: simulate pre-fix behavior (per-line BeginInvoke for TX, RX, progress + RemoveAt(0) + ScrollIntoView per Add)
+        int baselineDispatcherCalls = 0;
+        int baselineScrollCalls = 0;
+        var baselineCollection = new ObservableCollection<string>();
+        baselineCollection.CollectionChanged += (_, e) =>
+        {
+            if (e.Action == NotifyCollectionChangedAction.Add && baselineCollection.Count > 0)
+            {
+                baselineScrollCalls++;
+            }
+        };
+
+        var baselineFake = new AsyncAckGrblTransport();
+        using var baselineGrbl = new GrblController(transportFactory: _ => baselineFake);
+        await baselineGrbl.ConnectAsync(
+            "COM1",
+            115200,
+            new GrblConnectionOptions(StreamingMode: GrblStreamingMode.Buffered, RxBufferSizeBytes: 127, StatusPollIntervalMs: 0));
+
+        var baselineUiLock = new object();
+        baselineGrbl.LogAdded += entry =>
+        {
+            Interlocked.Increment(ref baselineDispatcherCalls);
+            lock (baselineUiLock)
+            {
+                baselineCollection.Add(GrblUiFlushBatcher.FormatLogEntry(entry));
+                while (baselineCollection.Count > maxConsoleLines)
+                {
+                    baselineCollection.RemoveAt(0);
+                }
+            }
+        };
+
+        var baselineProgress = new InlineProgress<JobProgress>(_ =>
+        {
+            Interlocked.Increment(ref baselineDispatcherCalls);
+        });
+
+        var baselineSw = Stopwatch.StartNew();
+        await baselineGrbl.StreamJobAsync(jobLines, baselineProgress);
+        baselineSw.Stop();
+        await baselineGrbl.DisconnectAsync();
+
+        // 2. Post-fix: GrblUiFlushBatcher + BatchObservableCollection
+        int batchedDispatcherCalls = 0;
+        int batchedScrollCalls = 0;
+        var batchedCollection = new BatchObservableCollection<string>();
+        batchedCollection.CollectionChanged += (_, e) =>
+        {
+            if ((e.Action == NotifyCollectionChangedAction.Add || e.Action == NotifyCollectionChangedAction.Reset)
+                && batchedCollection.Count > 0)
+            {
+                batchedScrollCalls++;
+            }
+        };
+
+        var batchedFake = new AsyncAckGrblTransport();
+        using var batchedGrbl = new GrblController(transportFactory: _ => batchedFake);
+        await batchedGrbl.ConnectAsync(
+            "COM1",
+            115200,
+            new GrblConnectionOptions(StreamingMode: GrblStreamingMode.Buffered, RxBufferSizeBytes: 127, StatusPollIntervalMs: 0));
+
+        var batchedUiLock = new object();
+        using var batcher = new GrblUiFlushBatcher(
+            dispatch: action =>
+            {
+                Interlocked.Increment(ref batchedDispatcherCalls);
+                lock (batchedUiLock)
+                {
+                    action();
+                }
+            },
+            onFlush: (lines, _) =>
+            {
+                if (lines.Count > 0)
+                {
+                    batchedCollection.AppendBatch(lines, maxConsoleLines);
+                }
+            },
+            flushIntervalMs: GrblUiFlushBatcher.DefaultFlushIntervalMs);
+
+        batchedGrbl.LogAdded += batcher.EnqueueLog;
+
+        var batchedSw = Stopwatch.StartNew();
+        await batchedGrbl.StreamJobAsync(jobLines, batcher);
+        lock (batchedUiLock)
+        {
+            batcher.FlushNow();
+        }
+        batchedSw.Stop();
+        await batchedGrbl.DisconnectAsync();
+
+        _output.WriteLine(
+            $"Baseline ({lineCount} lines): {baselineSw.ElapsedMilliseconds} ms, " +
+            $"dispatcherCallbacks={baselineDispatcherCalls}, scrollCalls={baselineScrollCalls}");
+        _output.WriteLine(
+            $"Post-fix ({lineCount} lines): {batchedSw.ElapsedMilliseconds} ms, " +
+            $"dispatcherCallbacks={batchedDispatcherCalls}, scrollCalls={batchedScrollCalls}");
+
+        // Baseline posts ~3 callbacks per line (TX + RX + progress) and ~2 scrolls per line
+        Assert.True(baselineDispatcherCalls >= lineCount * 3);
+        Assert.True(baselineScrollCalls >= lineCount * 2);
+
+        // Post-fix reduces dispatcher callbacks and scroll passes by >100x
+        Assert.True(
+            batchedDispatcherCalls * 100 < baselineDispatcherCalls,
+            $"Expected >100x dispatcher callback reduction (baseline={baselineDispatcherCalls}, batched={batchedDispatcherCalls}).");
+        Assert.True(
+            batchedScrollCalls * 100 < baselineScrollCalls,
+            $"Expected >100x scroll call reduction (baseline={baselineScrollCalls}, batched={batchedScrollCalls}).");
+        Assert.Equal(maxConsoleLines, batchedCollection.Count);
+    }
+
+    private sealed class InlineProgress<T>(Action<T> handler) : IProgress<T>
+    {
+        public void Report(T value) => handler(value);
+    }
+
+    private sealed class AsyncAckGrblTransport : IGrblTransport
+    {
+        public bool IsConnected { get; private set; }
+        public string PortName { get; private set; } = string.Empty;
+
+        public event Action<string>? LineReceived;
+        public event Action<string>? ErrorOccurred { add { } remove { } }
+
+        public Task ConnectAsync(string port, int baudRate, CancellationToken ct = default)
+        {
+            IsConnected = true;
+            PortName = port;
+            return Task.CompletedTask;
+        }
+
+        public Task DisconnectAsync()
+        {
+            IsConnected = false;
+            return Task.CompletedTask;
+        }
+
+        public Task SendLineAsync(string line, CancellationToken ct = default)
+        {
+            ThreadPool.QueueUserWorkItem(_ => LineReceived?.Invoke("ok"));
+            return Task.CompletedTask;
+        }
+
+        public void SendRealtimeByte(byte value) { }
+
+        public void Dispose() => IsConnected = false;
+    }
+
+    private sealed class FakeCallbackTransport : IGrblTransport
+    {
+        public bool IsConnected { get; private set; }
+        public string PortName { get; private set; } = string.Empty;
+        public Action<string>? OnSendLine { get; set; }
+
+        public event Action<string>? LineReceived;
+        public event Action<string>? ErrorOccurred { add { } remove { } }
+
+        public Task ConnectAsync(string port, int baudRate, CancellationToken ct = default)
+        {
+            IsConnected = true;
+            PortName = port;
+            return Task.CompletedTask;
+        }
+
+        public Task DisconnectAsync()
+        {
+            IsConnected = false;
+            return Task.CompletedTask;
+        }
+
+        public Task SendLineAsync(string line, CancellationToken ct = default)
+        {
+            OnSendLine?.Invoke(line);
+            return Task.CompletedTask;
+        }
+
+        public void SendRealtimeByte(byte value) { }
+        public void EmitLine(string line) => LineReceived?.Invoke(line);
+        public void Dispose() => IsConnected = false;
+    }
+}
