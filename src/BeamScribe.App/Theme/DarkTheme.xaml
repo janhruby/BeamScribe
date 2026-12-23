@@ -17,6 +17,8 @@
     <Color x:Key="SuccessHoverColor">#1EA952</Color>
     <Color x:Key="SuccessPressedColor">#127A38</Color>
     <Color x:Key="WarningColor">#D97706</Color>
+    <Color x:Key="FocusRingOuterColor">#FFFFFF</Color>
+    <Color x:Key="FocusRingInnerColor">#202020</Color>
 
     <SolidColorBrush x:Key="BgWindowBrush" Color="{StaticResource BgWindowColor}"/>
     <SolidColorBrush x:Key="BgPanelBrush" Color="{StaticResource BgPanelColor}"/>
@@ -33,6 +35,51 @@
     <SolidColorBrush x:Key="SuccessHoverBrush" Color="{StaticResource SuccessHoverColor}"/>
     <SolidColorBrush x:Key="SuccessPressedBrush" Color="{StaticResource SuccessPressedColor}"/>
     <SolidColorBrush x:Key="WarningBrush" Color="{StaticResource WarningColor}"/>
+    <SolidColorBrush x:Key="FocusRingOuterBrush" Color="{StaticResource FocusRingOuterColor}"/>
+    <SolidColorBrush x:Key="FocusRingInnerBrush" Color="{StaticResource FocusRingInnerColor}"/>
+
+    <!-- Shared Dual-Ring Keyboard Focus Visuals (WCAG 2.2 SC 2.4.7 / SC 1.4.11 / G195) -->
+    <Style x:Key="SharedKeyboardFocusVisualStyle" TargetType="Control">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Control">
+                    <Border Margin="-2"
+                            BorderBrush="{StaticResource FocusRingOuterBrush}"
+                            BorderThickness="2"
+                            CornerRadius="5"
+                            SnapsToDevicePixels="True"
+                            IsHitTestVisible="False">
+                        <Border BorderBrush="{StaticResource FocusRingInnerBrush}"
+                                BorderThickness="1"
+                                CornerRadius="3"
+                                SnapsToDevicePixels="True"
+                                IsHitTestVisible="False"/>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="InsetKeyboardFocusVisualStyle" TargetType="Control">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Control">
+                    <Border Margin="1"
+                            BorderBrush="{StaticResource FocusRingOuterBrush}"
+                            BorderThickness="2"
+                            CornerRadius="4"
+                            SnapsToDevicePixels="True"
+                            IsHitTestVisible="False">
+                        <Border BorderBrush="{StaticResource FocusRingInnerBrush}"
+                                BorderThickness="1"
+                                CornerRadius="2"
+                                SnapsToDevicePixels="True"
+                                IsHitTestVisible="False"/>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
 
     <!-- Keep vertical alignment consistent without overriding Fluent control foregrounds -->
     <Style TargetType="TextBlock">
@@ -45,6 +92,7 @@
 
     <!-- Compact CheckBox with centered box & label -->
     <Style TargetType="CheckBox">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource SharedKeyboardFocusVisualStyle}"/>
         <Setter Property="MinWidth" Value="0"/>
         <Setter Property="MinHeight" Value="26"/>
         <Setter Property="Padding" Value="6,0,0,0"/>
@@ -111,6 +159,7 @@
 
     <!-- Compact Fluent-inherited control styles -->
     <Style x:Key="CompactButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource SharedKeyboardFocusVisualStyle}"/>
         <Setter Property="MinWidth" Value="0"/>
         <Setter Property="MinHeight" Value="26"/>
         <Setter Property="Padding" Value="8,3"/>
@@ -322,6 +371,7 @@
 
     <!-- Win11 Custom WindowChrome Title Bar Styles -->
     <Style x:Key="TitleBarButtonStyle" TargetType="Button">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource InsetKeyboardFocusVisualStyle}"/>
         <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
         <Setter Property="FontFamily" Value="Segoe Fluent Icons"/>
         <Setter Property="FontSize" Value="10"/>
@@ -396,6 +446,7 @@
     </Style>
 
     <Style x:Key="ChromeTopMenuItemStyle" TargetType="MenuItem">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource InsetKeyboardFocusVisualStyle}"/>
         <Setter Property="Foreground" Value="#E6E8EC"/>
         <Setter Property="FontSize" Value="12"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
@@ -405,8 +456,10 @@
                 <ControlTemplate TargetType="MenuItem">
                     <Border x:Name="Bd"
                             Background="Transparent"
+                            BorderBrush="Transparent"
+                            BorderThickness="1"
                             CornerRadius="4"
-                            Padding="8,4"
+                            Padding="7,3"
                             Margin="1,0"
                             VerticalAlignment="Center">
                         <Grid>
@@ -440,6 +493,9 @@
                         <Trigger Property="IsSubmenuOpen" Value="True">
                             <Setter TargetName="Bd" Property="Background" Value="#2AFFFFFF"/>
                         </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource FocusRingOuterBrush}"/>
+                        </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
@@ -448,6 +504,7 @@
 
     <!-- Left Toolstrip Active-Highlighted RadioButton & Action Button -->
     <Style x:Key="ToolStripRadioStyle" TargetType="RadioButton">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource SharedKeyboardFocusVisualStyle}"/>
         <Setter Property="HorizontalAlignment" Value="Stretch"/>
         <Setter Property="Height" Value="42"/>
         <Setter Property="Margin" Value="0,0,0,3"/>
@@ -494,6 +551,7 @@
     </Style>
 
     <Style x:Key="ToolStripActionButtonStyle" TargetType="Button">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource SharedKeyboardFocusVisualStyle}"/>
         <Setter Property="HorizontalAlignment" Value="Stretch"/>
         <Setter Property="Height" Value="40"/>
         <Setter Property="Margin" Value="0,0,0,3"/>
@@ -566,6 +624,7 @@
     </Style>
 
     <Style x:Key="PanelTabItemStyle" TargetType="TabItem">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource SharedKeyboardFocusVisualStyle}"/>
         <Setter Property="Foreground" Value="#9CA3AF"/>
         <Setter Property="Background" Value="#222222"/>
         <Setter Property="FontSize" Value="12"/>
@@ -613,6 +672,7 @@
 
     <!-- Crisp Unclipped Layer Checkbox -->
     <Style x:Key="LayerFlagCheckBoxStyle" TargetType="CheckBox">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource InsetKeyboardFocusVisualStyle}"/>
         <Setter Property="Width" Value="24"/>
         <Setter Property="Height" Value="24"/>
         <Setter Property="HorizontalAlignment" Value="Center"/>
