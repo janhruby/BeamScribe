@@ -49,6 +49,130 @@ public class GeometryTests
     }
 
     [Fact]
+    public void RectangleShape_ScaleAroundAnchor_ClampsCornerRadiusWhenShrunk()
+    {
+        var rect = new RectangleShape
+        {
+            LocalWidth = 40,
+            LocalHeight = 20,
+            CornerRadius = 8,
+            Transform = Matrix2D.CreateTranslation(10, 10)
+        };
+
+        rect.ScaleAroundAnchor(AnchorPoint.BottomLeft, 10, 6);
+
+        Assert.Equal(10, rect.LocalWidth, 3);
+        Assert.Equal(6, rect.LocalHeight, 3);
+        Assert.Equal(3, rect.CornerRadius, 3);
+
+        var bounds = rect.GetWorldBounds();
+        Assert.Equal(10, bounds.MinX, 2);
+        Assert.Equal(10, bounds.MinY, 2);
+        Assert.Equal(10, bounds.Width, 2);
+        Assert.Equal(6, bounds.Height, 2);
+    }
+
+    [Fact]
+    public void EllipseShape_ScaleAroundAnchor_AxisAlignedAndFlipped_UpdatesLocalDimensionsAndPreservesFlip()
+    {
+        var ellipse = new EllipseShape
+        {
+            LocalWidth = 40,
+            LocalHeight = 20,
+            Transform = Matrix2D.CreateTranslation(10, 15)
+        };
+
+        ellipse.ScaleAroundAnchor(AnchorPoint.Center, 80, 50);
+
+        Assert.Equal(80, ellipse.LocalWidth, 3);
+        Assert.Equal(50, ellipse.LocalHeight, 3);
+        var bounds = ellipse.GetWorldBounds();
+        Assert.Equal(30, bounds.Center.X, 1);
+        Assert.Equal(25, bounds.Center.Y, 1);
+        Assert.Equal(80, bounds.Width, 1);
+        Assert.Equal(50, bounds.Height, 1);
+
+        // Flipped vertically (negative determinant -> sy < 0)
+        ellipse.FlipVertical(bounds.Center.Y);
+        var flippedBoundsBefore = ellipse.GetWorldBounds();
+
+        ellipse.ScaleAroundAnchor(AnchorPoint.TopRight, 60, 30);
+
+        Assert.Equal(60, ellipse.LocalWidth, 3);
+        Assert.Equal(30, ellipse.LocalHeight, 3);
+        var (sx, sy) = ellipse.Transform.GetScaleFactors();
+        Assert.Equal(1, sx, 3);
+        Assert.Equal(-1, sy, 3);
+        var flippedBoundsAfter = ellipse.GetWorldBounds();
+        Assert.Equal(flippedBoundsBefore.MaxX, flippedBoundsAfter.MaxX, 1);
+        Assert.Equal(flippedBoundsBefore.MaxY, flippedBoundsAfter.MaxY, 1);
+        Assert.Equal(60, flippedBoundsAfter.Width, 1);
+        Assert.Equal(30, flippedBoundsAfter.Height, 1);
+    }
+
+    [Fact]
+    public void EllipseShape_ScaleAroundAnchor_WhenRotated_FallsBackToTransformScaling()
+    {
+        var ellipse = new EllipseShape
+        {
+            LocalWidth = 40,
+            LocalHeight = 20,
+            Transform = Matrix2D.Multiply(
+                Matrix2D.CreateTranslation(20, 20),
+                Matrix2D.CreateRotationDegrees(30))
+        };
+
+        var beforeBounds = ellipse.GetWorldBounds();
+        ellipse.ScaleAroundAnchor(AnchorPoint.BottomLeft, beforeBounds.Width * 2, beforeBounds.Height * 1.5);
+
+        // Local dimensions remain unchanged when using rotated base.ScaleAroundAnchor fallback
+        Assert.Equal(40, ellipse.LocalWidth, 3);
+        Assert.Equal(20, ellipse.LocalHeight, 3);
+        var afterBounds = ellipse.GetWorldBounds();
+        Assert.Equal(beforeBounds.MinX, afterBounds.MinX, 1);
+        Assert.Equal(beforeBounds.MinY, afterBounds.MinY, 1);
+        Assert.Equal(beforeBounds.Width * 2, afterBounds.Width, 1);
+        Assert.Equal(beforeBounds.Height * 1.5, afterBounds.Height, 1);
+    }
+
+    [Fact]
+    public void SizedShape_ResizeAxisAligned_UpdatesDimensionsClampsMinAndCornerRadius()
+    {
+        var rectOrig = Matrix2D.CreateTranslation(10, 20);
+        var rect = new RectangleShape
+        {
+            LocalWidth = 40,
+            LocalHeight = 20,
+            CornerRadius = 8,
+            Transform = rectOrig
+        };
+        var shrinkMat = Matrix2D.CreateScale(0.25, 0.25, 10, 20);
+
+        rect.ResizeAxisAligned(10, 5, rectOrig, shrinkMat);
+
+        Assert.Equal(10, rect.LocalWidth, 3);
+        Assert.Equal(5, rect.LocalHeight, 3);
+        Assert.Equal(2.5, rect.CornerRadius, 3);
+        Assert.Equal(10, rect.Transform.Tx, 3);
+        Assert.Equal(20, rect.Transform.Ty, 3);
+
+        // Minimum dimension clamp (0.1) for ResizeAxisAligned
+        var ellipseOrig = Matrix2D.CreateTranslation(5, 15);
+        var ellipse = new EllipseShape
+        {
+            LocalWidth = 20,
+            LocalHeight = 20,
+            Transform = ellipseOrig
+        };
+        ellipse.ResizeAxisAligned(0.01, 0.02, ellipseOrig, Matrix2D.Identity);
+
+        Assert.Equal(0.1, ellipse.LocalWidth, 3);
+        Assert.Equal(0.1, ellipse.LocalHeight, 3);
+        Assert.Equal(5, ellipse.Transform.Tx, 3);
+        Assert.Equal(15, ellipse.Transform.Ty, 3);
+    }
+
+    [Fact]
     public void GroupShape_Ungroup_PreservesWorldCoordinates()
     {
         var child = new RectangleShape
