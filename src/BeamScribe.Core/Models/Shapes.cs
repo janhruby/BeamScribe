@@ -335,11 +335,16 @@ public sealed class LineShape : ShapeItem
     };
 }
 
-public sealed class RectangleShape : ShapeItem
+public abstract class SizedShape : ShapeItem
 {
-    private double _localWidth = 50;
-    private double _localHeight = 30;
-    private double _cornerRadius;
+    private double _localWidth;
+    private double _localHeight;
+
+    protected SizedShape(double defaultWidth, double defaultHeight)
+    {
+        _localWidth = defaultWidth;
+        _localHeight = defaultHeight;
+    }
 
     public double LocalWidth
     {
@@ -353,15 +358,7 @@ public sealed class RectangleShape : ShapeItem
         set { if (_localHeight == value) return; _localHeight = value; InvalidateCache(); }
     }
 
-    public double CornerRadius
-    {
-        get => _cornerRadius;
-        set { if (_cornerRadius == value) return; _cornerRadius = value; InvalidateCache(); }
-    }
-
-    protected override bool LocalGeometryDependsOnTolerance => _cornerRadius > 1e-4;
-
-    public RectangleShape() { Name = "Rectangle"; }
+    protected virtual void OnLocalSizeChanged() { }
 
     public override void ScaleAroundAnchor(AnchorPoint anchor, double newWidth, double newHeight)
     {
@@ -386,10 +383,39 @@ public sealed class RectangleShape : ShapeItem
 
         LocalWidth = w;
         LocalHeight = h;
-        CornerRadius = Math.Min(CornerRadius, Math.Min(w, h) * 0.5);
+        OnLocalSizeChanged();
         double tx = signedSx < 0 ? newLeft + w : newLeft;
         double ty = signedSy < 0 ? newBottom + h : newBottom;
         Transform = new Matrix2D(signedSx, 0, 0, signedSy, tx, ty);
+    }
+
+    public void ResizeAxisAligned(double width, double height, Matrix2D originalTransform, Matrix2D scaleMatrix, double minSize = 0.1)
+    {
+        LocalWidth = Math.Max(minSize, width);
+        LocalHeight = Math.Max(minSize, height);
+        OnLocalSizeChanged();
+        var pt = scaleMatrix.TransformPoint(new Point2D(originalTransform.Tx, originalTransform.Ty));
+        Transform = new Matrix2D(originalTransform.M11, 0, 0, originalTransform.M22, pt.X, pt.Y);
+    }
+}
+
+public sealed class RectangleShape : SizedShape
+{
+    private double _cornerRadius;
+
+    public double CornerRadius
+    {
+        get => _cornerRadius;
+        set { if (_cornerRadius == value) return; _cornerRadius = value; InvalidateCache(); }
+    }
+
+    protected override bool LocalGeometryDependsOnTolerance => _cornerRadius > 1e-4;
+
+    public RectangleShape() : base(50, 30) { Name = "Rectangle"; }
+
+    protected override void OnLocalSizeChanged()
+    {
+        CornerRadius = Math.Min(CornerRadius, Math.Min(LocalWidth, LocalHeight) * 0.5);
     }
 
     public override List<Polyline2D> GetLocalPolylines(double toleranceMm = 0.05)
@@ -433,51 +459,9 @@ public sealed class RectangleShape : ShapeItem
     };
 }
 
-public sealed class EllipseShape : ShapeItem
+public sealed class EllipseShape : SizedShape
 {
-    private double _localWidth = 40;
-    private double _localHeight = 40;
-
-    public double LocalWidth
-    {
-        get => _localWidth;
-        set { if (_localWidth == value) return; _localWidth = value; InvalidateCache(); }
-    }
-
-    public double LocalHeight
-    {
-        get => _localHeight;
-        set { if (_localHeight == value) return; _localHeight = value; InvalidateCache(); }
-    }
-
-    public EllipseShape() { Name = "Ellipse"; }
-
-    public override void ScaleAroundAnchor(AnchorPoint anchor, double newWidth, double newHeight)
-    {
-        if (!Transform.IsAxisAlignedNoRotation())
-        {
-            base.ScaleAroundAnchor(anchor, newWidth, newHeight);
-            return;
-        }
-
-        var bounds = GetWorldBounds();
-        if (bounds.IsEmpty) return;
-        var anchorPt = bounds.GetAnchorPoint(anchor);
-
-        var (curSx, curSy) = Transform.GetScaleFactors();
-        double signedSx = curSx < 0 ? -1 : 1;
-        double signedSy = curSy < 0 ? -1 : 1;
-        double w = Math.Max(0.01, newWidth);
-        double h = Math.Max(0.01, newHeight);
-        double newLeft = anchorPt.X - GetAnchorRatioX(anchor) * w;
-        double newBottom = anchorPt.Y - GetAnchorRatioY(anchor) * h;
-
-        LocalWidth = w;
-        LocalHeight = h;
-        double tx = signedSx < 0 ? newLeft + w : newLeft;
-        double ty = signedSy < 0 ? newBottom + h : newBottom;
-        Transform = new Matrix2D(signedSx, 0, 0, signedSy, tx, ty);
-    }
+    public EllipseShape() : base(40, 40) { Name = "Ellipse"; }
 
     public override List<Polyline2D> GetLocalPolylines(double toleranceMm = 0.05)
     {
