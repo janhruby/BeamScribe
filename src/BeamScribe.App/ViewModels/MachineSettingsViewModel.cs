@@ -3,15 +3,16 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using BeamScribe.App.Services;
 using BeamScribe.Core.Models;
 using BeamScribe.Core.Storage;
-using Microsoft.Win32;
 
 namespace BeamScribe.App.ViewModels;
 
 public partial class MachineSettingsViewModel : ObservableObject
 {
     private readonly JsonStore _store;
+    private readonly IDialogService _dialogs;
 
     public ObservableCollection<MachineProfile> Profiles { get; } = new();
 
@@ -22,9 +23,10 @@ public partial class MachineSettingsViewModel : ObservableObject
     public Array StreamingModes => Enum.GetValues<GrblStreamingMode>();
     public int[] BaudRates { get; } = { 9600, 38400, 57600, 115200, 230400, 250000 };
 
-    public MachineSettingsViewModel(JsonStore store, Guid? activeProfileId)
+    public MachineSettingsViewModel(JsonStore store, Guid? activeProfileId, IDialogService dialogs)
     {
         _store = store;
+        _dialogs = dialogs;
         foreach (var p in _store.LoadMachineProfiles())
         {
             Profiles.Add(p);
@@ -52,9 +54,9 @@ public partial class MachineSettingsViewModel : ObservableObject
     [RelayCommand]
     private void ImportJson()
     {
-        var dlg = new OpenFileDialog { Filter = "JSON Files (*.json)|*.json" };
-        if (dlg.ShowDialog() != true) return;
-        var list = JsonStore.ImportMachineProfiles(dlg.FileName);
+        string? path = _dialogs.OpenFile("JSON Files (*.json)|*.json");
+        if (string.IsNullOrEmpty(path)) return;
+        var list = JsonStore.ImportMachineProfiles(path);
         foreach (var p in list)
         {
             p.Id = Guid.NewGuid();
@@ -65,9 +67,9 @@ public partial class MachineSettingsViewModel : ObservableObject
     [RelayCommand]
     private void ExportJson()
     {
-        var dlg = new SaveFileDialog { Filter = "JSON Files (*.json)|*.json", FileName = "machine_profiles.json" };
-        if (dlg.ShowDialog() != true) return;
-        JsonStore.ExportMachineProfiles(dlg.FileName, Profiles);
+        string? path = _dialogs.SaveFile("JSON Files (*.json)|*.json", ".json", "machine_profiles.json");
+        if (string.IsNullOrEmpty(path)) return;
+        JsonStore.ExportMachineProfiles(path, Profiles);
     }
 
     public void SaveAll()

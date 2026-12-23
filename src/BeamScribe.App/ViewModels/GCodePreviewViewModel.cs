@@ -4,14 +4,16 @@ using System.IO;
 using System.Linq;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using BeamScribe.App.Services;
 using BeamScribe.Core.Models;
 using BeamScribe.Core.Toolpath;
-using Microsoft.Win32;
 
 namespace BeamScribe.App.ViewModels;
 
 public partial class GCodePreviewViewModel : ObservableObject
 {
+    private readonly IDialogService _dialogs;
+
     public ToolpathJob Job { get; }
     public MachineProfile Machine { get; }
     public Dictionary<Guid, string> LayerColors { get; }
@@ -36,8 +38,10 @@ public partial class GCodePreviewViewModel : ObservableObject
         ToolpathJob job,
         MachineProfile machine,
         IEnumerable<LaserLayer> layers,
-        IReadOnlyList<string> gcodeLines)
+        IReadOnlyList<string> gcodeLines,
+        IDialogService dialogs)
     {
+        _dialogs = dialogs;
         Job = job;
         Machine = machine;
         LayerColors = layers.ToDictionary(l => l.Id, l => l.ColorHex);
@@ -48,15 +52,11 @@ public partial class GCodePreviewViewModel : ObservableObject
     [RelayCommand]
     private void ExportGCode()
     {
-        var dlg = new SaveFileDialog
-        {
-            Filter = "G-Code Files (*.gcode;*.nc)|*.gcode;*.nc|All Files (*.*)|*.*",
-            DefaultExt = ".gcode",
-            FileName = "laser_job.gcode"
-        };
-        if (dlg.ShowDialog() == true)
-        {
-            File.WriteAllLines(dlg.FileName, GCodeLines);
-        }
+        string? path = _dialogs.SaveFile(
+            "G-Code Files (*.gcode;*.nc)|*.gcode;*.nc|All Files (*.*)|*.*",
+            ".gcode",
+            "laser_job.gcode");
+        if (string.IsNullOrEmpty(path)) return;
+        File.WriteAllLines(path, GCodeLines);
     }
 }
