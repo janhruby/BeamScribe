@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
@@ -139,131 +140,260 @@ public class AsyncWorkflowAndDragDeferralTests
     }
 
     [Fact]
-    public async Task MainViewModel_ExportAndPreviewCommands_RunOffCallerThreadAndBlockReEntry()
+    public Task MainViewModel_ExportAndPreviewCommands_RunOffCallerThreadAndBlockReEntry()
     {
-        string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeAsyncExportTest_" + Guid.NewGuid().ToString("N"));
-        try
+        return RunOnStaThreadAsync(async () =>
         {
-            var store = new JsonStore(tempDir);
-            var dialogs = new RecordingDialogService();
+            string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeAsyncExportTest_" + Guid.NewGuid().ToString("N"));
             var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            int workerThreadId = -1;
-            int generateCount = 0;
-            var realGenerator = new ToolpathGenerator();
+            try
+            {
+                var store = new JsonStore(tempDir);
+                var dialogs = new RecordingDialogService();
+                int workerThreadId = -1;
+                bool workerWasThreadPoolThread = false;
+                int generateCount = 0;
+                var realGenerator = new ToolpathGenerator();
 
-            using var vm = new MainViewModel(
-                dialogs,
-                store,
-                new StubUpdateService(),
-                generateToolpath: (doc, profile, ct) =>
+                using var vm = new MainViewModel(
+                    dialogs,
+                    store,
+                    new StubUpdateService(),
+                    generateToolpath: (doc, profile, ct) =>
+                    {
+                        Volatile.Write(ref workerThreadId, Environment.CurrentManagedThreadId);
+                        Volatile.Write(ref workerWasThreadPoolThread, Thread.CurrentThread.IsThreadPoolThread);
+                        Interlocked.Increment(ref generateCount);
+                        started.TrySetResult();
+                        release.Task.GetAwaiter().GetResult();
+                        return realGenerator.Generate(doc, profile, ct);
+                    });
+
+                vm.Document.Shapes.Add(new RectangleShape
                 {
-                    workerThreadId = Environment.CurrentManagedThreadId;
-                    Interlocked.Increment(ref generateCount);
-                    started.TrySetResult();
-                    release.Task.GetAwaiter().GetResult();
-                    return realGenerator.Generate(doc, profile, ct);
+                    LayerId = vm.Document.Layers[0].Id,
+                    LocalWidth = 20,
+                    LocalHeight = 20,
+                    Transform = Matrix2D.CreateTranslation(10, 10)
                 });
 
-            vm.Document.Shapes.Add(new RectangleShape
+                int callerThreadId = Environment.CurrentManagedThreadId;
+                Assert.False(Thread.CurrentThread.IsThreadPoolThread);
+
+                // Preview command offloads generation off the caller thread and blocks re-entry
+                var previewTask = vm.PreviewToolpathCommand.ExecuteAsync(null);
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                Assert.Equal(callerThreadId, Environment.CurrentManagedThreadId);
+                Assert.True(vm.IsGeneratingToolpath);
+                Assert.False(vm.ExportGCodeCommand.CanExecute(null));
+                Assert.False(vm.PreviewToolpathCommand.CanExecute(null));
+                Assert.NotEqual(callerThreadId, Volatile.Read(ref workerThreadId));
+                Assert.True(Volatile.Read(ref workerWasThreadPoolThread));
+
+                // Re-entrant export invocation while preview is in flight must be ignored
+                await vm.ExportGCodeCommand.ExecuteAsync(null);
+                Assert.Equal(1, Volatile.Read(ref generateCount));
+
+                release.TrySetResult();
+                await previewTask;
+
+                Assert.Equal(callerThreadId, Environment.CurrentManagedThreadId);
+                Assert.False(vm.IsGeneratingToolpath);
+                Assert.True(vm.ExportGCodeCommand.CanExecute(null));
+                Assert.True(vm.PreviewToolpathCommand.CanExecute(null));
+                Assert.Equal(1, Volatile.Read(ref generateCount));
+                Assert.Equal(1, dialogs.PreviewCalls);
+
+                // Export command also offloads generation off the caller thread and blocks re-entry
+                started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                Volatile.Write(ref workerThreadId, -1);
+                Volatile.Write(ref workerWasThreadPoolThread, false);
+
+                string exportPath = Path.Combine(tempDir, "exported.gcode");
+                dialogs.SavePathToReturn = exportPath;
+
+                var exportTask = vm.ExportGCodeCommand.ExecuteAsync(null);
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                Assert.Equal(callerThreadId, Environment.CurrentManagedThreadId);
+                Assert.True(vm.IsGeneratingToolpath);
+                Assert.False(vm.ExportGCodeCommand.CanExecute(null));
+                Assert.False(vm.PreviewToolpathCommand.CanExecute(null));
+                Assert.NotEqual(callerThreadId, Volatile.Read(ref workerThreadId));
+                Assert.True(Volatile.Read(ref workerWasThreadPoolThread));
+
+                // Re-entrant preview invocation while export is in flight must be ignored
+                await vm.PreviewToolpathCommand.ExecuteAsync(null);
+                Assert.Equal(2, Volatile.Read(ref generateCount));
+
+                release.TrySetResult();
+                await exportTask;
+
+                Assert.Equal(callerThreadId, Environment.CurrentManagedThreadId);
+                Assert.False(vm.IsGeneratingToolpath);
+                Assert.True(vm.ExportGCodeCommand.CanExecute(null));
+                Assert.True(vm.PreviewToolpathCommand.CanExecute(null));
+                Assert.Equal(2, Volatile.Read(ref generateCount));
+                Assert.Equal(1, dialogs.SaveCalls);
+                Assert.True(File.Exists(exportPath));
+            }
+            finally
             {
-                LayerId = vm.Document.Layers[0].Id,
-                LocalWidth = 20,
-                LocalHeight = 20,
-                Transform = Matrix2D.CreateTranslation(10, 10)
-            });
-
-            int callerThreadId = Environment.CurrentManagedThreadId;
-            var previewTask = vm.PreviewToolpathCommand.ExecuteAsync(null);
-            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
-
-            Assert.True(vm.IsGeneratingToolpath);
-            Assert.False(vm.ExportGCodeCommand.CanExecute(null));
-            Assert.False(vm.PreviewToolpathCommand.CanExecute(null));
-            Assert.NotEqual(callerThreadId, workerThreadId);
-
-            release.TrySetResult();
-            await previewTask;
-
-            Assert.False(vm.IsGeneratingToolpath);
-            Assert.Equal(1, generateCount);
-            Assert.Equal(1, dialogs.PreviewCalls);
-        }
-        finally
-        {
-            if (Directory.Exists(tempDir))
-                Directory.Delete(tempDir, recursive: true);
-        }
+                release.TrySetResult();
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+        });
     }
 
     [Fact]
-    public async Task MachineControlViewModel_StartJobAsync_EmergencyStopCancelsToolpathGenerationAndResetsState()
+    public Task MachineControlViewModel_StartJobAsync_EmergencyStopCancelsToolpathGenerationAndResetsState()
     {
-        string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeMachineAsyncTest_" + Guid.NewGuid().ToString("N"));
-        try
+        return RunOnStaThreadAsync(async () =>
         {
-            var doc = LaserDocument.CreateDefault();
-            doc.Shapes.Add(new RectangleShape
+            string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeMachineAsyncTest_" + Guid.NewGuid().ToString("N"));
+            try
             {
-                LayerId = doc.Layers[0].Id,
-                LocalWidth = 20,
-                LocalHeight = 20,
-                Transform = Matrix2D.CreateTranslation(10, 10)
-            });
-            var machine = new MachineProfile { HomeBeforeStart = false };
-            var store = new JsonStore(tempDir);
-            var settings = store.LoadSettings();
-            var dialogs = new RecordingDialogService();
-
-            var generationStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var generationCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            int generationThreadId = -1;
-
-            using var vm = new MachineControlViewModel(
-                () => doc,
-                () => machine,
-                settings,
-                store,
-                dialogs,
-                generateToolpath: (_, _, ct) =>
+                var doc = LaserDocument.CreateDefault();
+                doc.Shapes.Add(new RectangleShape
                 {
-                    generationThreadId = Environment.CurrentManagedThreadId;
-                    generationStarted.TrySetResult();
-                    try
-                    {
-                        Task.Delay(TimeSpan.FromSeconds(10), ct).GetAwaiter().GetResult();
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        generationCancelled.TrySetResult();
-                        throw;
-                    }
-                    return new ToolpathJob();
+                    LayerId = doc.Layers[0].Id,
+                    LocalWidth = 20,
+                    LocalHeight = 20,
+                    Transform = Matrix2D.CreateTranslation(10, 10)
                 });
+                var machine = new MachineProfile { HomeBeforeStart = false };
+                var store = new JsonStore(tempDir);
+                var settings = store.LoadSettings();
+                var dialogs = new RecordingDialogService();
 
-            await vm.ToggleConnectCommand.ExecuteAsync(null);
-            Assert.True(vm.IsConnected);
+                var generationStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var generationCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                int generationThreadId = -1;
+                bool generationWasThreadPoolThread = false;
 
-            int callerThreadId = Environment.CurrentManagedThreadId;
-            var startTask = vm.StartJobCommand.ExecuteAsync(null);
-            await generationStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                using var vm = new MachineControlViewModel(
+                    () => doc,
+                    () => machine,
+                    settings,
+                    store,
+                    dialogs,
+                    generateToolpath: (_, _, ct) =>
+                    {
+                        Volatile.Write(ref generationThreadId, Environment.CurrentManagedThreadId);
+                        Volatile.Write(ref generationWasThreadPoolThread, Thread.CurrentThread.IsThreadPoolThread);
+                        generationStarted.TrySetResult();
+                        try
+                        {
+                            Task.Delay(TimeSpan.FromSeconds(10), ct).GetAwaiter().GetResult();
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            generationCancelled.TrySetResult();
+                            throw;
+                        }
+                        return new ToolpathJob();
+                    });
 
-            Assert.True(vm.IsJobRunning);
-            Assert.NotEqual(callerThreadId, generationThreadId);
+                await vm.ToggleConnectCommand.ExecuteAsync(null);
+                Assert.True(vm.IsConnected);
 
-            await vm.EmergencyStopCommand.ExecuteAsync(null);
-            await generationCancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            await startTask;
+                int callerThreadId = Environment.CurrentManagedThreadId;
+                Assert.False(Thread.CurrentThread.IsThreadPoolThread);
 
-            Assert.False(vm.IsJobRunning);
-            Assert.False(vm.IsJobPaused);
-            Assert.Equal("E-STOP", vm.JobProgressText);
-        }
-        finally
+                var startTask = vm.StartJobCommand.ExecuteAsync(null);
+                await generationStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                Assert.Equal(callerThreadId, Environment.CurrentManagedThreadId);
+                Assert.True(vm.IsJobRunning);
+                Assert.NotEqual(callerThreadId, Volatile.Read(ref generationThreadId));
+                Assert.True(Volatile.Read(ref generationWasThreadPoolThread));
+
+                await vm.EmergencyStopCommand.ExecuteAsync(null);
+                await generationCancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                await startTask;
+
+                Assert.False(vm.IsJobRunning);
+                Assert.False(vm.IsJobPaused);
+                Assert.Equal("E-STOP", vm.JobProgressText);
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+        });
+    }
+
+    private sealed class SingleThreadSynchronizationContext : SynchronizationContext, IDisposable
+    {
+        private readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> _queue = new();
+
+        public override void Post(SendOrPostCallback d, object? state)
         {
-            if (Directory.Exists(tempDir))
-                Directory.Delete(tempDir, recursive: true);
+            try
+            {
+                _queue.Add((d, state));
+            }
+            catch (InvalidOperationException)
+            {
+            }
         }
+
+        public override void Send(SendOrPostCallback d, object? state)
+            => throw new NotSupportedException("Synchronous Send is not supported.");
+
+        public void Complete() => _queue.CompleteAdding();
+
+        public void RunOnCurrentThread()
+        {
+            foreach (var (callback, state) in _queue.GetConsumingEnumerable())
+            {
+                callback(state);
+            }
+        }
+
+        public void Dispose() => _queue.Dispose();
+    }
+
+    private static Task RunOnStaThreadAsync(Func<Task> action)
+    {
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            using var syncCtx = new SingleThreadSynchronizationContext();
+            SynchronizationContext.SetSynchronizationContext(syncCtx);
+            try
+            {
+                Task task = action();
+                task.ContinueWith(
+                    _ => syncCtx.Complete(),
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+
+                syncCtx.RunOnCurrentThread();
+                task.GetAwaiter().GetResult();
+                tcs.TrySetResult();
+            }
+            catch (Exception ex)
+            {
+                tcs.TrySetException(ex);
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(null);
+            }
+        })
+        {
+            IsBackground = true
+        };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return tcs.Task;
     }
 
     private static void RunOnStaThread(Action action)
