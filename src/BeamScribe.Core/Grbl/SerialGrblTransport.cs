@@ -146,7 +146,16 @@ public sealed class SerialGrblTransport : IGrblTransport
         PortName = string.Empty;
 
         CancelPendingWrites();
-        cts?.Cancel();
+        if (cts != null)
+        {
+            try
+            {
+                await cts.CancelAsync().ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
 
         if (port != null)
         {

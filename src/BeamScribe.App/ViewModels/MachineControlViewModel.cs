@@ -482,12 +482,16 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task EmergencyStopAsync()
     {
-        try
+        var jobRunCts = _jobRunCts;
+        if (jobRunCts != null)
         {
-            _jobRunCts?.Cancel();
-        }
-        catch (ObjectDisposedException)
-        {
+            try
+            {
+                await jobRunCts.CancelAsync();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
         }
         IsLaserFiring = false;
         IsJobRunning = false;

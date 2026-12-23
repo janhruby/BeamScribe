@@ -228,4 +228,142 @@ public class SvgImporterTests
         Assert.InRange(rasterCount, expectsLeafVisits ? 1 : 0, SvgImporter.MaxTraversedElements);
         Assert.DoesNotContain(result.Issues, i => i.Code == "SVG_CYCLIC_USE");
     }
+
+    [Fact]
+    public void ImportXml_InlineStyleOverridesPresentationAttributes_UsesInlineColorsAndMode()
+    {
+        const string svg = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="50mm" viewBox="0 0 100 50">
+              <rect id="fillOverride" x="0" y="0" width="20" height="20" stroke="#FF0000" fill="none" style="stroke: none; fill: #00FF00" />
+              <rect id="strokeOverride" x="30" y="0" width="20" height="20" fill="#0000FF" style="stroke: #FF00FF; fill: none" />
+            </svg>
+            """;
+
+        var doc = LaserDocument.CreateDefault();
+        var result = new SvgImporter().ImportXml(svg, "StyleOverride", doc, new ImportOptions { AutoMapLayers = true });
+
+        Assert.Equal(2, result.RootGroup.Children.Count);
+
+        var fillLayer = doc.GetLayer(result.RootGroup.Children[0].LayerId);
+        Assert.NotNull(fillLayer);
+        Assert.Equal("#00FF00", fillLayer!.ColorHex);
+        Assert.Equal(LaserOperationMode.Fill, fillLayer.Mode);
+
+        var strokeLayer = doc.GetLayer(result.RootGroup.Children[1].LayerId);
+        Assert.NotNull(strokeLayer);
+        Assert.Equal("#FF00FF", strokeLayer!.ColorHex);
+        Assert.Equal(LaserOperationMode.Line, strokeLayer.Mode);
+    }
+
+    [Fact]
+    public void ImportXml_DisplayAndVisibilityHidden_SkipsElementsAcrossAttributesAndInlineStyle()
+    {
+        const string svg = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">
+              <rect id="visible" x="0" y="0" width="10" height="10" stroke="#000000" fill="none" />
+              <rect id="attrDisplayNone" display="none" x="15" y="0" width="10" height="10" />
+              <rect id="attrVisibilityHidden" visibility="hidden" x="30" y="0" width="10" height="10" />
+              <rect id="attrVisibilityCollapse" visibility="collapse" x="45" y="0" width="10" height="10" />
+              <rect id="styleDisplayNone" style="display: none" x="60" y="0" width="10" height="10" />
+              <rect id="styleVisibilityHidden" style="visibility: hidden" x="75" y="0" width="10" height="10" />
+              <rect id="styleVisibilityCollapse" style="visibility: collapse" x="0" y="20" width="10" height="10" />
+              <g style="display: none">
+                <rect id="hiddenGroupChild" x="15" y="20" width="10" height="10" />
+              </g>
+            </svg>
+            """;
+
+        var doc = LaserDocument.CreateDefault();
+        var result = new SvgImporter().ImportXml(svg, "Visibility", doc);
+
+        var imported = Assert.Single(result.RootGroup.Children);
+        Assert.Equal("visible", imported.Name);
+    }
+
+    [Fact]
+    public void ImportXml_ClipMaskAndFilter_CountsNonNoneAttributesAndInlineStyles()
+    {
+        const string svg = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">
+              <rect x="0" y="0" width="10" height="10" clip-path="url(#c1)" />
+              <rect x="15" y="0" width="10" height="10" mask="url(#m1)" />
+              <rect x="30" y="0" width="10" height="10" filter="url(#f1)" />
+              <rect x="45" y="0" width="10" height="10" style="clip-path: url(#c1)" />
+              <rect x="60" y="0" width="10" height="10" style="mask: url(#m1)" />
+              <rect x="75" y="0" width="10" height="10" style="filter: url(#f1)" />
+              <rect x="0" y="20" width="10" height="10" clip-path="none" mask="none" filter="none" style="clip-path: none; mask: none; filter: none" />
+            </svg>
+            """;
+
+        var doc = LaserDocument.CreateDefault();
+        var result = new SvgImporter().ImportXml(svg, "ClipMaskFilter", doc);
+
+        Assert.Equal(7, result.RootGroup.Children.Count);
+        var issue = Assert.Single(result.Issues, i => i.Code == "SVG_CLIP_MASK_FILTER");
+        Assert.Equal(ImportIssueSeverity.Warning, issue.Severity);
+        Assert.Equal(6, issue.Count);
+    }
+
+    [Fact]
+    public void ImportXml_PhysicalUnitLengthsOnShapes_ConvertsAccuratelyToMillimeters()
+    {
+        const string svg = """
+            <svg xmlns="http://www.w3.org/2000/svg">
+              <rect id="mmCm" x="0" y="0" width="25mm" height="2cm" />
+              <rect id="inPt" x="0" y="0" width="1in" height="72pt" />
+              <rect id="pcPx" x="0" y="0" width="6pc" height="96px" />
+            </svg>
+            """;
+
+        var doc = LaserDocument.CreateDefault();
+        var result = new SvgImporter().ImportXml(svg, "PhysicalUnits", doc, new ImportOptions { PlaceAtOriginMm = Point2D.Zero });
+
+        Assert.Equal(3, result.RootGroup.Children.Count);
+
+        var mmCmBounds = result.RootGroup.Children[0].GetWorldBounds();
+        Assert.Equal(25.0, mmCmBounds.Width, 2);
+        Assert.Equal(20.0, mmCmBounds.Height, 2);
+
+        var inPtBounds = result.RootGroup.Children[1].GetWorldBounds();
+        Assert.Equal(25.4, inPtBounds.Width, 2);
+        Assert.Equal(25.4, inPtBounds.Height, 2);
+
+        var pcPxBounds = result.RootGroup.Children[2].GetWorldBounds();
+        Assert.Equal(25.4, pcPxBounds.Width, 2);
+        Assert.Equal(25.4, pcPxBounds.Height, 2);
+    }
+
+    [Fact]
+    public void ImportXml_PercentageLengths_FallbackOnShapeAttributesAndResolveOnViewport()
+    {
+        const string shapePercentSvg = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">
+              <rect id="degeneratePercentSize" x="0" y="0" width="50%" height="50% " />
+              <rect id="percentOriginWithNumericSize" x="10%" y="20%" width="30" height="40" />
+            </svg>
+            """;
+
+        var shapeDoc = LaserDocument.CreateDefault();
+        var shapeResult = new SvgImporter().ImportXml(shapePercentSvg, "ShapePercent", shapeDoc, new ImportOptions { PlaceAtOriginMm = Point2D.Zero });
+
+        var imported = Assert.Single(shapeResult.RootGroup.Children);
+        Assert.Equal("percentOriginWithNumericSize", imported.Name);
+        var shapeBounds = imported.GetWorldBounds();
+        Assert.Equal(30.0, shapeBounds.Width, 2);
+        Assert.Equal(40.0, shapeBounds.Height, 2);
+
+        const string viewportPercentSvg = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 96 48">
+              <rect x="0" y="0" width="96" height="48" />
+            </svg>
+            """;
+
+        var viewportDoc = LaserDocument.CreateDefault();
+        var viewportResult = new SvgImporter().ImportXml(viewportPercentSvg, "ViewportPercent", viewportDoc, new ImportOptions { PlaceAtOriginMm = Point2D.Zero });
+
+        Assert.Contains(viewportResult.Issues, i => i.Code == "SVG_VIEWBOX_PERCENT_UNITS");
+        var viewportBounds = viewportResult.RootGroup.GetWorldBounds();
+        Assert.Equal(25.4, viewportBounds.Width, 2);
+        Assert.Equal(12.7, viewportBounds.Height, 2);
+    }
 }

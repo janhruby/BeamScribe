@@ -361,6 +361,129 @@ public class GrblProtocolAndStreamerTests
     }
 
     [Fact]
+    public async Task DisconnectAsync_CancelsActiveJobStopsPollingClearsRxBufferAndIsIdempotent()
+    {
+        var fake = new FakeGrblTransport();
+        var lineSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pollObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int pollCount = 0;
+
+        fake.OnSendLine = _ => lineSent.TrySetResult();
+        fake.OnRealtimeByte = b =>
+        {
+            if (b == (byte)'?')
+            {
+                Interlocked.Increment(ref pollCount);
+                pollObserved.TrySetResult();
+            }
+        };
+
+        using var grbl = new GrblController(transportFactory: _ => fake);
+        await grbl.ConnectAsync(
+            "COM1",
+            115200,
+            new GrblConnectionOptions(
+                StreamingMode: GrblStreamingMode.Synchronous,
+                StatusPollIntervalMs: 100,
+                PollStatusDuringJob: true));
+
+        var jobTask = grbl.StreamJobAsync(new[] { "G21", "G90", "G0 X10 Y10" });
+        await lineSent.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await pollObserved.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(grbl.CurrentRxBufferBytes > 0);
+
+        await grbl.DisconnectAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => jobTask);
+        Assert.False(grbl.IsConnected);
+        Assert.False(grbl.IsStreaming);
+        Assert.Equal(0, grbl.CurrentRxBufferBytes);
+        Assert.Equal(GrblState.Disconnected, grbl.CurrentStatus.State);
+
+        int pollsAfterDisconnect = Volatile.Read(ref pollCount);
+        await Task.Delay(250);
+        Assert.Equal(pollsAfterDisconnect, Volatile.Read(ref pollCount));
+
+        // Repeated disconnect must complete cleanly
+        await grbl.DisconnectAsync();
+        Assert.False(grbl.IsConnected);
+        Assert.Equal(0, grbl.CurrentRxBufferBytes);
+    }
+
+    [Fact]
+    public async Task EmergencyStopAsync_CancelsActiveJobClearsRxBufferAndHandlesRepeatedCalls()
+    {
+        var fake = new FakeGrblTransport();
+        var lineSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int softResetCount = 0;
+        int m5Count = 0;
+
+        fake.OnSendLine = line =>
+        {
+            if (line == "M5")
+            {
+                Interlocked.Increment(ref m5Count);
+                return;
+            }
+            lineSent.TrySetResult();
+        };
+        fake.OnRealtimeByte = b =>
+        {
+            if (b == 0x18)
+            {
+                Interlocked.Increment(ref softResetCount);
+            }
+        };
+
+        using var grbl = new GrblController(transportFactory: _ => fake);
+        await grbl.ConnectAsync(
+            "COM1",
+            115200,
+            new GrblConnectionOptions(
+                StreamingMode: GrblStreamingMode.Synchronous,
+                StatusPollIntervalMs: 0));
+
+        var jobTask = grbl.StreamJobAsync(new[] { "G21", "G90", "G1 X50 Y50 F1000 S500" });
+        await lineSent.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(grbl.CurrentRxBufferBytes > 0);
+
+        await grbl.EmergencyStopAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => jobTask);
+        Assert.False(grbl.IsStreaming);
+        Assert.Equal(0, grbl.CurrentRxBufferBytes);
+        Assert.Equal(1, Volatile.Read(ref softResetCount));
+        Assert.Equal(1, Volatile.Read(ref m5Count));
+
+        // Repeated emergency stop with no active job must still send soft reset + M5 cleanly
+        await grbl.EmergencyStopAsync();
+        Assert.Equal(0, grbl.CurrentRxBufferBytes);
+        Assert.Equal(2, Volatile.Read(ref softResetCount));
+        Assert.Equal(2, Volatile.Read(ref m5Count));
+
+        await grbl.DisconnectAsync();
+    }
+
+    [Fact]
+    public async Task VirtualGrblTransport_DisconnectAsync_ClearsStateAndIsIdempotent()
+    {
+        using var transport = new VirtualGrblTransport(speedMultiplier: 10.0);
+        await transport.ConnectAsync(SerialGrblTransport.VirtualPortName, 115200);
+        Assert.True(transport.IsConnected);
+
+        await transport.SendLineAsync("G1 X50 Y50 F1000");
+
+        await transport.DisconnectAsync();
+        Assert.False(transport.IsConnected);
+        Assert.Equal(string.Empty, transport.PortName);
+
+        // Repeated disconnect must complete cleanly
+        await transport.DisconnectAsync();
+        Assert.False(transport.IsConnected);
+        Assert.Equal(string.Empty, transport.PortName);
+    }
+
+    [Fact]
     public async Task StreamJob_StripsMultipleCommentsTrailingSemicolonAndHandlesUnclosedParen()
     {
         var fake = new FakeGrblTransport();

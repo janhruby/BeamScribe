@@ -11,7 +11,7 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
 {
     private const int MaxPlannerBlocks = 12;
 
-    private readonly object _stateLock = new();
+    private readonly Lock _stateLock = new();
     private readonly double _speedMultiplier;
     private readonly Queue<(double X, double Y, double Feed, int S, bool IsRapid)> _motionQueue = new();
     private readonly Queue<string> _pendingCommands = new();
@@ -73,14 +73,26 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
             _pendingCommands.Clear();
             _motionQueue.Clear();
         }
-        _simCts?.Cancel();
-        if (_simTask != null)
+
+        var simCts = Interlocked.Exchange(ref _simCts, null);
+        if (simCts != null)
         {
-            try { await _simTask.ConfigureAwait(false); } catch { }
-            _simTask = null;
+            try
+            {
+                await simCts.CancelAsync().ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
         }
-        _simCts?.Dispose();
-        _simCts = null;
+
+        var simTask = Interlocked.Exchange(ref _simTask, null);
+        if (simTask != null)
+        {
+            try { await simTask.ConfigureAwait(false); } catch { }
+        }
+
+        simCts?.Dispose();
         PortName = string.Empty;
     }
 
