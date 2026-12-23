@@ -1,3 +1,5 @@
+using BeamScribe.Core.Toolpath;
+
 namespace BeamScribe.Core.Models;
 
 public sealed class CuttingPreset
