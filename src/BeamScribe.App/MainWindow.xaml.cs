@@ -61,7 +61,8 @@ public partial class MainWindow : Window
 
     private void OnConsoleLinesChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        if (e.Action == NotifyCollectionChangedAction.Add && ConsoleList.Items.Count > 0)
+        if ((e.Action == NotifyCollectionChangedAction.Add || e.Action == NotifyCollectionChangedAction.Reset)
+            && ConsoleList.Items.Count > 0)
         {
             ConsoleList.ScrollIntoView(ConsoleList.Items[^1]);
         }
