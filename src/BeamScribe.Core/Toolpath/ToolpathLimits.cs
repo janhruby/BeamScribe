@@ -1,0 +1,230 @@
+using System;
+using System.Collections.Generic;
+using BeamScribe.Core.Geometry;
+using BeamScribe.Core.Models;
+
+namespace BeamScribe.Core.Toolpath;
+
+public sealed class ToolpathLimitExceededException : InvalidOperationException
+{
+    public string LimitName { get; }
+
+    public ToolpathLimitExceededException(string limitName, string message)
+        : base(message)
+    {
+        LimitName = limitName;
+    }
+}
+
+public sealed class ToolpathLimits
+{
+    public const int MinPasses = 1;
+    public const int DefaultMaxPasses = 100;
+
+    public const double DefaultMaxCoordinateMm = 100_000.0;
+    public const int DefaultMaxScanlinesPerLayer = 50_000;
+    public const int DefaultMaxDashesPerPolyline = 50_000;
+    public const int DefaultMaxTotalMovesPerJob = 1_000_000;
+
+    public const double MinHatchIntervalMm = 0.02;
+    public const double DefaultMaxHatchIntervalMm = DefaultMaxCoordinateMm;
+
+    public const double MinDashLengthMm = 0.1;
+    public const double DefaultMaxDashLengthMm = DefaultMaxCoordinateMm;
+
+    public const double MinDashGapMm = 0.0;
+    public const double DefaultMaxDashGapMm = DefaultMaxCoordinateMm;
+
+    public const double MinOverscanMm = 0.0;
+    public const double DefaultMaxOverscanMm = 1_000.0;
+
+    public const double DefaultMaxKerfOffsetMm = 1_000.0;
+
+    // Conservative ceiling so value * Clipper2Helper.Scale (1000.0) never overflows Int64 or Clipper2's internal bounds.
+    private const double MaxSafeClipperCoordMm = 1_000_000_000.0;
+
+    public static ToolpathLimits Default { get; } = new();
+
+    public int MaxPasses { get; init; } = DefaultMaxPasses;
+    public double MaxCoordinateMm { get; init; } = DefaultMaxCoordinateMm;
+    public int MaxScanlinesPerLayer { get; init; } = DefaultMaxScanlinesPerLayer;
+    public int MaxDashesPerPolyline { get; init; } = DefaultMaxDashesPerPolyline;
+    public int MaxTotalMovesPerJob { get; init; } = DefaultMaxTotalMovesPerJob;
+    public double MaxHatchIntervalMm { get; init; } = DefaultMaxHatchIntervalMm;
+    public double MaxDashLengthMm { get; init; } = DefaultMaxDashLengthMm;
+    public double MaxDashGapMm { get; init; } = DefaultMaxDashGapMm;
+    public double MaxOverscanMm { get; init; } = DefaultMaxOverscanMm;
+    public double MaxKerfOffsetMm { get; init; } = DefaultMaxKerfOffsetMm;
+
+    public void ValidateFinite(double value, string parameterName)
+    {
+        if (!double.IsFinite(value))
+        {
+            throw new ToolpathLimitExceededException(
+                parameterName,
+                $"Toolpath parameter '{parameterName}' must be a finite number (got {value}).");
+        }
+    }
+
+    public void ValidatePasses(int passes, string? layerName = null)
+    {
+        if (passes > MaxPasses)
+        {
+            string scope = string.IsNullOrWhiteSpace(layerName) ? "Layer" : $"Layer '{layerName}'";
+            throw new ToolpathLimitExceededException(
+                nameof(MaxPasses),
+                $"{scope} specifies {passes} passes, which exceeds the maximum allowed limit of {MaxPasses}.");
+        }
+    }
+
+    public void ValidateCoordinate(double value, string axisName)
+    {
+        if (!double.IsFinite(value))
+        {
+            throw new ToolpathLimitExceededException(
+                nameof(MaxCoordinateMm),
+                $"Geometry contains a non-finite {axisName} coordinate ({value}).");
+        }
+
+        double maxAllowed = Math.Min(MaxCoordinateMm, MaxSafeClipperCoordMm);
+        if (Math.Abs(value) > maxAllowed)
+        {
+            throw new ToolpathLimitExceededException(
+                nameof(MaxCoordinateMm),
+                $"Geometry {axisName} coordinate ({value:0.###} mm) exceeds the maximum allowed bound of +/-{maxAllowed:0.###} mm.");
+        }
+    }
+
+    public void ValidateScaledClipperCoordinate(double value, string axisName)
+    {
+        if (!double.IsFinite(value) || Math.Abs(value) > MaxSafeClipperCoordMm)
+        {
+            throw new ToolpathLimitExceededException(
+                nameof(MaxCoordinateMm),
+                $"Computed {axisName} coordinate ({value}) is outside the safe integer scaling range.");
+        }
+    }
+
+    public void ValidatePoint(Point2D point)
+    {
+        ValidateCoordinate(point.X, "X");
+        ValidateCoordinate(point.Y, "Y");
+    }
+
+    public void ValidatePolyline(Polyline2D poly)
+    {
+        ArgumentNullException.ThrowIfNull(poly);
+        foreach (var pt in poly.Points)
+        {
+            ValidatePoint(pt);
+        }
+    }
+
+    public void ValidatePolylines(IEnumerable<Polyline2D> polylines)
+    {
+        ArgumentNullException.ThrowIfNull(polylines);
+        foreach (var poly in polylines)
+        {
+            ValidatePolyline(poly);
+        }
+    }
+
+    public void ValidateLayerForToolpath(LaserLayer layer)
+    {
+        ArgumentNullException.ThrowIfNull(layer);
+
+        ValidatePasses(layer.Passes, layer.Name);
+        ValidateFinite(layer.SpeedMmPerMin, nameof(layer.SpeedMmPerMin));
+        ValidateFinite(layer.PowerPercent, nameof(layer.PowerPercent));
+        ValidateFinite(layer.HatchIntervalMm, nameof(layer.HatchIntervalMm));
+        ValidateFinite(layer.HatchAngleDeg, nameof(layer.HatchAngleDeg));
+        ValidateFinite(layer.OverscanMm, nameof(layer.OverscanMm));
+        ValidateFinite(layer.KerfOffsetMm, nameof(layer.KerfOffsetMm));
+        ValidateFinite(layer.DashLengthMm, nameof(layer.DashLengthMm));
+        ValidateFinite(layer.DashGapMm, nameof(layer.DashGapMm));
+
+        if (layer.HatchIntervalMm > MaxHatchIntervalMm)
+        {
+            throw new ToolpathLimitExceededException(
+                nameof(MaxHatchIntervalMm),
+                $"Layer '{layer.Name}' hatch interval ({layer.HatchIntervalMm:0.###} mm) exceeds the maximum allowed limit of {MaxHatchIntervalMm:0.###} mm.");
+        }
+
+        if (layer.OverscanMm > MaxOverscanMm)
+        {
+            throw new ToolpathLimitExceededException(
+                nameof(MaxOverscanMm),
+                $"Layer '{layer.Name}' overscan ({layer.OverscanMm:0.###} mm) exceeds the maximum allowed limit of {MaxOverscanMm:0.###} mm.");
+        }
+
+        if (Math.Abs(layer.KerfOffsetMm) > MaxKerfOffsetMm)
+        {
+            throw new ToolpathLimitExceededException(
+                nameof(MaxKerfOffsetMm),
+                $"Layer '{layer.Name}' kerf offset ({layer.KerfOffsetMm:0.###} mm) exceeds the maximum allowed bound of +/-{MaxKerfOffsetMm:0.###} mm.");
+        }
+
+        if (layer.DashLengthMm > MaxDashLengthMm)
+        {
+            throw new ToolpathLimitExceededException(
+                nameof(MaxDashLengthMm),
+                $"Layer '{layer.Name}' dash length ({layer.DashLengthMm:0.###} mm) exceeds the maximum allowed limit of {MaxDashLengthMm:0.###} mm.");
+        }
+
+        if (layer.DashGapMm > MaxDashGapMm)
+        {
+            throw new ToolpathLimitExceededException(
+                nameof(MaxDashGapMm),
+                $"Layer '{layer.Name}' dash gap ({layer.DashGapMm:0.###} mm) exceeds the maximum allowed limit of {MaxDashGapMm:0.###} mm.");
+        }
+    }
+
+    public void ValidateScanlineCount(double rawCount, string? layerName = null)
+    {
+        if (!double.IsFinite(rawCount) || rawCount > MaxScanlinesPerLayer)
+        {
+            string scope = string.IsNullOrWhiteSpace(layerName) ? "Fill layer" : $"Layer '{layerName}'";
+            throw new ToolpathLimitExceededException(
+                nameof(MaxScanlinesPerLayer),
+                $"{scope} requires {(double.IsFinite(rawCount) ? rawCount.ToString("0") : "an unbounded number of")} hatch scanlines, exceeding the maximum allowed limit of {MaxScanlinesPerLayer}.");
+        }
+    }
+
+    public void ValidateDashCount(double estimatedDashes)
+    {
+        if (!double.IsFinite(estimatedDashes) || estimatedDashes > MaxDashesPerPolyline)
+        {
+            throw new ToolpathLimitExceededException(
+                nameof(MaxDashesPerPolyline),
+                $"Dashed path requires {(double.IsFinite(estimatedDashes) ? estimatedDashes.ToString("0") : "an unbounded number of")} dashes, exceeding the maximum allowed limit of {MaxDashesPerPolyline} per polyline.");
+        }
+    }
+
+    public void ValidateMoveCount(long moveCount, int? overrideMaxMoves = null)
+    {
+        int cap = overrideMaxMoves ?? MaxTotalMovesPerJob;
+        if (moveCount > cap)
+        {
+            throw new ToolpathLimitExceededException(
+                nameof(MaxTotalMovesPerJob),
+                $"Toolpath exceeds the maximum allowed budget of {MaxTotalMovesPerJob} moves per job.");
+        }
+    }
+
+    public static int ClampPasses(int passes) => Math.Clamp(passes, MinPasses, DefaultMaxPasses);
+
+    public static double ClampHatchIntervalMm(double value) =>
+        double.IsFinite(value) ? Math.Clamp(value, MinHatchIntervalMm, DefaultMaxHatchIntervalMm) : 0.12;
+
+    public static double ClampDashLengthMm(double value) =>
+        double.IsFinite(value) ? Math.Clamp(value, MinDashLengthMm, DefaultMaxDashLengthMm) : 3.0;
+
+    public static double ClampDashGapMm(double value) =>
+        double.IsFinite(value) ? Math.Clamp(value, MinDashGapMm, DefaultMaxDashGapMm) : 2.0;
+
+    public static double ClampOverscanMm(double value) =>
+        double.IsFinite(value) ? Math.Clamp(value, MinOverscanMm, DefaultMaxOverscanMm) : 2.5;
+
+    public static double ClampKerfOffsetMm(double value) =>
+        double.IsFinite(value) ? Math.Clamp(value, -DefaultMaxKerfOffsetMm, DefaultMaxKerfOffsetMm) : 0.0;
+}
