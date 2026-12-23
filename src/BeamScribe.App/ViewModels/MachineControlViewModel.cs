@@ -36,6 +36,9 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? _jobRunCts;
     private int _consoleHistoryIdx = -1;
     private bool _initialPortSelectionApplied;
+    private bool _hasLastLaserHeadState;
+    private Point2D? _lastLaserHeadPos;
+    private bool _lastLaserIsFiring;
 
     public ObservableCollection<string> AvailablePorts { get; } = new();
     public ObservableCollection<string> ConsoleLines => _consoleLines;
@@ -177,7 +180,7 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
             await _grbl.DisconnectAsync();
             IsConnected = false;
             IsLaserFiring = false;
-            LaserHeadMoved?.Invoke(null, false);
+            NotifyLaserHeadState(null, false);
             return;
         }
 
@@ -271,6 +274,8 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
             return;
         }
         await _grbl.SetFireLaserAsync(IsLaserFiring, _getMachine().FirePowerPercent, _getMachine());
+        _lastLaserIsFiring = IsLaserFiring;
+        _hasLastLaserHeadState = true;
         LaserHeadMoved?.Invoke(null, IsLaserFiring);
     }
 
@@ -440,28 +445,44 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
 
     private void OnGrblStatusUpdated(GrblStatus s)
     {
-        Application.Current?.Dispatcher.BeginInvoke(() =>
+        Application.Current?.Dispatcher.BeginInvoke(() => ApplyGrblStatus(s));
+    }
+
+    internal void ApplyGrblStatus(GrblStatus s)
+    {
+        GrblStateText = s.State.ToString();
+        GrblStateBrush = s.State switch
         {
-            GrblStateText = s.State.ToString();
-            GrblStateBrush = s.State switch
-            {
-                GrblState.Idle => Brushes.LimeGreen,
-                GrblState.Run or GrblState.Jog or GrblState.Home => Brushes.DodgerBlue,
-                GrblState.Hold => Brushes.Orange,
-                GrblState.Alarm or GrblState.Door => Brushes.Red,
-                _ => Brushes.Gray
-            };
-            MachinePosText = string.Format(CultureInfo.InvariantCulture, "MPos: {0:0.00}, {1:0.00}", s.MachinePos.X, s.MachinePos.Y);
-            WorkPosText = string.Format(CultureInfo.InvariantCulture, "WPos: {0:0.00}, {1:0.00}", s.WorkPos.X, s.WorkPos.Y);
+            GrblState.Idle => Brushes.LimeGreen,
+            GrblState.Run or GrblState.Jog or GrblState.Home => Brushes.DodgerBlue,
+            GrblState.Hold => Brushes.Orange,
+            GrblState.Alarm or GrblState.Door => Brushes.Red,
+            _ => Brushes.Gray
+        };
+        MachinePosText = string.Format(CultureInfo.InvariantCulture, "MPos: {0:0.00}, {1:0.00}", s.MachinePos.X, s.MachinePos.Y);
+        WorkPosText = string.Format(CultureInfo.InvariantCulture, "WPos: {0:0.00}, {1:0.00}", s.WorkPos.X, s.WorkPos.Y);
 
-            Point2D? headPos = s.State == GrblState.Disconnected
-                ? null
-                : _getDocument().OriginMode == OriginMode.AbsoluteCoords
-                    ? new Point2D(s.MachinePos.X, s.MachinePos.Y)
-                    : new Point2D(s.WorkPos.X, s.WorkPos.Y);
+        Point2D? headPos = s.State == GrblState.Disconnected
+            ? null
+            : _getDocument().OriginMode == OriginMode.AbsoluteCoords
+                ? new Point2D(s.MachinePos.X, s.MachinePos.Y)
+                : new Point2D(s.WorkPos.X, s.WorkPos.Y);
 
-            LaserHeadMoved?.Invoke(headPos, s.SpindleS > 0 || IsLaserFiring);
-        });
+        bool firing = s.SpindleS > 0 || IsLaserFiring;
+        NotifyLaserHeadState(headPos, firing);
+    }
+
+    private void NotifyLaserHeadState(Point2D? headPos, bool firing)
+    {
+        if (_hasLastLaserHeadState && _lastLaserHeadPos == headPos && _lastLaserIsFiring == firing)
+        {
+            return;
+        }
+
+        _hasLastLaserHeadState = true;
+        _lastLaserHeadPos = headPos;
+        _lastLaserIsFiring = firing;
+        LaserHeadMoved?.Invoke(headPos, firing);
     }
 
     private void OnGrblLogAdded(GrblLogEntry entry)

@@ -115,7 +115,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
         Machine.LaserHeadMoved += (pos, firing) =>
         {
             if (_canvas == null) return;
-            if (pos.HasValue || !Machine.IsConnected) _canvas.LaserHeadPosMm = pos;
+            Point2D? nextPos = (pos.HasValue || !Machine.IsConnected) ? pos : _canvas.LaserHeadPosMm;
+            if (_canvas.LaserHeadPosMm == nextPos && _canvas.LaserIsFiring == firing)
+            {
+                return;
+            }
+            _canvas.LaserHeadPosMm = nextPos;
             _canvas.LaserIsFiring = firing;
             _canvas.InvalidateCanvas();
         };

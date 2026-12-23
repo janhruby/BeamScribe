@@ -247,6 +247,12 @@ public sealed class Polyline2D
         IsClosed = isClosed;
     }
 
+    internal Polyline2D(List<Point2D> points, bool isClosed, bool takeOwnership)
+    {
+        Points = takeOwnership ? points : points.ToList();
+        IsClosed = isClosed;
+    }
+
     public Polyline2D Transform(Matrix2D m)
     {
         var pts = new List<Point2D>(Points.Count);
@@ -254,7 +260,7 @@ public sealed class Polyline2D
         {
             pts.Add(m.TransformPoint(p));
         }
-        return new Polyline2D(pts, IsClosed);
+        return new Polyline2D(pts, IsClosed, takeOwnership: true);
     }
 
     public Polyline2D Clone() => new(Points, IsClosed);

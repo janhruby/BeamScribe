@@ -1,4 +1,8 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="BeamScribe.Core.Tests" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Clipper2" Version="2.0.0" />
