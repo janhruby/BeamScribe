@@ -16,13 +16,17 @@ on:
         default: false
         type: boolean
 
+permissions:
+  contents: read
+
 jobs:
-  release-windows:
+  build-and-pack:
     runs-on: windows-latest
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      should_publish: ${{ steps.meta.outputs.should_publish }}
+      artifact_name: ${{ steps.meta.outputs.artifact_name }}
 
     steps:
       - name: Checkout repository
@@ -34,6 +38,7 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Resolve version and release metadata
+        id: meta
         shell: pwsh
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -55,9 +60,14 @@ jobs:
           }
 
           $tag = "v$version"
+          $artifactName = "BeamScribe-win-x64-$tag"
           Add-Content -Path $env:GITHUB_ENV -Value "VERSION=$version"
           Add-Content -Path $env:GITHUB_ENV -Value "TAG=$tag"
           Add-Content -Path $env:GITHUB_ENV -Value "SHOULD_PUBLISH=$publish"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$version"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "tag=$tag"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "should_publish=$publish"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "artifact_name=$artifactName"
           Write-Host "Packaging BeamScribe $version (tag: $tag, publish: $publish)"
 
       - name: Run tests
@@ -156,11 +166,44 @@ jobs:
           name: BeamScribe-win-x64-${{ env.TAG }}
           path: Releases/
 
+  publish-release:
+    needs: build-and-pack
+    runs-on: windows-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Checkout tool manifest
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            dotnet-tools.json
+          sparse-checkout-cone-mode: false
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore local Velopack CLI tool
+        run: dotnet tool restore
+
+      - name: Download workflow release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build-and-pack.outputs.artifact_name }}
+          path: Releases
+
       - name: Upload to GitHub Releases
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO_URL: https://github.com/${{ github.repository }}
+          TAG: ${{ needs.build-and-pack.outputs.tag }}
+          SHOULD_PUBLISH: ${{ needs.build-and-pack.outputs.should_publish }}
         run: |
           $uploadArgs = @(
             "vpk", "upload", "github",
@@ -183,6 +226,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          TAG: ${{ needs.build-and-pack.outputs.tag }}
         run: |
           gh release upload $env:TAG "Releases/SHA256SUMS.txt" --clobber --repo $env:REPO
           if ($LASTEXITCODE -ne 0) {
