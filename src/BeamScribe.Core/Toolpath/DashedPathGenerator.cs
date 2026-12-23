@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using BeamScribe.Core.Geometry;
 
 namespace BeamScribe.Core.Toolpath;

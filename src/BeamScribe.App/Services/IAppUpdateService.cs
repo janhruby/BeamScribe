@@ -1,7 +1,3 @@
-using System;
-using System.Threading;
-using System.Threading.Tasks;
-
 namespace BeamScribe.App.Services;
 
 public enum AppUpdateStatus

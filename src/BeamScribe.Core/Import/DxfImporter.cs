@@ -1,8 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
-using System.Linq;
 using IxMilia.Dxf;
 using IxMilia.Dxf.Blocks;
 using IxMilia.Dxf.Entities;

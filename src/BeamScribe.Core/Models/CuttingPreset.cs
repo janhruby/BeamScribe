@@ -1,4 +1,3 @@
-using System;
 using BeamScribe.Core.Toolpath;
 
 namespace BeamScribe.Core.Models;
