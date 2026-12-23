@@ -474,128 +474,128 @@ public sealed partial class SvgImporter
         switch (localName)
         {
             case "path":
-            {
-                string? d = (string?)el.Attribute("d");
-                if (string.IsNullOrWhiteSpace(d)) return null;
-                var p = SKPath.ParseSvgPathData(d);
-                if (p == null)
                 {
-                    counters.InvalidPathCount++;
+                    string? d = (string?)el.Attribute("d");
+                    if (string.IsNullOrWhiteSpace(d)) return null;
+                    var p = SKPath.ParseSvgPathData(d);
+                    if (p == null)
+                    {
+                        counters.InvalidPathCount++;
+                    }
+                    return p;
                 }
-                return p;
-            }
 
             case "rect":
-            {
-                double x = ParseLengthInUserUnits((string?)el.Attribute("x")) ?? 0;
-                double y = ParseLengthInUserUnits((string?)el.Attribute("y")) ?? 0;
-                double w = ParseLengthInUserUnits((string?)el.Attribute("width")) ?? 0;
-                double h = ParseLengthInUserUnits((string?)el.Attribute("height")) ?? 0;
-                if (w <= 0 || h <= 0)
                 {
-                    counters.DegenerateCount++;
-                    return null;
+                    double x = ParseLengthInUserUnits((string?)el.Attribute("x")) ?? 0;
+                    double y = ParseLengthInUserUnits((string?)el.Attribute("y")) ?? 0;
+                    double w = ParseLengthInUserUnits((string?)el.Attribute("width")) ?? 0;
+                    double h = ParseLengthInUserUnits((string?)el.Attribute("height")) ?? 0;
+                    if (w <= 0 || h <= 0)
+                    {
+                        counters.DegenerateCount++;
+                        return null;
+                    }
+
+                    double? rxAttr = ParseLengthInUserUnits((string?)el.Attribute("rx"));
+                    double? ryAttr = ParseLengthInUserUnits((string?)el.Attribute("ry"));
+                    double rx = rxAttr ?? ryAttr ?? 0;
+                    double ry = ryAttr ?? rxAttr ?? 0;
+                    rx = Math.Clamp(rx, 0, w * 0.5);
+                    ry = Math.Clamp(ry, 0, h * 0.5);
+
+                    var builder = new SKPathBuilder();
+                    if (rx > 0 || ry > 0)
+                        builder.AddRoundRect(new SKRect((float)x, (float)y, (float)(x + w), (float)(y + h)), (float)rx, (float)ry);
+                    else
+                        builder.AddRect(new SKRect((float)x, (float)y, (float)(x + w), (float)(y + h)));
+                    return builder.Detach();
                 }
-
-                double? rxAttr = ParseLengthInUserUnits((string?)el.Attribute("rx"));
-                double? ryAttr = ParseLengthInUserUnits((string?)el.Attribute("ry"));
-                double rx = rxAttr ?? ryAttr ?? 0;
-                double ry = ryAttr ?? rxAttr ?? 0;
-                rx = Math.Clamp(rx, 0, w * 0.5);
-                ry = Math.Clamp(ry, 0, h * 0.5);
-
-                var builder = new SKPathBuilder();
-                if (rx > 0 || ry > 0)
-                    builder.AddRoundRect(new SKRect((float)x, (float)y, (float)(x + w), (float)(y + h)), (float)rx, (float)ry);
-                else
-                    builder.AddRect(new SKRect((float)x, (float)y, (float)(x + w), (float)(y + h)));
-                return builder.Detach();
-            }
 
             case "circle":
-            {
-                double cx = ParseLengthInUserUnits((string?)el.Attribute("cx")) ?? 0;
-                double cy = ParseLengthInUserUnits((string?)el.Attribute("cy")) ?? 0;
-                double r = ParseLengthInUserUnits((string?)el.Attribute("r")) ?? 0;
-                if (r <= 0)
                 {
-                    counters.DegenerateCount++;
-                    return null;
+                    double cx = ParseLengthInUserUnits((string?)el.Attribute("cx")) ?? 0;
+                    double cy = ParseLengthInUserUnits((string?)el.Attribute("cy")) ?? 0;
+                    double r = ParseLengthInUserUnits((string?)el.Attribute("r")) ?? 0;
+                    if (r <= 0)
+                    {
+                        counters.DegenerateCount++;
+                        return null;
+                    }
+                    var builder = new SKPathBuilder();
+                    builder.AddCircle((float)cx, (float)cy, (float)r);
+                    return builder.Detach();
                 }
-                var builder = new SKPathBuilder();
-                builder.AddCircle((float)cx, (float)cy, (float)r);
-                return builder.Detach();
-            }
 
             case "ellipse":
-            {
-                double cx = ParseLengthInUserUnits((string?)el.Attribute("cx")) ?? 0;
-                double cy = ParseLengthInUserUnits((string?)el.Attribute("cy")) ?? 0;
-                double rx = ParseLengthInUserUnits((string?)el.Attribute("rx")) ?? 0;
-                double ry = ParseLengthInUserUnits((string?)el.Attribute("ry")) ?? 0;
-                if (rx <= 0 || ry <= 0)
                 {
-                    counters.DegenerateCount++;
-                    return null;
+                    double cx = ParseLengthInUserUnits((string?)el.Attribute("cx")) ?? 0;
+                    double cy = ParseLengthInUserUnits((string?)el.Attribute("cy")) ?? 0;
+                    double rx = ParseLengthInUserUnits((string?)el.Attribute("rx")) ?? 0;
+                    double ry = ParseLengthInUserUnits((string?)el.Attribute("ry")) ?? 0;
+                    if (rx <= 0 || ry <= 0)
+                    {
+                        counters.DegenerateCount++;
+                        return null;
+                    }
+                    var builder = new SKPathBuilder();
+                    builder.AddOval(new SKRect((float)(cx - rx), (float)(cy - ry), (float)(cx + rx), (float)(cy + ry)));
+                    return builder.Detach();
                 }
-                var builder = new SKPathBuilder();
-                builder.AddOval(new SKRect((float)(cx - rx), (float)(cy - ry), (float)(cx + rx), (float)(cy + ry)));
-                return builder.Detach();
-            }
 
             case "line":
-            {
-                double x1 = ParseLengthInUserUnits((string?)el.Attribute("x1")) ?? 0;
-                double y1 = ParseLengthInUserUnits((string?)el.Attribute("y1")) ?? 0;
-                double x2 = ParseLengthInUserUnits((string?)el.Attribute("x2")) ?? 0;
-                double y2 = ParseLengthInUserUnits((string?)el.Attribute("y2")) ?? 0;
-                if (Math.Abs(x2 - x1) < 1e-6 && Math.Abs(y2 - y1) < 1e-6)
                 {
-                    counters.DegenerateCount++;
-                    return null;
+                    double x1 = ParseLengthInUserUnits((string?)el.Attribute("x1")) ?? 0;
+                    double y1 = ParseLengthInUserUnits((string?)el.Attribute("y1")) ?? 0;
+                    double x2 = ParseLengthInUserUnits((string?)el.Attribute("x2")) ?? 0;
+                    double y2 = ParseLengthInUserUnits((string?)el.Attribute("y2")) ?? 0;
+                    if (Math.Abs(x2 - x1) < 1e-6 && Math.Abs(y2 - y1) < 1e-6)
+                    {
+                        counters.DegenerateCount++;
+                        return null;
+                    }
+                    var builder = new SKPathBuilder();
+                    builder.MoveTo((float)x1, (float)y1);
+                    builder.LineTo((float)x2, (float)y2);
+                    return builder.Detach();
                 }
-                var builder = new SKPathBuilder();
-                builder.MoveTo((float)x1, (float)y1);
-                builder.LineTo((float)x2, (float)y2);
-                return builder.Detach();
-            }
 
             case "polyline":
             case "polygon":
-            {
-                var nums = ParseNumberList((string?)el.Attribute("points"));
-                if (nums.Count < 4)
                 {
-                    counters.DegenerateCount++;
-                    return null;
+                    var nums = ParseNumberList((string?)el.Attribute("points"));
+                    if (nums.Count < 4)
+                    {
+                        counters.DegenerateCount++;
+                        return null;
+                    }
+                    var builder = new SKPathBuilder();
+                    builder.MoveTo((float)nums[0], (float)nums[1]);
+                    for (int i = 2; i + 1 < nums.Count; i += 2)
+                    {
+                        builder.LineTo((float)nums[i], (float)nums[i + 1]);
+                    }
+                    if (localName == "polygon") builder.Close();
+                    return builder.Detach();
                 }
-                var builder = new SKPathBuilder();
-                builder.MoveTo((float)nums[0], (float)nums[1]);
-                for (int i = 2; i + 1 < nums.Count; i += 2)
-                {
-                    builder.LineTo((float)nums[i], (float)nums[i + 1]);
-                }
-                if (localName == "polygon") builder.Close();
-                return builder.Detach();
-            }
 
             case "text":
-            {
-                string text = string.Concat(el.Nodes().OfType<XText>().Select(t => t.Value))
-                              + string.Concat(el.Elements().Where(c => c.Name.LocalName == "tspan").Select(c => c.Value));
-                text = text.Trim();
-                if (string.IsNullOrEmpty(text)) return null;
+                {
+                    string text = string.Concat(el.Nodes().OfType<XText>().Select(t => t.Value))
+                                  + string.Concat(el.Elements().Where(c => c.Name.LocalName == "tspan").Select(c => c.Value));
+                    text = text.Trim();
+                    if (string.IsNullOrEmpty(text)) return null;
 
-                double x = ParseLengthInUserUnits((string?)el.Attribute("x")) ?? 0;
-                double y = ParseLengthInUserUnits((string?)el.Attribute("y")) ?? 0;
-                string fontFamily = (string?)el.Attribute("font-family") ?? "Arial";
-                double fontSize = ParseLengthInUserUnits((string?)el.Attribute("font-size")) ?? 16.0;
+                    double x = ParseLengthInUserUnits((string?)el.Attribute("x")) ?? 0;
+                    double y = ParseLengthInUserUnits((string?)el.Attribute("y")) ?? 0;
+                    string fontFamily = (string?)el.Attribute("font-family") ?? "Arial";
+                    double fontSize = ParseLengthInUserUnits((string?)el.Attribute("font-size")) ?? 16.0;
 
-                using var typeface = SKTypeface.FromFamilyName(fontFamily.Split(',')[0].Trim().Trim('\'', '"'))
-                                     ?? SKTypeface.Default;
-                using var font = new SKFont(typeface, (float)Math.Max(1.0, fontSize));
-                return font.GetTextPath(text, new SKPoint((float)x, (float)y));
-            }
+                    using var typeface = SKTypeface.FromFamilyName(fontFamily.Split(',')[0].Trim().Trim('\'', '"'))
+                                         ?? SKTypeface.Default;
+                    using var font = new SKFont(typeface, (float)Math.Max(1.0, fontSize));
+                    return font.GetTextPath(text, new SKPoint((float)x, (float)y));
+                }
 
             default:
                 return null;

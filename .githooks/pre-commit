@@ -1,0 +1,35 @@
+#!/usr/bin/env sh
+set -eu
+
+# Collect staged C# files (Added, Copied, Modified, Renamed)
+staged_cs=$(git diff --cached --name-only --diff-filter=ACMR -- '*.cs')
+
+if [ -z "$staged_cs" ]; then
+  exit 0
+fi
+
+if ! command -v dotnet >/dev/null 2>&1; then
+  echo "pre-commit: 'dotnet' SDK not found in PATH. Install the .NET 10 SDK to verify C# formatting." >&2
+  exit 1
+fi
+
+# Split newline-delimited file paths safely into positional parameters
+old_ifs=$IFS
+IFS='
+'
+set -f
+# shellcheck disable=SC2086
+set -- $staged_cs
+set +f
+IFS=$old_ifs
+
+echo "pre-commit: verifying C# whitespace formatting for $# staged file(s)..."
+if ! dotnet format whitespace BeamScribe.slnx --verify-no-changes --include "$@"; then
+  echo "" >&2
+  echo "pre-commit: C# formatting check failed." >&2
+  echo "Fix staged files with:" >&2
+  echo "  dotnet format whitespace BeamScribe.slnx --include $*" >&2
+  echo "Or format the full solution with:" >&2
+  echo "  dotnet format BeamScribe.slnx" >&2
+  exit 1
+fi
