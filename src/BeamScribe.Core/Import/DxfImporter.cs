@@ -11,17 +11,18 @@ public sealed class DxfImporter
 {
     public const long MaxDxfFileBytes = 100L * 1024 * 1024;
     public const int MaxExpandedEntities = 100_000;
+    private const string FileFormat = "DXF";
+    private const string DefaultGroupName = "DXF Import";
+    private const string ParseErrorCode = "DXF_PARSE_ERROR";
+    private const string ParseErrorTitle = "Failed to parse DXF file";
+    private const string ParseErrorRemediation = "Re-export as AutoCAD 2000-2018 ASCII DXF or DXF R12 (avoid binary DXF). From Affinity Designer, prefer exporting SVG (96 DPI) when DXF fails to parse.";
 
     public ImportResult ImportFile(string filePath, LaserDocument document, ImportOptions? options = null)
     {
         options ??= new ImportOptions();
         try
         {
-            var fileInfo = new FileInfo(filePath);
-            if (fileInfo.Length > MaxDxfFileBytes)
-            {
-                throw new InvalidDataException($"DXF file exceeds maximum supported size of {MaxDxfFileBytes / (1024 * 1024)} MB.");
-            }
+            ImportPipelineHelpers.ValidateFileSize(filePath, MaxDxfFileBytes, FileFormat);
 
             var dxf = DxfFile.Load(filePath);
             string name = Path.GetFileNameWithoutExtension(filePath);
@@ -29,7 +30,15 @@ public sealed class DxfImporter
         }
         catch (Exception ex)
         {
-            return BuildParseErrorResult(Path.GetFileNameWithoutExtension(filePath), ex, document);
+            return ImportPipelineHelpers.BuildParseErrorResult(
+                Path.GetFileNameWithoutExtension(filePath),
+                DefaultGroupName,
+                FileFormat,
+                ParseErrorCode,
+                ParseErrorTitle,
+                ParseErrorRemediation,
+                ex,
+                document);
         }
     }
 
@@ -58,7 +67,15 @@ public sealed class DxfImporter
         }
         catch (Exception ex)
         {
-            return BuildParseErrorResult(groupName, ex, document);
+            return ImportPipelineHelpers.BuildParseErrorResult(
+                groupName,
+                DefaultGroupName,
+                FileFormat,
+                ParseErrorCode,
+                ParseErrorTitle,
+                ParseErrorRemediation,
+                ex,
+                document);
         }
     }
 
@@ -123,71 +140,25 @@ public sealed class DxfImporter
             });
         }
 
-        var bounds = Rect2D.Empty;
-        foreach (var c in children)
-        {
-            bounds = bounds.Union(c.GetWorldBounds(options.CurveToleranceMm));
-        }
+        ImportPipelineHelpers.AlignShapesToOrigin(children, options);
 
-        if (!bounds.IsEmpty)
-        {
-            double dx = options.PlaceAtOriginMm.X - bounds.MinX;
-            double dy = options.PlaceAtOriginMm.Y - bounds.MinY;
-            var shift = Matrix2D.CreateTranslation(dx, dy);
-            foreach (var c in children)
-            {
-                c.Transform = Matrix2D.Multiply(shift, c.Transform);
-            }
-        }
-
-        var group = new GroupShape
-        {
-            Name = string.IsNullOrWhiteSpace(groupName) ? "DXF Import" : groupName,
-            LayerId = document.EnsureDefaultLayer().Id,
-            Children = children
-        };
-
-        var result = new ImportResult
-        {
-            RootGroup = group,
-            CreatedLayers = mapper.CreatedLayers
-        };
+        var result = ImportPipelineHelpers.CreateImportResult(
+            groupName,
+            DefaultGroupName,
+            document,
+            children,
+            mapper.CreatedLayers);
 
         EmitDxfIssues(result, rawUnits, options.DefaultUnitlessDxfUnit, counters);
         ImportValidator.Validate(
             result,
             document,
             options,
-            fileFormat: "DXF",
+            fileFormat: FileFormat,
             detectedUnits: detectedUnits,
             autoJoinedCount: autoJoinedCount,
             degenerateEntityCount: counters.DegenerateCount);
 
-        return result;
-    }
-
-    private static ImportResult BuildParseErrorResult(string groupName, Exception ex, LaserDocument document)
-    {
-        var result = new ImportResult
-        {
-            RootGroup = new GroupShape
-            {
-                Name = string.IsNullOrWhiteSpace(groupName) ? "DXF Import" : groupName,
-                LayerId = document.EnsureDefaultLayer().Id
-            },
-            Summary = new ImportSummary
-            {
-                FileFormat = "DXF",
-                DetectedUnits = "Unknown"
-            }
-        };
-
-        result.AddIssue(new ImportIssue(
-            ImportIssueSeverity.Error,
-            "DXF_PARSE_ERROR",
-            "Failed to parse DXF file",
-            ex.Message,
-            "Re-export as AutoCAD 2000-2018 ASCII DXF or DXF R12 (avoid binary DXF). From Affinity Designer, prefer exporting SVG (96 DPI) when DXF fails to parse."));
         return result;
     }
 

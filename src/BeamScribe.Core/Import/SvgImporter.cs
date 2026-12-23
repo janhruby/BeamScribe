@@ -13,17 +13,18 @@ public sealed partial class SvgImporter
     public const long MaxSvgFileBytes = 50L * 1024 * 1024;
     public const int MaxTraversedElements = 50_000;
     private const double PxToMm = 25.4 / 96.0;
+    private const string FileFormat = "SVG";
+    private const string DefaultGroupName = "SVG Import";
+    private const string ParseErrorCode = "SVG_PARSE_ERROR";
+    private const string ParseErrorTitle = "Failed to parse SVG file";
+    private const string ParseErrorRemediation = "Ensure the file is an uncompressed .svg XML document (not .svgz or a renamed bitmap). In Affinity Designer choose Export -> SVG (for export); in Inkscape save as Plain SVG.";
 
     public ImportResult ImportFile(string filePath, LaserDocument document, ImportOptions? options = null)
     {
         options ??= new ImportOptions();
         try
         {
-            var fileInfo = new FileInfo(filePath);
-            if (fileInfo.Length > MaxSvgFileBytes)
-            {
-                throw new InvalidDataException($"SVG file exceeds maximum supported size of {MaxSvgFileBytes / (1024 * 1024)} MB.");
-            }
+            ImportPipelineHelpers.ValidateFileSize(filePath, MaxSvgFileBytes, FileFormat);
 
             string xml = File.ReadAllText(filePath);
             string name = Path.GetFileNameWithoutExtension(filePath);
@@ -31,7 +32,15 @@ public sealed partial class SvgImporter
         }
         catch (Exception ex)
         {
-            return BuildParseErrorResult(Path.GetFileNameWithoutExtension(filePath), ex, document);
+            return ImportPipelineHelpers.BuildParseErrorResult(
+                Path.GetFileNameWithoutExtension(filePath),
+                DefaultGroupName,
+                FileFormat,
+                ParseErrorCode,
+                ParseErrorTitle,
+                ParseErrorRemediation,
+                ex,
+                document);
         }
     }
 
@@ -60,7 +69,15 @@ public sealed partial class SvgImporter
         }
         catch (Exception ex)
         {
-            return BuildParseErrorResult(groupName, ex, document);
+            return ImportPipelineHelpers.BuildParseErrorResult(
+                groupName,
+                DefaultGroupName,
+                FileFormat,
+                ParseErrorCode,
+                ParseErrorTitle,
+                ParseErrorRemediation,
+                ex,
+                document);
         }
 
         var mapper = new ColorLayerMapper(document, options);
@@ -110,71 +127,25 @@ public sealed partial class SvgImporter
         }
 
         // Compute bounds and shift so bottom-left sits at options.PlaceAtOriginMm
-        var totalBounds = Rect2D.Empty;
-        foreach (var item in collected)
-        {
-            totalBounds = totalBounds.Union(item.GetWorldBounds(options.CurveToleranceMm));
-        }
+        ImportPipelineHelpers.AlignShapesToOrigin(collected, options);
 
-        if (!totalBounds.IsEmpty)
-        {
-            double dx = options.PlaceAtOriginMm.X - totalBounds.MinX;
-            double dy = options.PlaceAtOriginMm.Y - totalBounds.MinY;
-            var shift = Matrix2D.CreateTranslation(dx, dy);
-            foreach (var item in collected)
-            {
-                item.Transform = Matrix2D.Multiply(shift, item.Transform);
-            }
-        }
-
-        var group = new GroupShape
-        {
-            Name = string.IsNullOrWhiteSpace(groupName) ? "SVG Import" : groupName,
-            LayerId = document.EnsureDefaultLayer().Id,
-            Children = collected
-        };
-
-        var result = new ImportResult
-        {
-            RootGroup = group,
-            CreatedLayers = mapper.CreatedLayers
-        };
+        var result = ImportPipelineHelpers.CreateImportResult(
+            groupName,
+            DefaultGroupName,
+            document,
+            collected,
+            mapper.CreatedLayers);
 
         EmitSvgIssues(result, viewport, counters);
         ImportValidator.Validate(
             result,
             document,
             options,
-            fileFormat: "SVG",
+            fileFormat: FileFormat,
             detectedUnits: viewport.DetectedUnitsLabel,
             autoJoinedCount: 0,
             degenerateEntityCount: counters.DegenerateCount);
 
-        return result;
-    }
-
-    private static ImportResult BuildParseErrorResult(string groupName, Exception ex, LaserDocument document)
-    {
-        var result = new ImportResult
-        {
-            RootGroup = new GroupShape
-            {
-                Name = string.IsNullOrWhiteSpace(groupName) ? "SVG Import" : groupName,
-                LayerId = document.EnsureDefaultLayer().Id
-            },
-            Summary = new ImportSummary
-            {
-                FileFormat = "SVG",
-                DetectedUnits = "Unknown"
-            }
-        };
-
-        result.AddIssue(new ImportIssue(
-            ImportIssueSeverity.Error,
-            "SVG_PARSE_ERROR",
-            "Failed to parse SVG file",
-            ex.Message,
-            "Ensure the file is an uncompressed .svg XML document (not .svgz or a renamed bitmap). In Affinity Designer choose Export -> SVG (for export); in Inkscape save as Plain SVG."));
         return result;
     }
 
