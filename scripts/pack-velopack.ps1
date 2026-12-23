@@ -21,9 +21,39 @@ function Resolve-RepoPath {
     return Join-Path $repoRoot $PathValue
 }
 
+function Get-RedactedArguments {
+    param([string[]]$Arguments = @())
+    if ($null -eq $Arguments) {
+        return ,@()
+    }
+
+    $redacted = [System.Collections.Generic.List[string]]::new()
+    $redactNext = $false
+    foreach ($arg in $Arguments) {
+        if ($redactNext) {
+            $redacted.Add("***")
+            $redactNext = $false
+            continue
+        }
+
+        if ($arg -ieq "--token") {
+            $redacted.Add($arg)
+            $redactNext = $true
+        }
+        elseif ($arg -imatch '^(--token[=:])') {
+            $redacted.Add("$($Matches[1])***")
+        }
+        else {
+            $redacted.Add($arg)
+        }
+    }
+    return ,$redacted.ToArray()
+}
+
 function Invoke-DotNet {
     param([string[]]$Arguments)
-    Write-Host ">> dotnet $($Arguments -join ' ')" -ForegroundColor Cyan
+    $displayArgs = Get-RedactedArguments $Arguments
+    Write-Host ">> dotnet $($displayArgs -join ' ')" -ForegroundColor Cyan
     & dotnet @Arguments
     if ($LASTEXITCODE -ne 0) {
         throw "dotnet command failed with exit code $LASTEXITCODE."
@@ -76,7 +106,8 @@ try {
             $downloadArgs += @("--token", $GitHubToken)
         }
 
-        Write-Host ">> dotnet $($downloadArgs -join ' ')" -ForegroundColor Cyan
+        $displayArgs = Get-RedactedArguments $downloadArgs
+        Write-Host ">> dotnet $($displayArgs -join ' ')" -ForegroundColor Cyan
         & dotnet @downloadArgs
         if ($LASTEXITCODE -ne 0) {
             Write-Warning "Could not download previous release from '$DeltaFromRepoUrl' (expected on initial release). Continuing without delta baseline."
