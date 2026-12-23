@@ -21,6 +21,8 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
 
     steps:
       - name: Checkout repository
@@ -101,6 +103,53 @@ jobs:
             --icon "src/BeamScribe.App/Assets/BeamScribe.ico" `
             --outputDir "Releases"
 
+      - name: Generate SHA-256 checksum manifest
+        shell: pwsh
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = "Stop"
+
+          $releasesDir = (Resolve-Path "Releases").Path
+          $manifestPath = Join-Path $releasesDir "SHA256SUMS.txt"
+          if (Test-Path $manifestPath) {
+            Remove-Item -Path $manifestPath -Force
+          }
+
+          $files = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
+          foreach ($item in Get-ChildItem -Path $releasesDir -File) {
+            if (
+              $item.Name -ne "SHA256SUMS.txt" -and (
+                $item.Name -eq "BeamScribe-win-Setup.exe" -or
+                $item.Extension -ieq ".nupkg" -or
+                $item.Name -eq "RELEASES" -or
+                $item.Name -eq "releases.win.json"
+              )
+            ) {
+              $files.Add($item)
+            }
+          }
+
+          if ($files.Count -eq 0) {
+            throw "No release assets found in '$releasesDir' for SHA256SUMS.txt generation."
+          }
+
+          $files.Sort([System.Comparison[System.IO.FileInfo]]{
+            param($a, $b)
+            [string]::CompareOrdinal($a.Name, $b.Name)
+          })
+
+          $lines = foreach ($file in $files) {
+            $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($file.Name)"
+          }
+
+          $content = ($lines -join "`n") + "`n"
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          [System.IO.File]::WriteAllText($manifestPath, $content, $utf8NoBom)
+
+          Write-Host "Generated $manifestPath:"
+          Get-Content -Path $manifestPath
+
       - name: Upload workflow release artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -128,3 +177,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "vpk upload github failed with exit code $LASTEXITCODE."
           }
+
+      - name: Upload SHA-256 manifest to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh release upload $env:TAG "Releases/SHA256SUMS.txt" --clobber --repo $env:REPO
+          if ($LASTEXITCODE -ne 0) {
+            throw "gh release upload failed with exit code $LASTEXITCODE."
+          }
+
+      - name: Generate build provenance attestations
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            Releases/BeamScribe-win-Setup.exe
+            Releases/*.nupkg
+            Releases/SHA256SUMS.txt
