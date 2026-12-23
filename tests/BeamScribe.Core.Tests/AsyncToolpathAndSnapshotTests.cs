@@ -1,0 +1,388 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using BeamScribe.Core.Geometry;
+using BeamScribe.Core.Models;
+using BeamScribe.Core.Toolpath;
+using Xunit;
+
+namespace BeamScribe.Core.Tests;
+
+public class AsyncToolpathAndSnapshotTests
+{
+    [Fact]
+    public void LaserDocument_Clone_IsolatesShapesLayersAndMachineProfileFromMutations()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var layer = doc.Layers[0];
+        layer.SpeedMmPerMin = 500;
+        layer.PowerPercent = 75;
+        layer.Passes = 2;
+
+        var rect = new RectangleShape
+        {
+            Name = "Rect",
+            LayerId = layer.Id,
+            LocalWidth = 25,
+            LocalHeight = 15,
+            Transform = Matrix2D.CreateTranslation(10, 20)
+        };
+        var path = new PathShape
+        {
+            Name = "Path",
+            LayerId = layer.Id,
+            SubPaths = new List<Polyline2D>
+            {
+                new(new[] { new Point2D(0, 0), new Point2D(10, 0), new Point2D(10, 10) }, isClosed: true)
+            }
+        };
+        var group = new GroupShape
+        {
+            Name = "Group",
+            LayerId = layer.Id,
+            Children = new List<ShapeItem> { rect, path }
+        };
+        doc.Shapes.Add(group);
+
+        var profile = new MachineProfile
+        {
+            Name = "Baseline",
+            MaxSValue = 1000,
+            CurveToleranceMm = 0.05
+        };
+
+        var docSnapshot = doc.Clone();
+        var profileSnapshot = profile.Clone();
+
+        // Mutate every live object after taking the snapshot
+        doc.OriginMode = OriginMode.CurrentPosition;
+        doc.JobAnchor = AnchorPoint.Center;
+        layer.SpeedMmPerMin = 1234;
+        layer.PowerPercent = 10;
+        layer.Passes = 5;
+        layer.IsOutputEnabled = false;
+        rect.LocalWidth = 999;
+        rect.Transform = Matrix2D.CreateTranslation(300, 300);
+        path.SubPaths[0].Points.Add(new Point2D(99, 99));
+        doc.Shapes.Clear();
+        profile.Name = "Mutated";
+        profile.MaxSValue = 255;
+
+        // Snapshot remains untouched
+        Assert.Equal(OriginMode.AbsoluteCoords, docSnapshot.OriginMode);
+        Assert.Equal(AnchorPoint.BottomLeft, docSnapshot.JobAnchor);
+        Assert.Single(docSnapshot.Layers);
+        Assert.Equal(500, docSnapshot.Layers[0].SpeedMmPerMin);
+        Assert.Equal(75, docSnapshot.Layers[0].PowerPercent);
+        Assert.Equal(2, docSnapshot.Layers[0].Passes);
+        Assert.True(docSnapshot.Layers[0].IsOutputEnabled);
+        Assert.Single(docSnapshot.Shapes);
+
+        var clonedGroup = Assert.IsType<GroupShape>(docSnapshot.Shapes[0]);
+        var clonedRect = Assert.IsType<RectangleShape>(clonedGroup.Children[0]);
+        var clonedPath = Assert.IsType<PathShape>(clonedGroup.Children[1]);
+        Assert.Equal(25, clonedRect.LocalWidth);
+        Assert.Equal(Matrix2D.CreateTranslation(10, 20), clonedRect.Transform);
+        Assert.Equal(3, clonedPath.SubPaths[0].Points.Count);
+        Assert.Equal("Baseline", profileSnapshot.Name);
+        Assert.Equal(1000, profileSnapshot.MaxSValue);
+    }
+
+    [Fact]
+    public void ToolpathGenerator_Generate_HonorsCancellationToken()
+    {
+        var (doc, profile) = CreateBenchmark150ShapeDocument();
+        var generator = new ToolpathGenerator();
+
+        using var preCancelled = new CancellationTokenSource();
+        preCancelled.Cancel();
+        Assert.Throws<OperationCanceledException>(() => generator.Generate(doc, profile, preCancelled.Token));
+
+        using var midRunCts = new CancellationTokenSource();
+        // Cancel immediately after starting on a background thread or via a tiny timer to verify mid-run cancellation
+        midRunCts.CancelAfter(1);
+        var ex = Record.Exception(() =>
+        {
+            for (int i = 0; i < 20; i++)
+            {
+                generator.Generate(doc, profile, midRunCts.Token);
+            }
+        });
+        Assert.IsType<OperationCanceledException>(ex);
+    }
+
+    [Fact]
+    public void GCodeEmitter_Emit_HonorsCancellationToken()
+    {
+        var doc = LaserDocument.CreateDefault();
+        doc.Shapes.Add(new RectangleShape
+        {
+            LayerId = doc.Layers[0].Id,
+            LocalWidth = 20,
+            LocalHeight = 20,
+            Transform = Matrix2D.CreateTranslation(10, 10)
+        });
+        var profile = new MachineProfile();
+        var job = new ToolpathGenerator().Generate(doc, profile);
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        Assert.Throws<OperationCanceledException>(() =>
+            GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft, cts.Token));
+    }
+
+    [Fact]
+    public async Task ToolpathOverlayCoordinator_RapidRebuilds_CancelsStaleBuildAndAppliesOnlyLatest()
+    {
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondApplied = new TaskCompletionSource<ToolpathJob?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var appliedJobs = new ConcurrentQueue<ToolpathJob?>();
+        int buildIndex = 0;
+
+        var firstJob = new ToolpathJob { TotalCutDistanceMm = 111 };
+        var secondJob = new ToolpathJob { TotalCutDistanceMm = 222 };
+
+        using var coordinator = new ToolpathOverlayCoordinator(
+            generate: (_, _, ct) =>
+            {
+                int current = Interlocked.Increment(ref buildIndex);
+                if (current == 1)
+                {
+                    firstStarted.TrySetResult();
+                    try
+                    {
+                        Task.Delay(TimeSpan.FromSeconds(10), ct).GetAwaiter().GetResult();
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        firstCancelled.TrySetResult();
+                        throw;
+                    }
+                    return firstJob;
+                }
+
+                ct.ThrowIfCancellationRequested();
+                return secondJob;
+            },
+            dispatchToUi: action => action(),
+            applyOverlay: job =>
+            {
+                appliedJobs.Enqueue(job);
+                if (ReferenceEquals(job, secondJob))
+                {
+                    secondApplied.TrySetResult(job);
+                }
+            });
+
+        var doc = LaserDocument.CreateDefault();
+        var profile = new MachineProfile();
+
+        coordinator.ScheduleRebuild(doc.Clone(), profile.Clone());
+        await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        coordinator.ScheduleRebuild(doc.Clone(), profile.Clone());
+        await firstCancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var finalJob = await secondApplied.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Same(secondJob, finalJob);
+        Assert.Single(appliedJobs);
+        Assert.Same(secondJob, appliedJobs.TryDequeue(out var applied) ? applied : null);
+    }
+
+    [Fact]
+    public async Task ToolpathOverlayCoordinator_Clear_CancelsInFlightAndDropsQueuedStaleResult()
+    {
+        var queuedUiCallbacks = new ConcurrentQueue<Action>();
+        var firstDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var applied = new List<ToolpathJob?>();
+        var staleJob = new ToolpathJob { TotalCutDistanceMm = 999 };
+
+        using var coordinator = new ToolpathOverlayCoordinator(
+            generate: (_, _, _) => staleJob,
+            dispatchToUi: action =>
+            {
+                queuedUiCallbacks.Enqueue(action);
+                firstDone.TrySetResult();
+            },
+            applyOverlay: job => applied.Add(job));
+
+        var doc = LaserDocument.CreateDefault();
+        var profile = new MachineProfile();
+
+        coordinator.ScheduleRebuild(doc.Clone(), profile.Clone());
+        await firstDone.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // User toggles ShowToolpathOverlay off before the queued dispatcher callback runs
+        coordinator.Clear();
+        Assert.Single(applied);
+        Assert.Null(applied[0]);
+
+        // Now drain the previously queued stale dispatcher callback; it must be ignored
+        while (queuedUiCallbacks.TryDequeue(out var cb))
+        {
+            cb();
+        }
+
+        Assert.Single(applied);
+        Assert.Null(applied[0]);
+    }
+
+    [Fact]
+    public async Task ToolpathOverlayCoordinator_Dispose_CancelsInFlightAndPreventsPostDisposalCallbacks()
+    {
+        var queuedUiCallbacks = new ConcurrentQueue<Action>();
+        var buildQueued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int applyCount = 0;
+
+        var coordinator = new ToolpathOverlayCoordinator(
+            generate: (_, _, _) => new ToolpathJob(),
+            dispatchToUi: action =>
+            {
+                queuedUiCallbacks.Enqueue(action);
+                buildQueued.TrySetResult();
+            },
+            applyOverlay: _ => Interlocked.Increment(ref applyCount));
+
+        coordinator.ScheduleRebuild(LaserDocument.CreateDefault(), new MachineProfile());
+        await buildQueued.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        coordinator.Dispose();
+
+        while (queuedUiCallbacks.TryDequeue(out var cb))
+        {
+            cb();
+        }
+
+        Assert.Equal(0, Volatile.Read(ref applyCount));
+    }
+
+    [Fact]
+    public async Task Benchmark150ShapeDocument_AsyncSnapshotGeneration_MatchesBaselineByteForByte()
+    {
+        var (doc, profile) = CreateBenchmark150ShapeDocument();
+        var generator = new ToolpathGenerator();
+
+        // Baseline synchronous generation
+        var baselineJob = generator.Generate(doc, profile);
+        var baselineGCode = GCodeEmitter.Emit(baselineJob, profile, doc.OriginMode, doc.JobAnchor);
+
+        // Snapshot + background Task.Run generation
+        var docSnapshot = doc.Clone();
+        var profileSnapshot = profile.Clone();
+
+        // Mutate live document while background task runs to prove snapshot isolation
+        var asyncTask = Task.Run(() =>
+        {
+            var job = generator.Generate(docSnapshot, profileSnapshot, CancellationToken.None);
+            var gcode = GCodeEmitter.Emit(job, profileSnapshot, docSnapshot.OriginMode, docSnapshot.JobAnchor, CancellationToken.None);
+            return (job, gcode);
+        });
+
+        doc.Shapes.Clear();
+        doc.Layers[0].Passes = 99;
+        profile.MaxSValue = 1;
+
+        var (asyncJob, asyncGCode) = await asyncTask;
+
+        Assert.True(baselineJob.Moves.Count > 10_000);
+        Assert.Equal(baselineJob.Moves.Count, asyncJob.Moves.Count);
+        Assert.Equal(baselineJob.Bounds, asyncJob.Bounds);
+        Assert.Equal(baselineJob.TotalCutDistanceMm, asyncJob.TotalCutDistanceMm, 6);
+        Assert.Equal(baselineJob.TotalTravelDistanceMm, asyncJob.TotalTravelDistanceMm, 6);
+        Assert.Equal(baselineJob.EstimatedDuration, asyncJob.EstimatedDuration);
+        Assert.Equal(baselineJob.Warnings, asyncJob.Warnings);
+
+        for (int i = 0; i < baselineJob.Moves.Count; i++)
+        {
+            Assert.Equal(baselineJob.Moves[i], asyncJob.Moves[i]);
+        }
+
+        Assert.Equal(baselineGCode.Count, asyncGCode.Count);
+        // Line 0 is the timestamp comment; compare lines 1..end byte-for-byte
+        Assert.StartsWith("; Generated by BeamScribe (", asyncGCode[0], StringComparison.Ordinal);
+        for (int i = 1; i < baselineGCode.Count; i++)
+        {
+            Assert.Equal(baselineGCode[i], asyncGCode[i]);
+        }
+    }
+
+    private static (LaserDocument Document, MachineProfile Profile) CreateBenchmark150ShapeDocument()
+    {
+        var doc = new LaserDocument
+        {
+            OriginMode = OriginMode.AbsoluteCoords,
+            JobAnchor = AnchorPoint.BottomLeft
+        };
+
+        var lineLayer = new LaserLayer
+        {
+            Name = "00 - Cut",
+            Order = 0,
+            Mode = LaserOperationMode.Line,
+            SpeedMmPerMin = 600,
+            PowerPercent = 90,
+            Passes = 3
+        };
+        var fillLayer = new LaserLayer
+        {
+            Name = "01 - Fill",
+            Order = 1,
+            Mode = LaserOperationMode.Fill,
+            SpeedMmPerMin = 1800,
+            PowerPercent = 50,
+            Passes = 2,
+            HatchIntervalMm = 0.25,
+            OverscanMm = 2.0
+        };
+        doc.Layers.Add(lineLayer);
+        doc.Layers.Add(fillLayer);
+
+        // 100 3-pass Line octagons
+        for (int i = 0; i < 100; i++)
+        {
+            double cx = 15 + (i % 10) * 35;
+            double cy = 15 + (i / 10) * 35;
+            var pts = new List<Point2D>(8);
+            for (int v = 0; v < 8; v++)
+            {
+                double a = 2.0 * Math.PI * v / 8.0;
+                pts.Add(new Point2D(cx + 8.0 * Math.Cos(a), cy + 8.0 * Math.Sin(a)));
+            }
+            doc.Shapes.Add(new PathShape
+            {
+                Name = $"Octagon_{i}",
+                LayerId = lineLayer.Id,
+                SubPaths = new List<Polyline2D> { new(pts, isClosed: true) }
+            });
+        }
+
+        // 50 2-pass Fill squares
+        for (int i = 0; i < 50; i++)
+        {
+            double x = 10 + (i % 10) * 35;
+            double y = 10 + (i / 10) * 35;
+            doc.Shapes.Add(new RectangleShape
+            {
+                Name = $"FillSquare_{i}",
+                LayerId = fillLayer.Id,
+                LocalWidth = 10,
+                LocalHeight = 10,
+                Transform = Matrix2D.CreateTranslation(x, y)
+            });
+        }
+
+        var profile = new MachineProfile
+        {
+            WorkAreaWidthMm = 400,
+            WorkAreaHeightMm = 400,
+            MaxSValue = 1000,
+            UseCompactGCode = true
+        };
+
+        return (doc, profile);
+    }
+}

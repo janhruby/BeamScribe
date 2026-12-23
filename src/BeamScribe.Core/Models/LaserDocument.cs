@@ -50,6 +50,15 @@ public sealed class LaserDocument
         return Layers.OrderBy(l => l.Order).First();
     }
 
+    public LaserDocument Clone() => new()
+    {
+        SchemaVersion = SchemaVersion,
+        OriginMode = OriginMode,
+        JobAnchor = JobAnchor,
+        Layers = Layers.Select(l => l.Clone()).ToList(),
+        Shapes = Shapes.Select(s => s.CloneWithNewIds(preserveIds: true)).ToList()
+    };
+
     public string SerializeToJson() => JsonSerializer.Serialize(this, JsonOptions);
 
     public static LaserDocument DeserializeFromJson(string json)

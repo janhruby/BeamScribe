@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using BeamScribe.App.Controls;
 using BeamScribe.App.Services;
@@ -22,7 +25,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private readonly IAppUpdateService _updateService;
     private readonly SvgImporter _svgImporter = new();
     private readonly DxfImporter _dxfImporter = new();
-    private readonly ToolpathGenerator _toolpathGenerator = new();
+    private readonly Func<LaserDocument, MachineProfile, CancellationToken, ToolpathJob> _generateToolpath;
+    private readonly ToolpathOverlayCoordinator _overlayCoordinator;
 
     private LaserCanvasControl? _canvas;
     private List<ShapeItem> _clipboard = new();
@@ -63,6 +67,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [NotifyCanExecuteChangedFor(nameof(CheckForUpdatesCommand))]
     [NotifyCanExecuteChangedFor(nameof(ApplyBannerUpdateCommand))]
     public partial bool IsDownloadingUpdate { get; set; }
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ExportGCodeCommand))]
+    [NotifyCanExecuteChangedFor(nameof(PreviewToolpathCommand))]
+    public partial bool IsGeneratingToolpath { get; set; }
 
     public string? CurrentProjectPath { get; private set; }
     public Array OriginModes => Enum.GetValues<OriginMode>();
@@ -71,10 +79,26 @@ public partial class MainViewModel : ObservableObject, IDisposable
         IDialogService? dialogs = null,
         JsonStore? store = null,
         IAppUpdateService? updateService = null)
+        : this(dialogs, store, updateService, generateToolpath: null)
+    {
+    }
+
+    internal MainViewModel(
+        IDialogService? dialogs,
+        JsonStore? store,
+        IAppUpdateService? updateService,
+        Func<LaserDocument, MachineProfile, CancellationToken, ToolpathJob>? generateToolpath)
     {
         _store = store ?? new JsonStore();
         _dialogs = dialogs ?? new WpfDialogService();
         _updateService = updateService ?? new VelopackUpdateService();
+        var defaultGenerator = new ToolpathGenerator();
+        _generateToolpath = generateToolpath ?? defaultGenerator.Generate;
+        _overlayCoordinator = new ToolpathOverlayCoordinator(
+            _generateToolpath,
+            DispatchToUiThread,
+            ApplyToolpathOverlay,
+            OnToolpathOverlayLimitExceeded);
 
         Settings = _store.LoadSettings();
         var profiles = _store.LoadMachineProfiles();
@@ -144,6 +168,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _canvas.ShowToolpathOverlay = ShowToolpathOverlay;
 
         _canvas.AboutToMutateDocument += desc => UndoRedo.PushCheckpoint(desc, Document);
+        _canvas.InteractiveTransformChanged += () => TransformBar.SyncFromSelection();
         _canvas.DocumentMutated += () =>
         {
             TransformBar.SyncFromSelection();
@@ -223,31 +248,50 @@ public partial class MainViewModel : ObservableObject, IDisposable
         TransformBar.SyncFromSelection();
     }
 
+    internal Task? LastOverlayBuildTask => _overlayCoordinator.LastBuildTask;
+
     private void RebuildToolpathOverlayIfShown(bool reportLimitError = false)
     {
         if (_canvas == null) return;
         _canvas.ShowToolpathOverlay = ShowToolpathOverlay;
         if (!ShowToolpathOverlay)
         {
-            _canvas.ToolpathOverlay = null;
-            _canvas.InvalidateCanvas();
+            _overlayCoordinator.Clear();
             return;
         }
 
-        try
-        {
-            _canvas.ToolpathOverlay = _toolpathGenerator.Generate(Document, ActiveMachine);
-        }
-        catch (ToolpathLimitExceededException ex)
-        {
-            _canvas.ToolpathOverlay = null;
-            Machine.AppendConsole($"[WARN] Toolpath overlay skipped: {ex.Message}");
-            if (reportLimitError)
-            {
-                _dialogs.ShowError(ex.Message, "Toolpath Limit Exceeded");
-            }
-        }
+        var docSnapshot = Document.Clone();
+        var machineSnapshot = ActiveMachine.Clone();
+        _overlayCoordinator.ScheduleRebuild(docSnapshot, machineSnapshot, reportLimitError);
+    }
+
+    private void ApplyToolpathOverlay(ToolpathJob? job)
+    {
+        if (_canvas == null) return;
+        _canvas.ToolpathOverlay = job;
         _canvas.InvalidateCanvas();
+    }
+
+    private void OnToolpathOverlayLimitExceeded(ToolpathLimitExceededException ex, bool reportLimitError)
+    {
+        Machine.AppendConsole($"[WARN] Toolpath overlay skipped: {ex.Message}");
+        if (reportLimitError)
+        {
+            _dialogs.ShowError(ex.Message, "Toolpath Limit Exceeded");
+        }
+    }
+
+    private static void DispatchToUiThread(Action action)
+    {
+        var disp = Application.Current?.Dispatcher;
+        if (disp != null && !disp.CheckAccess())
+        {
+            disp.BeginInvoke(action);
+        }
+        else
+        {
+            action();
+        }
     }
 
     private void OnTextToolRequested(Point2D worldPt)
@@ -437,33 +481,55 @@ public partial class MainViewModel : ObservableObject, IDisposable
         return result;
     }
 
-    [RelayCommand]
-    private void ExportGCode()
+    private bool CanGenerateToolpath() => !IsGeneratingToolpath;
+
+    [RelayCommand(CanExecute = nameof(CanGenerateToolpath))]
+    private async Task ExportGCodeAsync()
     {
-        ToolpathJob job;
+        if (IsGeneratingToolpath) return;
+        IsGeneratingToolpath = true;
         try
         {
-            job = _toolpathGenerator.Generate(Document, ActiveMachine);
-        }
-        catch (ToolpathLimitExceededException ex)
-        {
-            Machine.AppendConsole($"[WARN] Export G-Code blocked: {ex.Message}");
-            _dialogs.ShowError(ex.Message, "Toolpath Limit Exceeded");
-            return;
-        }
+            var docSnapshot = Document.Clone();
+            var machineSnapshot = ActiveMachine.Clone();
+            var originMode = OriginMode;
+            var jobAnchor = JobAnchor;
 
-        if (job.Moves.Count == 0)
-        {
-            _dialogs.ShowInfo("Nothing to export (no enabled shapes or layers).", "Export G-Code");
-            return;
-        }
+            (ToolpathJob Job, List<string> GCode) result;
+            try
+            {
+                result = await Task.Run(() =>
+                {
+                    var job = _generateToolpath(docSnapshot, machineSnapshot, CancellationToken.None);
+                    var gcode = job.Moves.Count > 0
+                        ? GCodeEmitter.Emit(job, machineSnapshot, originMode, jobAnchor)
+                        : new List<string>();
+                    return (job, gcode);
+                });
+            }
+            catch (ToolpathLimitExceededException ex)
+            {
+                Machine.AppendConsole($"[WARN] Export G-Code blocked: {ex.Message}");
+                _dialogs.ShowError(ex.Message, "Toolpath Limit Exceeded");
+                return;
+            }
 
-        var gcode = GCodeEmitter.Emit(job, ActiveMachine, OriginMode, JobAnchor);
-        string? path = _dialogs.SaveFile("G-Code Files (*.gcode;*.nc)|*.gcode;*.nc", ".gcode", "laser_job.gcode");
-        if (path != null)
+            if (result.Job.Moves.Count == 0)
+            {
+                _dialogs.ShowInfo("Nothing to export (no enabled shapes or layers).", "Export G-Code");
+                return;
+            }
+
+            string? path = _dialogs.SaveFile("G-Code Files (*.gcode;*.nc)|*.gcode;*.nc", ".gcode", "laser_job.gcode");
+            if (path != null)
+            {
+                File.WriteAllLines(path, result.GCode);
+                Machine.AppendConsole($"Exported {result.GCode.Count} G-code lines to {path}");
+            }
+        }
+        finally
         {
-            File.WriteAllLines(path, gcode);
-            Machine.AppendConsole($"Exported {gcode.Count} G-code lines to {path}");
+            IsGeneratingToolpath = false;
         }
     }
 
@@ -638,23 +704,41 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _canvas?.ZoomToFit();
     }
 
-    [RelayCommand]
-    private void PreviewToolpath()
+    [RelayCommand(CanExecute = nameof(CanGenerateToolpath))]
+    private async Task PreviewToolpathAsync()
     {
-        ToolpathJob job;
+        if (IsGeneratingToolpath) return;
+        IsGeneratingToolpath = true;
         try
         {
-            job = _toolpathGenerator.Generate(Document, ActiveMachine);
-        }
-        catch (ToolpathLimitExceededException ex)
-        {
-            Machine.AppendConsole($"[WARN] Toolpath preview blocked: {ex.Message}");
-            _dialogs.ShowError(ex.Message, "Toolpath Limit Exceeded");
-            return;
-        }
+            var docSnapshot = Document.Clone();
+            var machineSnapshot = ActiveMachine.Clone();
+            var originMode = OriginMode;
+            var jobAnchor = JobAnchor;
 
-        var gcode = GCodeEmitter.Emit(job, ActiveMachine, OriginMode, JobAnchor);
-        _dialogs.ShowGCodePreview(job, ActiveMachine, Document.Layers, gcode);
+            (ToolpathJob Job, List<string> GCode) result;
+            try
+            {
+                result = await Task.Run(() =>
+                {
+                    var job = _generateToolpath(docSnapshot, machineSnapshot, CancellationToken.None);
+                    var gcode = GCodeEmitter.Emit(job, machineSnapshot, originMode, jobAnchor);
+                    return (job, gcode);
+                });
+            }
+            catch (ToolpathLimitExceededException ex)
+            {
+                Machine.AppendConsole($"[WARN] Toolpath preview blocked: {ex.Message}");
+                _dialogs.ShowError(ex.Message, "Toolpath Limit Exceeded");
+                return;
+            }
+
+            _dialogs.ShowGCodePreview(result.Job, machineSnapshot, docSnapshot.Layers, result.GCode);
+        }
+        finally
+        {
+            IsGeneratingToolpath = false;
+        }
     }
 
     private bool CanCheckForUpdates() => !IsCheckingForUpdates && !IsDownloadingUpdate;
@@ -869,5 +953,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         RedoCommand.NotifyCanExecuteChanged();
     }
 
-    public void Dispose() => Machine.Dispose();
+    public void Dispose()
+    {
+        _overlayCoordinator.Dispose();
+        Machine.Dispose();
+    }
 }

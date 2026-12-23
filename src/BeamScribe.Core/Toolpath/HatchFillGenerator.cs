@@ -1,3 +1,7 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
 using Clipper2Lib;
 using BeamScribe.Core.Geometry;
 using BeamScribe.Core.Models;
@@ -12,11 +16,13 @@ public static class HatchFillGenerator
         MachineProfile profile,
         ref Point2D headPos,
         ToolpathLimits? limits = null,
-        int? maxMoves = null)
+        int? maxMoves = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(closedPolylines);
         ArgumentNullException.ThrowIfNull(layer);
         ArgumentNullException.ThrowIfNull(profile);
+        cancellationToken.ThrowIfCancellationRequested();
 
         var activeLimits = limits ?? ToolpathLimits.Default;
         int moveBudget = maxMoves ?? activeLimits.MaxTotalMovesPerJob;
@@ -75,6 +81,7 @@ public static class HatchFillGenerator
         long maxXScaled = (long)Math.Round(maxX * Clipper2Helper.Scale);
         for (int i = 0; i < scanlineCount; i++)
         {
+            if ((i & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
             double y = startY + i * interval;
             if (y > endY)
             {
@@ -90,8 +97,10 @@ public static class HatchFillGenerator
 
         if (scanlines.Count == 0) return new List<ToolpathMove>();
 
+        cancellationToken.ThrowIfCancellationRequested();
         var clipped = Clipper2Helper.ClipOpenScanlines(Clipper2Helper.ToPaths64(rotatedPolys), scanlines);
         if (clipped.Count == 0) return new List<ToolpathMove>();
+        cancellationToken.ThrowIfCancellationRequested();
 
         // Group clipped horizontal segments by quantized Y row
         var rows = new SortedDictionary<long, List<(double X1, double X2)>>();
@@ -121,6 +130,7 @@ public static class HatchFillGenerator
         bool leftToRight = true;
         foreach (var (yKey, segments) in rows)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             double yLocal = yKey / Clipper2Helper.Scale;
             segments.Sort((a, b) => a.X1.CompareTo(b.X1));
             if (!leftToRight)

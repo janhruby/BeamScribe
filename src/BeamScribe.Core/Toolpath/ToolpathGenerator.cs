@@ -1,3 +1,7 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
 using BeamScribe.Core.Geometry;
 using BeamScribe.Core.Models;
 
@@ -12,10 +16,11 @@ public sealed class ToolpathGenerator
         _limits = limits ?? ToolpathLimits.Default;
     }
 
-    public ToolpathJob Generate(LaserDocument document, MachineProfile profile)
+    public ToolpathJob Generate(LaserDocument document, MachineProfile profile, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(profile);
+        cancellationToken.ThrowIfCancellationRequested();
 
         _limits.ValidateFinite(profile.CurveToleranceMm, nameof(profile.CurveToleranceMm));
         _limits.ValidateFinite(profile.TravelSpeedEstimateMmPerMin, nameof(profile.TravelSpeedEstimateMmPerMin));
@@ -27,9 +32,11 @@ public sealed class ToolpathGenerator
         var byLayer = new Dictionary<Guid, List<Polyline2D>>();
         foreach (var shape in document.Shapes)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!shape.IsVisible) continue;
             foreach (var leaf in shape.EnumerateLeafShapes())
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (!leaf.IsVisible) continue;
                 if (!byLayer.TryGetValue(leaf.LayerId, out var list))
                 {
@@ -48,6 +55,7 @@ public sealed class ToolpathGenerator
 
         foreach (var layer in orderedLayers)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!byLayer.TryGetValue(layer.Id, out var layerPolys) || layerPolys.Count == 0)
                 continue;
 
@@ -70,8 +78,9 @@ public sealed class ToolpathGenerator
 
                 for (int pass = 0; pass < passes; pass++)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     int remainingBudget = _limits.MaxTotalMovesPerJob - job.Moves.Count;
-                    var hatchMoves = HatchFillGenerator.GenerateHatchMoves(closed, layer, profile, ref headPos, _limits, remainingBudget);
+                    var hatchMoves = HatchFillGenerator.GenerateHatchMoves(closed, layer, profile, ref headPos, _limits, remainingBudget, cancellationToken);
                     _limits.ValidateMoveCount((long)job.Moves.Count + hatchMoves.Count);
                     job.Moves.AddRange(hatchMoves);
                 }
@@ -91,10 +100,12 @@ public sealed class ToolpathGenerator
 
                 if (layer.Mode == LaserOperationMode.Dashed)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     var optimized = PathOptimizer.OptimizeLineOrder(closed, open, headPos);
                     var dashedPolys = new List<Polyline2D>();
                     foreach (var poly in optimized)
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         var dashes = DashedPathGenerator.SplitIntoDashes(poly, layer.DashLengthMm, layer.DashGapMm, _limits);
                         _limits.ValidateMoveCount((long)job.Moves.Count + (long)(dashedPolys.Count + dashes.Count) * passes);
                         dashedPolys.AddRange(dashes);
@@ -102,8 +113,10 @@ public sealed class ToolpathGenerator
 
                     for (int pass = 0; pass < passes; pass++)
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         foreach (var dash in dashedPolys)
                         {
+                            cancellationToken.ThrowIfCancellationRequested();
                             EmitPolylineMoves(job, dash, ref headPos, feed, powerS, profile, layer.Id, _limits);
                         }
                     }
@@ -112,9 +125,11 @@ public sealed class ToolpathGenerator
                 {
                     for (int pass = 0; pass < passes; pass++)
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         var optimized = PathOptimizer.OptimizeLineOrder(closed, open, headPos);
                         foreach (var poly in optimized)
                         {
+                            cancellationToken.ThrowIfCancellationRequested();
                             EmitPolylineMoves(job, poly, ref headPos, feed, powerS, profile, layer.Id, _limits);
                         }
                     }
@@ -128,8 +143,10 @@ public sealed class ToolpathGenerator
         double travelDist = 0;
         double totalMinutes = 0;
 
-        foreach (var m in job.Moves)
+        for (int i = 0; i < job.Moves.Count; i++)
         {
+            if ((i & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
+            var m = job.Moves[i];
             double len = m.Length;
             if (!m.IsTravel)
             {
