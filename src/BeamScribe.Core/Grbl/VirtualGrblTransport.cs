@@ -73,14 +73,26 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
             _pendingCommands.Clear();
             _motionQueue.Clear();
         }
-        _simCts?.Cancel();
-        if (_simTask != null)
+
+        var simCts = Interlocked.Exchange(ref _simCts, null);
+        if (simCts != null)
         {
-            try { await _simTask.ConfigureAwait(false); } catch { }
-            _simTask = null;
+            try
+            {
+                await simCts.CancelAsync().ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
         }
-        _simCts?.Dispose();
-        _simCts = null;
+
+        var simTask = Interlocked.Exchange(ref _simTask, null);
+        if (simTask != null)
+        {
+            try { await simTask.ConfigureAwait(false); } catch { }
+        }
+
+        simCts?.Dispose();
         PortName = string.Empty;
     }
 

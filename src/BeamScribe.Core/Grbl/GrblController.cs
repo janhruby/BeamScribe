@@ -125,9 +125,24 @@ public sealed class GrblController : IDisposable
 
     public async Task DisconnectAsync()
     {
-        _jobCts?.Cancel();
-        _pollTimer?.Dispose();
-        _pollTimer = null;
+        var jobCts = _jobCts;
+        if (jobCts != null)
+        {
+            try
+            {
+                await jobCts.CancelAsync().ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        var pollTimer = Interlocked.Exchange(ref _pollTimer, null);
+        if (pollTimer != null)
+        {
+            await pollTimer.DisposeAsync().ConfigureAwait(false);
+        }
+
         Interlocked.Exchange(ref _pollInFlight, 0);
 
         if (_transport != null)
@@ -218,7 +233,17 @@ public sealed class GrblController : IDisposable
     public async Task EmergencyStopAsync()
     {
         Log(LogDirection.System, "EMERGENCY STOP (Soft Reset 0x18 + M5).");
-        _jobCts?.Cancel();
+        var jobCts = _jobCts;
+        if (jobCts != null)
+        {
+            try
+            {
+                await jobCts.CancelAsync().ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
         lock (_streamLock)
         {
             _pendingLineBytes.Clear();
