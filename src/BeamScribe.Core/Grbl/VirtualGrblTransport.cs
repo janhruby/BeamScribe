@@ -87,23 +87,7 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
     public Task SendLineAsync(string line, CancellationToken ct = default)
     {
         if (!IsConnected) throw new InvalidOperationException("Simulator not connected.");
-        string trimmed = line.Trim();
-        if (string.IsNullOrEmpty(trimmed) || trimmed.StartsWith(';'))
-        {
-            LineReceived?.Invoke("ok");
-            return Task.CompletedTask;
-        }
-
-        // Strip inline comments
-        int semi = trimmed.IndexOf(';');
-        if (semi >= 0) trimmed = trimmed[..semi].Trim();
-        int paren = trimmed.IndexOf('(');
-        if (paren >= 0)
-        {
-            int endP = trimmed.IndexOf(')', paren);
-            if (endP > paren) trimmed = (trimmed[..paren] + trimmed[(endP + 1)..]).Trim();
-        }
-
+        string trimmed = GrblController.StripComments(line);
         if (string.IsNullOrEmpty(trimmed))
         {
             LineReceived?.Invoke("ok");

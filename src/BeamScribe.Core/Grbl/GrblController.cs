@@ -546,7 +546,7 @@ public sealed class GrblController : IDisposable
         AlarmOrErrorReceived?.Invoke(msg);
     }
 
-    private static string StripComments(string raw)
+    internal static string StripComments(string raw)
     {
         string s = raw.Trim();
         int semi = s.IndexOf(';');
