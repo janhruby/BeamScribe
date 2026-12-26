@@ -370,8 +370,6 @@ public partial class MachineSettingsViewModel : ObservableObject
         return true;
     }
 
-    public bool SaveAll() => TrySaveAll();
-
     private MachineProfileEditorViewModel GetOrCreateEditor(MachineProfile profile)
     {
         if (!_editors.TryGetValue(profile.Id, out var editor))

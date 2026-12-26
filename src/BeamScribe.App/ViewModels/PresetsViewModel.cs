@@ -357,9 +357,6 @@ public partial class PresetsViewModel : ObservableObject
         return true;
     }
 
-    [RelayCommand]
-    private void SaveAll() => TrySaveAll();
-
     public bool TryApplyToSelectedLayer()
     {
         if (SelectedPreset == null || _targetLayer == null)
@@ -377,9 +374,6 @@ public partial class PresetsViewModel : ObservableObject
         _onLayerUpdated?.Invoke();
         return true;
     }
-
-    [RelayCommand]
-    private void ApplyToSelectedLayer() => TryApplyToSelectedLayer();
 
     [RelayCommand]
     private void ImportJson()
