@@ -302,4 +302,62 @@ public class OffsetGeometryTests
         Assert.Equal(second.Id, doc.Shapes[2].Id);
         Assert.False(undo.CanRedo);
     }
+
+    [Fact]
+    public void ComputeOffsetShapes_ResolvesNestedGroupLayerFromVisibleChildrenWithoutMutatingDocument()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var undo = new UndoRedoManager();
+        var hiddenLayer = DocumentEditor.AddLayer(doc, undo);
+        var visibleLayer = DocumentEditor.AddLayer(doc, undo);
+        undo.Clear();
+
+        var hiddenChild = new RectangleShape
+        {
+            Name = "Hidden",
+            LayerId = hiddenLayer.Id,
+            IsVisible = false,
+            LocalWidth = 10,
+            LocalHeight = 10
+        };
+        var nestedVisibleChild = new RectangleShape
+        {
+            Name = "Visible",
+            LayerId = visibleLayer.Id,
+            IsVisible = true,
+            LocalWidth = 20,
+            LocalHeight = 20
+        };
+        var innerGroup = new GroupShape
+        {
+            Name = "Inner",
+            LayerId = Guid.Empty,
+            Children = new List<ShapeItem> { nestedVisibleChild }
+        };
+        var outerGroup = new GroupShape
+        {
+            Name = "Outer",
+            LayerId = Guid.Empty,
+            Children = new List<ShapeItem> { hiddenChild, innerGroup }
+        };
+        doc.Shapes.Add(outerGroup);
+
+        var validLayerIds = new HashSet<Guid>(doc.Layers.Select(l => l.Id));
+        var cloned = new List<ShapeItem> { outerGroup.CloneWithNewIds(preserveIds: true) };
+
+        var created = DocumentEditor.ComputeOffsetShapes(
+            cloned,
+            validLayerIds,
+            doc.Layers[0].Id,
+            offsetMm: 2.0,
+            OffsetCornerStyle.Miter);
+
+        var offsetPath = Assert.IsType<PathShape>(Assert.Single(created));
+        Assert.Equal(visibleLayer.Id, offsetPath.LayerId);
+        Assert.Equal("Outer (Offset)", offsetPath.Name);
+        Assert.Equal(24.0, offsetPath.GetWorldBounds().Width, 2);
+        // Pure compute must not mutate Document or UndoRedoManager
+        Assert.Single(doc.Shapes);
+        Assert.False(undo.CanUndo);
+    }
 }

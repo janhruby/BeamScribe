@@ -20,13 +20,13 @@ public abstract class ShapeItem
     {
         public Matrix2D WorldTransform { get; }
         public long Stamp { get; }
-        public ReadOnlyCollection<Polyline2D> Polylines { get; }
+        public ReadOnlyCollection<Polyline2D>? Polylines { get; }
         public Rect2D Bounds { get; }
 
         public CachedWorldGeometry(
             Matrix2D worldTransform,
             long stamp,
-            ReadOnlyCollection<Polyline2D> polylines,
+            ReadOnlyCollection<Polyline2D>? polylines,
             Rect2D bounds)
         {
             WorldTransform = worldTransform;
@@ -112,12 +112,14 @@ public abstract class ShapeItem
         long stamp = GetGeometryStamp();
         var entry = TryGetCacheEntry(cacheTol);
 
-        if (entry != null && entry.WorldTransform == worldTransform && entry.Stamp == stamp)
+        if (entry != null && entry.Polylines != null && entry.WorldTransform == worldTransform && entry.Stamp == stamp)
         {
             return entry.Polylines;
         }
 
-        return ComputeAndStoreCacheEntry(cacheTol, worldTransform, toleranceMm, stamp).Polylines;
+        bool hasExistingBounds = entry != null && entry.WorldTransform == worldTransform && entry.Stamp == stamp;
+        var existingBounds = hasExistingBounds ? entry!.Bounds : Rect2D.Empty;
+        return ComputeAndStoreCacheEntry(cacheTol, worldTransform, toleranceMm, stamp, hasExistingBounds, existingBounds).Polylines!;
     }
 
     public virtual Rect2D GetWorldBounds(double toleranceMm = 0.05)
@@ -134,19 +136,35 @@ public abstract class ShapeItem
             return entry.Bounds;
         }
 
-        // Compute world polylines and bounds together in a single pass.
-        return ComputeAndStoreCacheEntry(cacheTol, worldTransform, toleranceMm, stamp).Bounds;
+        var local = GetLocalPolylinesInternal(toleranceMm);
+        var bounds = Rect2D.Empty;
+        for (int i = 0; i < local.Count; i++)
+        {
+            bounds = bounds.Union(local[i].GetTransformedBounds(worldTransform));
+        }
+
+        StoreCacheEntry(cacheTol, new CachedWorldGeometry(worldTransform, stamp, polylines: null, bounds));
+        return bounds;
+    }
+
+    internal bool HasCachedWorldPolylines(double toleranceMm = 0.05)
+    {
+        double cacheTol = LocalGeometryDependsOnTolerance ? toleranceMm : 0.0;
+        var entry = TryGetCacheEntry(cacheTol);
+        return entry?.Polylines != null;
     }
 
     private CachedWorldGeometry ComputeAndStoreCacheEntry(
         double cacheTol,
         Matrix2D worldTransform,
         double toleranceMm,
-        long stamp)
+        long stamp,
+        bool hasExistingBounds,
+        Rect2D existingBounds)
     {
         var local = GetLocalPolylinesInternal(toleranceMm);
         ReadOnlyCollection<Polyline2D> polylines;
-        var bounds = Rect2D.Empty;
+        var bounds = hasExistingBounds ? existingBounds : Rect2D.Empty;
         if (local.Count == 0)
         {
             polylines = EmptyPolylines;
@@ -154,11 +172,15 @@ public abstract class ShapeItem
         else
         {
             var transformedPolys = new Polyline2D[local.Count];
+            bool isIdentity = worldTransform == Matrix2D.Identity;
             for (int i = 0; i < local.Count; i++)
             {
-                var transformed = local[i].Transform(worldTransform);
-                transformedPolys[i] = transformed;
-                bounds = bounds.Union(transformed.GetBounds());
+                var poly = isIdentity ? local[i] : local[i].Transform(worldTransform);
+                transformedPolys[i] = poly;
+                if (!hasExistingBounds)
+                {
+                    bounds = bounds.Union(poly.GetBounds());
+                }
             }
             polylines = Array.AsReadOnly(transformedPolys);
         }

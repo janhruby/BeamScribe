@@ -355,6 +355,129 @@ public class GrblConcurrencyAndEmergencyStopTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => disposedSendTask);
     }
 
+    [Fact]
+    public async Task SerialGrblTransport_SendRealtimeByte_ReturnsImmediatelyCoalescesPollsPreservesControlOrderAndDeliversBetweenLines()
+    {
+        using var stream = new ControlledAsyncWriteStream(stallNextWrite: true);
+        using var transport = new SerialGrblTransport(
+            streamProvider: () => stream,
+            discardOutBuffer: stream.AbortActiveWrite);
+
+        Task line1Task = transport.SendLineAsync("G1 X10");
+        await stream.WaitForWriteStartAsync(TimeSpan.FromSeconds(3));
+
+        // Enqueue a second line behind the stalled first line
+        Task line2Task = transport.SendLineAsync("G1 X20");
+
+        // Enqueue redundant '?' polls and ordered realtime control bytes while WriteAsync is stalled.
+        // None of these calls may block the caller thread.
+        var sw = Stopwatch.StartNew();
+        transport.SendRealtimeByte((byte)'?');
+        transport.SendRealtimeByte((byte)'!');
+        transport.SendRealtimeByte((byte)'?');
+        transport.SendRealtimeByte((byte)'~');
+        transport.SendRealtimeByte((byte)'?');
+        transport.SendRealtimeByte(0x85);
+        transport.SendRealtimeByte((byte)'?');
+        sw.Stop();
+
+        Assert.True(
+            sw.Elapsed < TimeSpan.FromMilliseconds(50),
+            $"Expected SendRealtimeByte calls to return immediately during stalled write, took {sw.ElapsedMilliseconds} ms.");
+
+        // Release the stalled first write and let everything drain.
+        stream.StallNextWrite = false;
+        stream.CompleteActiveWrite();
+        await Task.WhenAll(line1Task, line2Task);
+
+        // Give writer loop a brief moment if any trailing byte is still completing (line2 runs after Lane 1, so Lane 1 is already written).
+        byte[] written = stream.WrittenBytes;
+        byte[] expected =
+        [
+            .. Encoding.ASCII.GetBytes("G1 X10\n"),
+            (byte)'!',
+            (byte)'~',
+            0x85,
+            (byte)'?',
+            .. Encoding.ASCII.GetBytes("G1 X20\n")
+        ];
+
+        Assert.Equal(expected, written);
+    }
+
+    [Fact]
+    public async Task SerialGrblTransport_SendRealtimeByte_StatusPoll_NeverStarvesDuringContinuousLineStreaming()
+    {
+        using var stream = new DelayedAsyncWriteStream(delayMs: 5);
+        using var transport = new SerialGrblTransport(streamProvider: () => stream);
+
+        using var cts = new CancellationTokenSource();
+        Task streamingTask = Task.Run(async () =>
+        {
+            int index = 0;
+            while (!cts.IsCancellationRequested)
+            {
+                try
+                {
+                    await transport.SendLineAsync($"G1 X{index++} Y0 F3000", cts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+            }
+        });
+
+        await Task.Delay(25);
+
+        const int pollCount = 6;
+        for (int i = 0; i < pollCount; i++)
+        {
+            var sw = Stopwatch.StartNew();
+            transport.SendRealtimeByte((byte)'?');
+            sw.Stop();
+
+            Assert.True(
+                sw.Elapsed < TimeSpan.FromMilliseconds(20),
+                $"Expected status poll #{i + 1} to return without blocking, took {sw.ElapsedMilliseconds} ms.");
+            await Task.Delay(30);
+        }
+
+        await Task.Delay(40);
+        cts.Cancel();
+        await streamingTask;
+
+        Assert.Equal(pollCount, stream.QuestionMarkCount);
+    }
+
+    private sealed class DelayedAsyncWriteStream(int delayMs) : Stream
+    {
+        private int _questionMarkCount;
+
+        public int QuestionMarkCount => Volatile.Read(ref _questionMarkCount);
+
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (buffer.Length == 1 && buffer.Span[0] == (byte)'?')
+            {
+                Interlocked.Increment(ref _questionMarkCount);
+            }
+
+            await Task.Delay(delayMs, cancellationToken).ConfigureAwait(false);
+        }
+
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => 0;
+        public override long Position { get => 0; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
     private sealed class MockGrblTransport : IGrblTransport
     {
         public bool IsConnected { get; private set; }

@@ -38,9 +38,11 @@ public static class ImportValidator
 
         foreach (var item in shapeItems)
         {
+            var polylines = item.GetCachedWorldPolylines(item.Transform, options.CurveToleranceMm);
             bounds = bounds.Union(item.GetWorldBounds(options.CurveToleranceMm));
-            foreach (var poly in item.GetWorldPolylines(options.CurveToleranceMm))
+            for (int i = 0; i < polylines.Count; i++)
             {
+                var poly = polylines[i];
                 subPathCount++;
                 totalVertices += poly.Points.Count;
                 if (poly.IsClosed) closedCount++;

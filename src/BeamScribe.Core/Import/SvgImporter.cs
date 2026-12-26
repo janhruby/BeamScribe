@@ -90,7 +90,7 @@ public sealed partial class SvgImporter
 
         var viewport = ParseViewport(root);
 
-        // Build SVG-user-unit -> millimeter transform (still Y-down at this stage)
+        // Build SVG-user-unit -> Y-up millimeter transform
         Matrix2D rootMatrix;
         if (viewport.HasViewBox && viewport.VbW > 1e-6 && viewport.VbH > 1e-6)
         {
@@ -110,6 +110,9 @@ public sealed partial class SvgImporter
             rootMatrix = Matrix2D.CreateScale(PxToMm, PxToMm);
         }
 
+        var yFlip = new Matrix2D(1, 0, 0, -1, 0, 0);
+        rootMatrix = Matrix2D.Multiply(yFlip, rootMatrix);
+
         var defaultStyle = new SvgStyleState
         {
             Stroke = null,
@@ -120,13 +123,6 @@ public sealed partial class SvgImporter
         var collected = new List<ShapeItem>();
         var activeUseIds = new HashSet<string>(StringComparer.Ordinal);
         TraverseElement(root, rootMatrix, defaultStyle, defs, mapper, options, counters, collected, activeUseIds, depth: 0);
-
-        // Flip Y from SVG Y-down into Y-up mm coordinates cleanly.
-        var yFlip = new Matrix2D(1, 0, 0, -1, 0, 0);
-        foreach (var item in collected)
-        {
-            item.Transform = Matrix2D.Multiply(yFlip, item.Transform);
-        }
 
         // Compute bounds and shift so bottom-left sits at options.PlaceAtOriginMm
         ImportPipelineHelpers.AlignShapesToOrigin(collected, options);
@@ -528,7 +524,7 @@ public sealed partial class SvgImporter
 
         Guid layerId = mapper.ResolveLayerForSvg(style.Stroke, style.Fill, preferFill);
 
-        // Transform flattened points into mm (still SVG Y-down; outer caller flips Y)
+        // Transform flattened points into Y-up mm coordinates
         var mmPolys = polylines.Select(p => p.Transform(worldMatrix)).ToList();
 
         var shape = new PathShape

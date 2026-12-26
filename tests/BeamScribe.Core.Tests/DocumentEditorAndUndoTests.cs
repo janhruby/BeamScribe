@@ -277,4 +277,40 @@ public class DocumentEditorAndUndoTests
         Assert.Equal(originalLayerId, doc.Shapes[1].LayerId);
         Assert.False(undo.CanUndo);
     }
+
+    [Fact]
+    public void ComputeGridArray_ReturnsExactCopiesWithoutMutatingDocument_AndOneByOnePushesZeroCheckpoints()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var undo = new UndoRedoManager();
+        var rect = new RectangleShape
+        {
+            Name = "Cell",
+            LayerId = doc.Layers[0].Id,
+            LocalWidth = 10,
+            LocalHeight = 5,
+            Transform = Matrix2D.CreateTranslation(2, 3)
+        };
+        doc.Shapes.Add(rect);
+
+        var cloned = new List<ShapeItem> { rect.CloneWithNewIds(preserveIds: true) };
+        var bounds = rect.GetWorldBounds();
+        var created = DocumentEditor.ComputeGridArray(cloned, bounds, rows: 2, columns: 3, xGapMm: 4, yGapMm: 6);
+
+        Assert.Equal(5, created.Count);
+        Assert.Single(doc.Shapes);
+        Assert.False(undo.CanUndo);
+        Assert.All(created, c => Assert.NotEqual(rect.Id, c.Id));
+
+        // Expected stepX = 10 + 4 = 14, stepY = 5 + 6 = 11
+        var lastBounds = created[^1].GetWorldBounds();
+        Assert.Equal(2 + 28, lastBounds.MinX, 3);
+        Assert.Equal(3 + 11, lastBounds.MinY, 3);
+
+        // 1x1 CreateGridArray should create 0 copies and push 0 checkpoints
+        var none = DocumentEditor.CreateGridArray(doc, new[] { rect.Id }, rows: 1, columns: 1, xGapMm: 5, yGapMm: 5, undo);
+        Assert.Empty(none);
+        Assert.Single(doc.Shapes);
+        Assert.False(undo.CanUndo);
+    }
 }

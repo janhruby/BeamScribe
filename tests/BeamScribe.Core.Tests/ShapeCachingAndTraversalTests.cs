@@ -703,4 +703,106 @@ public class ShapeCachingAndTraversalTests
 
         await Task.WhenAll(workerTasks);
     }
+
+    [Fact]
+    public void Polyline2D_GetTransformedBounds_MatchesTransformGetBounds()
+    {
+        var poly = new Polyline2D(new[]
+        {
+            new Point2D(-3.5, 2.0),
+            new Point2D(12.25, -4.5),
+            new Point2D(7.0, 18.75)
+        }, isClosed: true);
+
+        var matrices = new[]
+        {
+            Matrix2D.Identity,
+            Matrix2D.CreateTranslation(15.5, -22.25),
+            Matrix2D.CreateScale(2.5, -1.5),
+            Matrix2D.CreateRotationDegrees(37.5),
+            Matrix2D.Multiply(Matrix2D.CreateTranslation(10, 20), Matrix2D.CreateRotationDegrees(123.0))
+        };
+
+        foreach (var m in matrices)
+        {
+            var expected = poly.Transform(m).GetBounds();
+            var actual = poly.GetTransformedBounds(m);
+            Assert.Equal(expected.MinX, actual.MinX, 9);
+            Assert.Equal(expected.MinY, actual.MinY, 9);
+            Assert.Equal(expected.MaxX, actual.MaxX, 9);
+            Assert.Equal(expected.MaxY, actual.MaxY, 9);
+        }
+
+        var empty = new Polyline2D(Array.Empty<Point2D>(), isClosed: false);
+        Assert.True(empty.GetTransformedBounds(Matrix2D.CreateTranslation(10, 10)).IsEmpty);
+    }
+
+    [Fact]
+    public void ShapeItem_GetWorldBounds_DoesNotPopulatePolylines_AndClearsStalePolylinesOnTransformChange()
+    {
+        var subPath = new Polyline2D(new[]
+        {
+            new Point2D(0, 0),
+            new Point2D(10, 0),
+            new Point2D(10, 5)
+        }, isClosed: true);
+        var shape = new PathShape
+        {
+            SubPaths = new List<Polyline2D> { subPath },
+            Transform = Matrix2D.CreateTranslation(4, 6)
+        };
+
+        // Bounds-only query must not populate cached world polylines.
+        var initialBounds = shape.GetWorldBounds(shape.Transform, 0.05);
+        Assert.Equal(4.0, initialBounds.MinX, 6);
+        Assert.Equal(6.0, initialBounds.MinY, 6);
+        Assert.Equal(14.0, initialBounds.MaxX, 6);
+        Assert.Equal(11.0, initialBounds.MaxY, 6);
+        Assert.False(shape.HasCachedWorldPolylines(0.05));
+
+        // Explicit world polyline query populates the polyline cache.
+        var t1Polys = shape.GetCachedWorldPolylines(shape.Transform, 0.05);
+        Assert.True(shape.HasCachedWorldPolylines(0.05));
+        Assert.Equal(new Point2D(4, 6), t1Polys[0].Points[0]);
+
+        // Querying GetWorldBounds with a different transform must clear stale polylines.
+        var t2 = Matrix2D.CreateTranslation(50, 80);
+        var t2Bounds = shape.GetWorldBounds(t2, 0.05);
+        Assert.Equal(50.0, t2Bounds.MinX, 6);
+        Assert.Equal(80.0, t2Bounds.MinY, 6);
+        Assert.Equal(60.0, t2Bounds.MaxX, 6);
+        Assert.Equal(85.0, t2Bounds.MaxY, 6);
+        Assert.False(shape.HasCachedWorldPolylines(0.05));
+
+        // Subsequent polyline query with t2 must recompute for t2 (not return stale t1 polylines).
+        var t2Polys = shape.GetCachedWorldPolylines(t2, 0.05);
+        Assert.True(shape.HasCachedWorldPolylines(0.05));
+        Assert.Equal(new Point2D(50, 80), t2Polys[0].Points[0]);
+    }
+
+    [Fact]
+    public void ShapeItem_GetCachedWorldPolylines_Identity_ReusesPolylineReferencesWithoutAliasingSubPaths()
+    {
+        var p1 = new Polyline2D(new[] { new Point2D(1, 2), new Point2D(11, 12) }, isClosed: false);
+        var p2 = new Polyline2D(new[] { new Point2D(3, 4), new Point2D(13, 14) }, isClosed: true);
+        var subPaths = new List<Polyline2D> { p1, p2 };
+        var shape = new PathShape
+        {
+            SubPaths = subPaths,
+            Transform = Matrix2D.Identity
+        };
+
+        var cached = shape.GetCachedWorldPolylines(Matrix2D.Identity, 0.05);
+
+        Assert.NotSame(subPaths, cached);
+        Assert.Equal(2, cached.Count);
+        Assert.Same(p1, cached[0]);
+        Assert.Same(p2, cached[1]);
+
+        var bounds = shape.GetWorldBounds(Matrix2D.Identity, 0.05);
+        Assert.Equal(1.0, bounds.MinX, 6);
+        Assert.Equal(2.0, bounds.MinY, 6);
+        Assert.Equal(13.0, bounds.MaxX, 6);
+        Assert.Equal(14.0, bounds.MaxY, 6);
+    }
 }

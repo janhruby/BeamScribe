@@ -1,5 +1,6 @@
 using System.IO.Ports;
 using System.Text;
+using System.Threading.Tasks.Sources;
 
 namespace BeamScribe.Core.Grbl;
 
@@ -9,15 +10,34 @@ public sealed class SerialGrblTransport : IGrblTransport
     public const int MaxIncomingLineLength = 4096;
 
     internal const int WriteTimeoutMs = 2000;
-    private const int EmergencyStopWriteLockTimeoutMs = 500;
+
+    private const int AbortNone = 0;
+    private const int AbortCallerCancel = 1;
+    private const int AbortQueueCancel = 2;
+
+    private static readonly byte[][] s_singleByteBuffers = CreateSingleByteBuffers();
 
     private SerialPort? _port;
     private SerialWriteChannel? _writeChannel;
     private CancellationTokenSource? _readCts;
     private Thread? _readThread;
-    private readonly SemaphoreSlim _writeLock = new(1, 1);
-    private readonly object _writeCancelLock = new();
-    private CancellationTokenSource? _writeQueueCts = new();
+
+    private readonly Lock _queueLock = new();
+    private readonly Queue<EmergencyStopRequest> _emergencyStopQueue = new();
+    private readonly Queue<byte> _realtimeQueue = new();
+    private readonly Queue<LineWriteRequest> _lineQueue = new();
+    private readonly WriterSignal _writerSignal = new();
+    private bool _pendingStatusPoll;
+    private bool _writerStopping;
+    private Task? _writerTask;
+    private long _writeQueueGeneration;
+
+    private LineWriteRequest? _activeLineRequest;
+    private EmergencyStopRequest? _activeEmergencyStopRequest;
+    private ReusableWriteCts? _activeWriteCts;
+    private int _activeWriteAbortReason;
+    private byte[] _writeBuffer = new byte[256];
+
     private readonly int _writeTimeoutMs = WriteTimeoutMs;
     private string _lineEnding = "\n";
     private volatile bool _isReadLoopAlive;
@@ -160,6 +180,12 @@ public sealed class SerialGrblTransport : IGrblTransport
         _readCts = new CancellationTokenSource();
         _isReadLoopAlive = true;
 
+        lock (_queueLock)
+        {
+            _writerStopping = false;
+            EnsureWriterStartedLocked();
+        }
+
         var token = _readCts.Token;
         _readThread = new Thread(() => ReadLoop(sp, token))
         {
@@ -183,7 +209,8 @@ public sealed class SerialGrblTransport : IGrblTransport
         _readCts = null;
         PortName = string.Empty;
 
-        CancelPendingWrites();
+        Task? writerTask = StopWriterAndDrainQueues(disposing: false);
+
         if (cts != null)
         {
             try
@@ -213,6 +240,26 @@ public sealed class SerialGrblTransport : IGrblTransport
             catch { }
         }
 
+        if (writerTask != null)
+        {
+            try
+            {
+                await writerTask.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+            }
+            catch
+            {
+            }
+
+            lock (_queueLock)
+            {
+                if (!_disposed && ReferenceEquals(_writerTask, writerTask) && writerTask.IsCompleted)
+                {
+                    _writerTask = null;
+                    _writerStopping = false;
+                }
+            }
+        }
+
         if (thread != null && thread.IsAlive)
         {
             await Task.Run(() => thread.Join(1000)).ConfigureAwait(false);
@@ -221,185 +268,761 @@ public sealed class SerialGrblTransport : IGrblTransport
         cts?.Dispose();
     }
 
-    public async Task SendLineAsync(string line, CancellationToken ct = default)
+    public Task SendLineAsync(string line, CancellationToken ct = default)
     {
         var channel = _writeChannel;
         if (!IsChannelConnected(channel))
         {
-            throw new InvalidOperationException("Serial port is not connected.");
+            return Task.FromException(new InvalidOperationException("Serial port is not connected."));
         }
 
         string sanitized = line.TrimEnd('\r', '\n');
         if (sanitized.AsSpan().IndexOfAny('\r', '\n', '\0') >= 0)
         {
-            throw new ArgumentException("Serial line cannot contain embedded line breaks or null characters.", nameof(line));
+            return Task.FromException(new ArgumentException("Serial line cannot contain embedded line breaks or null characters.", nameof(line)));
         }
 
-        CancellationTokenSource linkedCts;
-        lock (_writeCancelLock)
+        if (_disposed)
         {
-            ObjectDisposedException.ThrowIf(_disposed || _writeQueueCts is null, this);
-            linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _writeQueueCts.Token);
+            return Task.FromException(new ObjectDisposedException(nameof(SerialGrblTransport)));
         }
 
-        using (linkedCts)
+        if (ct.IsCancellationRequested)
         {
-            bool lockAcquired = false;
-            try
+            return Task.FromCanceled(ct);
+        }
+
+        var request = new LineWriteRequest(this, sanitized, ct);
+        request.RegisterCallerCancellation();
+        if (request.Task.IsCompleted)
+        {
+            request.DisposeRegistration();
+            return request.Task;
+        }
+
+        bool enqueued = false;
+        lock (_queueLock)
+        {
+            if (!_disposed && !_writerStopping && IsChannelConnected(_writeChannel))
             {
-                try
-                {
-                    await _writeLock.WaitAsync(linkedCts.Token).ConfigureAwait(false);
-                    lockAcquired = true;
-                }
-                catch (ObjectDisposedException) when (linkedCts.IsCancellationRequested)
-                {
-                    if (ct.IsCancellationRequested)
-                    {
-                        throw new OperationCanceledException(ct);
-                    }
-
-                    throw new OperationCanceledException("Serial write was cancelled.", linkedCts.Token);
-                }
-
-                linkedCts.Token.ThrowIfCancellationRequested();
-                channel = _writeChannel;
-                if (!IsChannelConnected(channel))
-                {
-                    throw new InvalidOperationException("Serial port is not connected.");
-                }
-
-                byte[] bytes = Encoding.ASCII.GetBytes(sanitized + _lineEnding);
-                await WriteBufferAsync(
-                    channel!,
-                    bytes,
-                    cancelToken: linkedCts.Token,
-                    callerToken: ct,
-                    timeoutMs: _writeTimeoutMs).ConfigureAwait(false);
-            }
-            finally
-            {
-                if (lockAcquired)
-                {
-                    try { _writeLock.Release(); } catch (ObjectDisposedException) { }
-                }
+                request.Generation = _writeQueueGeneration;
+                _lineQueue.Enqueue(request);
+                EnsureWriterStartedLocked();
+                _writerSignal.Signal();
+                enqueued = true;
             }
         }
+
+        if (!enqueued)
+        {
+            request.DisposeRegistration();
+            if (_disposed)
+            {
+                return Task.FromException(new ObjectDisposedException(nameof(SerialGrblTransport)));
+            }
+
+            return Task.FromException(new InvalidOperationException("Serial port is not connected."));
+        }
+
+        return request.Task;
     }
 
     public Task SendEmergencyStopAsync(CancellationToken ct = default)
     {
+        if (ct.IsCancellationRequested)
+        {
+            return Task.FromCanceled(ct);
+        }
+
         CancelPendingWrites();
+
+        var channel = _writeChannel;
+        if (!IsChannelConnected(channel) || _disposed)
+        {
+            return Task.Run(() =>
+            {
+                ErrorOccurred?.Invoke("Serial emergency stop (0x18) failed: Serial port is not connected.");
+            }, ct);
+        }
+
         Interlocked.Increment(ref _emergencyStopPending);
 
-        return Task.Run(async () =>
+        var request = new EmergencyStopRequest(this, ct, trackCompletion: true);
+        request.RegisterCallerCancellation();
+        if (request.Task!.IsCompleted)
         {
-            bool lockAcquired = false;
-            try
-            {
-                var channel = _writeChannel;
-                if (!IsChannelConnected(channel))
-                {
-                    ErrorOccurred?.Invoke("Serial emergency stop (0x18) failed: Serial port is not connected.");
-                    return;
-                }
+            request.DisposeRegistration();
+            Interlocked.Decrement(ref _emergencyStopPending);
+            return request.Task;
+        }
 
-                lockAcquired = await _writeLock.WaitAsync(EmergencyStopWriteLockTimeoutMs, ct).ConfigureAwait(false);
-                if (!lockAcquired)
-                {
-                    ErrorOccurred?.Invoke("Serial emergency stop (0x18) failed: Timed out waiting for serial write lock.");
-                    return;
-                }
+        bool enqueued = false;
+        lock (_queueLock)
+        {
+            if (!_disposed && !_writerStopping && IsChannelConnected(_writeChannel))
+            {
+                _emergencyStopQueue.Enqueue(request);
+                EnsureWriterStartedLocked();
+                _writerSignal.Signal();
+                enqueued = true;
+            }
+        }
 
-                channel = _writeChannel;
-                if (!IsChannelConnected(channel))
-                {
-                    ErrorOccurred?.Invoke("Serial emergency stop (0x18) failed: Serial port is not connected.");
-                    return;
-                }
+        if (!enqueued)
+        {
+            request.DisposeRegistration();
+            Interlocked.Decrement(ref _emergencyStopPending);
+            return Task.Run(() =>
+            {
+                ErrorOccurred?.Invoke("Serial emergency stop (0x18) failed: Serial port is not connected.");
+            }, ct);
+        }
 
-                byte[] buf = [0x18];
-                await WriteBufferAsync(
-                    channel!,
-                    buf,
-                    cancelToken: ct,
-                    callerToken: ct,
-                    timeoutMs: _writeTimeoutMs).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                ErrorOccurred?.Invoke($"Serial emergency stop (0x18) failed: {ex.Message}");
-            }
-            finally
-            {
-                if (lockAcquired)
-                {
-                    try { _writeLock.Release(); } catch (ObjectDisposedException) { }
-                }
-                Interlocked.Decrement(ref _emergencyStopPending);
-            }
-        }, ct);
+        return request.Task;
     }
 
     public void SendRealtimeByte(byte value)
     {
+        if (_disposed) return;
         var channel = _writeChannel;
         if (!IsChannelConnected(channel)) return;
         if (value != 0x18 && Volatile.Read(ref _emergencyStopPending) > 0) return;
 
-        bool lockAcquired;
-        try
+        if (value == 0x18)
         {
-            lockAcquired = _writeLock.Wait(EmergencyStopWriteLockTimeoutMs);
-        }
-        catch (ObjectDisposedException)
-        {
-            return;
-        }
-
-        if (!lockAcquired)
-        {
-            if (value == 0x18)
+            CancelPendingWrites();
+            Interlocked.Increment(ref _emergencyStopPending);
+            bool enqueued = false;
+            lock (_queueLock)
             {
-                ErrorOccurred?.Invoke("Serial emergency stop (0x18) failed: Timed out waiting for serial write lock.");
+                if (!_disposed && !_writerStopping && IsChannelConnected(_writeChannel))
+                {
+                    _emergencyStopQueue.Enqueue(new EmergencyStopRequest(this, CancellationToken.None, trackCompletion: false));
+                    EnsureWriterStartedLocked();
+                    _writerSignal.Signal();
+                    enqueued = true;
+                }
+            }
+
+            if (!enqueued)
+            {
+                Interlocked.Decrement(ref _emergencyStopPending);
             }
             return;
         }
 
-        try
+        lock (_queueLock)
         {
-            channel = _writeChannel;
-            if (!IsChannelConnected(channel)) return;
-            byte[] buf = [value];
-            channel!.WriteSync(buf, 0, 1);
-        }
-        catch (Exception ex)
-        {
-            ErrorOccurred?.Invoke($"Serial realtime write failed: {ex.Message}");
-        }
-        finally
-        {
-            try { _writeLock.Release(); } catch (ObjectDisposedException) { }
+            if (_disposed || _writerStopping || _writeChannel is null) return;
+
+            if (value == (byte)'?')
+            {
+                _pendingStatusPoll = true;
+            }
+            else
+            {
+                _realtimeQueue.Enqueue(value);
+            }
+
+            EnsureWriterStartedLocked();
+            _writerSignal.Signal();
         }
     }
 
     internal void CancelPendingWrites(bool disposing = false)
     {
-        CancellationTokenSource? oldCts;
-        lock (_writeCancelLock)
+        List<LineWriteRequest>? canceledLines = null;
+        ReusableWriteCts? ctsToCancel = null;
+
+        lock (_queueLock)
         {
-            oldCts = _writeQueueCts;
-            _writeQueueCts = (disposing || _disposed) ? null : new CancellationTokenSource();
+            _writeQueueGeneration++;
+
+            if (_lineQueue.Count > 0)
+            {
+                canceledLines = new List<LineWriteRequest>(_lineQueue.Count);
+                while (_lineQueue.Count > 0)
+                {
+                    canceledLines.Add(_lineQueue.Dequeue());
+                }
+            }
+
+            if (_activeLineRequest != null || disposing)
+            {
+                if (_activeWriteAbortReason == AbortNone)
+                {
+                    _activeWriteAbortReason = AbortQueueCancel;
+                }
+                ctsToCancel = DetachActiveWriteCtsLocked();
+            }
         }
 
-        if (oldCts != null)
+        if (ctsToCancel != null)
         {
-            try { oldCts.Cancel(); } catch { }
-            oldCts.Dispose();
+            CancelDetachedWriteCts(ctsToCancel);
+        }
+
+        if (canceledLines != null)
+        {
+            CancelQueuedLineRequests(canceledLines);
+        }
+    }
+
+    private Task? StopWriterAndDrainQueues(bool disposing)
+    {
+        List<LineWriteRequest>? canceledLines = null;
+        List<EmergencyStopRequest>? failedEstops = null;
+        ReusableWriteCts? ctsToCancel = null;
+        Task? writerTask;
+
+        lock (_queueLock)
+        {
+            _writerStopping = true;
+            _writeQueueGeneration++;
+            _pendingStatusPoll = false;
+            _realtimeQueue.Clear();
+
+            if (_lineQueue.Count > 0)
+            {
+                canceledLines = new List<LineWriteRequest>(_lineQueue.Count);
+                while (_lineQueue.Count > 0)
+                {
+                    canceledLines.Add(_lineQueue.Dequeue());
+                }
+            }
+
+            if (_emergencyStopQueue.Count > 0)
+            {
+                failedEstops = new List<EmergencyStopRequest>(_emergencyStopQueue.Count);
+                while (_emergencyStopQueue.Count > 0)
+                {
+                    failedEstops.Add(_emergencyStopQueue.Dequeue());
+                }
+            }
+
+            if (_activeWriteCts != null)
+            {
+                if (_activeWriteAbortReason == AbortNone)
+                {
+                    _activeWriteAbortReason = AbortQueueCancel;
+                }
+                ctsToCancel = DetachActiveWriteCtsLocked();
+            }
+
+            writerTask = _writerTask;
+            _writerSignal.Signal();
+        }
+
+        if (ctsToCancel != null)
+        {
+            CancelDetachedWriteCts(ctsToCancel);
+        }
+
+        if (canceledLines != null)
+        {
+            CancelQueuedLineRequests(canceledLines);
+        }
+
+        if (failedEstops != null)
+        {
+            foreach (var estop in failedEstops)
+            {
+                estop.DisposeRegistration();
+                if (estop.CallerToken.IsCancellationRequested)
+                {
+                    estop.TrySetCanceled(estop.CallerToken);
+                }
+                else
+                {
+                    if (!disposing)
+                    {
+                        ErrorOccurred?.Invoke("Serial emergency stop (0x18) failed: Serial port is not connected.");
+                    }
+                    estop.TrySetResult();
+                }
+                Interlocked.Decrement(ref _emergencyStopPending);
+            }
+        }
+
+        return writerTask;
+    }
+
+    private void EnsureWriterStartedLocked()
+    {
+        if (_writerTask is null && !_writerStopping && !_disposed)
+        {
+            _writerTask = Task.Run(WriterLoopAsync);
+        }
+    }
+
+    private async Task WriterLoopAsync()
+    {
+        try
+        {
+            while (true)
+            {
+                EmergencyStopRequest? estopRequest = null;
+                byte realtimeByte = 0;
+                bool hasRealtimeByte = false;
+                LineWriteRequest? lineRequest = null;
+                ValueTask<bool> waitTask = default;
+                bool shouldWait = false;
+
+                lock (_queueLock)
+                {
+                    // Lane 0: Emergency Stop (highest priority)
+                    if (_emergencyStopQueue.Count > 0)
+                    {
+                        estopRequest = _emergencyStopQueue.Dequeue();
+                    }
+                    // Lane 1: Realtime bytes (FIFO for control bytes, coalesced slot for '?')
+                    else if (_realtimeQueue.Count > 0)
+                    {
+                        realtimeByte = _realtimeQueue.Dequeue();
+                        hasRealtimeByte = true;
+                    }
+                    else if (_pendingStatusPoll)
+                    {
+                        _pendingStatusPoll = false;
+                        realtimeByte = (byte)'?';
+                        hasRealtimeByte = true;
+                    }
+                    // Lane 2: G-code lines
+                    else if (_lineQueue.Count > 0)
+                    {
+                        lineRequest = _lineQueue.Dequeue();
+                    }
+                    else if (_writerStopping || _disposed)
+                    {
+                        break;
+                    }
+                    else
+                    {
+                        waitTask = _writerSignal.WaitAsync();
+                        shouldWait = true;
+                    }
+                }
+
+                if (shouldWait)
+                {
+                    await waitTask.ConfigureAwait(false);
+                    continue;
+                }
+
+                if (estopRequest != null)
+                {
+                    await ProcessEmergencyStopAsync(estopRequest).ConfigureAwait(false);
+                }
+                else if (hasRealtimeByte)
+                {
+                    await ProcessRealtimeByteAsync(realtimeByte).ConfigureAwait(false);
+                }
+                else if (lineRequest != null)
+                {
+                    await ProcessLineRequestAsync(lineRequest).ConfigureAwait(false);
+                }
+            }
+        }
+        finally
+        {
+            ReusableWriteCts? remaining = null;
+            lock (_queueLock)
+            {
+                remaining = _activeWriteCts;
+                _activeWriteCts = null;
+            }
+            remaining?.ReleaseUser();
+        }
+    }
+
+    private async Task ProcessEmergencyStopAsync(EmergencyStopRequest request)
+    {
+        try
+        {
+            if (request.CallerToken.IsCancellationRequested)
+            {
+                request.TrySetCanceled(request.CallerToken);
+                return;
+            }
+
+            var channel = _writeChannel;
+            if (!IsChannelConnected(channel))
+            {
+                ErrorOccurred?.Invoke("Serial emergency stop (0x18) failed: Serial port is not connected.");
+                request.TrySetResult();
+                return;
+            }
+
+            ReusableWriteCts? currentWriteCts = null;
+            CancellationToken writeToken;
+            lock (_queueLock)
+            {
+                if (request.CallerToken.IsCancellationRequested)
+                {
+                    request.TrySetCanceled(request.CallerToken);
+                    return;
+                }
+
+                if (_writerStopping || _disposed)
+                {
+                    ErrorOccurred?.Invoke("Serial emergency stop (0x18) failed: Serial port is not connected.");
+                    request.TrySetResult();
+                    return;
+                }
+
+                _activeEmergencyStopRequest = request;
+                _activeWriteAbortReason = AbortNone;
+                currentWriteCts = AcquireWriteCtsLocked();
+                currentWriteCts.Cts.CancelAfter(_writeTimeoutMs);
+                writeToken = currentWriteCts.Cts.Token;
+            }
+
+            CancellationTokenRegistration cancelReg = default;
+            try
+            {
+                cancelReg = writeToken.UnsafeRegister(
+                    static state => SafeDiscardOutBuffer((SerialWriteChannel)state!),
+                    channel!);
+
+                Stream stream = channel!.GetBaseStream();
+                await stream.WriteAsync(s_singleByteBuffers[0x18].AsMemory(), writeToken).ConfigureAwait(false);
+                request.TrySetResult();
+            }
+            catch (Exception ex)
+            {
+                int abortReason = ReadAbortReasonAndCheckCancel(currentWriteCts, out bool wasCtsCanceled);
+                if (request.CallerToken.IsCancellationRequested || abortReason == AbortCallerCancel)
+                {
+                    request.TrySetCanceled(request.CallerToken);
+                }
+                else if (abortReason == AbortNone && wasCtsCanceled)
+                {
+                    ErrorOccurred?.Invoke($"Serial emergency stop (0x18) failed: Serial write timed out after {_writeTimeoutMs} ms.");
+                    request.TrySetResult();
+                }
+                else
+                {
+                    ErrorOccurred?.Invoke($"Serial emergency stop (0x18) failed: {ex.Message}");
+                    request.TrySetResult();
+                }
+            }
+            finally
+            {
+                cancelReg.Dispose();
+                ReleaseActiveWrite(currentWriteCts);
+            }
+        }
+        finally
+        {
+            request.DisposeRegistration();
+            Interlocked.Decrement(ref _emergencyStopPending);
+        }
+    }
+
+    private async Task ProcessRealtimeByteAsync(byte value)
+    {
+        var channel = _writeChannel;
+        if (!IsChannelConnected(channel) || _writerStopping || _disposed) return;
+
+        ReusableWriteCts? currentWriteCts = null;
+        CancellationToken writeToken;
+        lock (_queueLock)
+        {
+            if (_writerStopping || _disposed) return;
+            _activeWriteAbortReason = AbortNone;
+            currentWriteCts = AcquireWriteCtsLocked();
+            currentWriteCts.Cts.CancelAfter(_writeTimeoutMs);
+            writeToken = currentWriteCts.Cts.Token;
+        }
+
+        CancellationTokenRegistration cancelReg = default;
+        try
+        {
+            cancelReg = writeToken.UnsafeRegister(
+                static state => SafeDiscardOutBuffer((SerialWriteChannel)state!),
+                channel!);
+
+            Stream stream = channel!.GetBaseStream();
+            await stream.WriteAsync(s_singleByteBuffers[value].AsMemory(), writeToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            if (!_writerStopping && !_disposed && Volatile.Read(ref _emergencyStopPending) == 0)
+            {
+                ErrorOccurred?.Invoke($"Serial realtime write failed: {ex.Message}");
+            }
+        }
+        finally
+        {
+            cancelReg.Dispose();
+            ReleaseActiveWrite(currentWriteCts);
+        }
+    }
+
+    private async Task ProcessLineRequestAsync(LineWriteRequest request)
+    {
+        try
+        {
+            if (request.Task.IsCompleted)
+            {
+                return;
+            }
+
+            if (request.CallerToken.IsCancellationRequested)
+            {
+                request.TrySetCanceled(request.CallerToken);
+                return;
+            }
+
+            var channel = _writeChannel;
+            if (!IsChannelConnected(channel))
+            {
+                request.TrySetException(new InvalidOperationException("Serial port is not connected."));
+                return;
+            }
+
+            ReusableWriteCts? currentWriteCts = null;
+            CancellationToken writeToken;
+            lock (_queueLock)
+            {
+                if (request.CallerToken.IsCancellationRequested)
+                {
+                    request.TrySetCanceled(request.CallerToken);
+                    return;
+                }
+
+                if (_writerStopping || _disposed || request.Generation != _writeQueueGeneration)
+                {
+                    request.TrySetCanceled();
+                    return;
+                }
+
+                _activeLineRequest = request;
+                _activeWriteAbortReason = AbortNone;
+                currentWriteCts = AcquireWriteCtsLocked();
+                currentWriteCts.Cts.CancelAfter(_writeTimeoutMs);
+                writeToken = currentWriteCts.Cts.Token;
+            }
+
+            CancellationTokenRegistration cancelReg = default;
+            try
+            {
+                string sanitized = request.SanitizedLine;
+                string lineEnding = _lineEnding;
+                int maxBytes = Encoding.ASCII.GetMaxByteCount(sanitized.Length + lineEnding.Length);
+                if (_writeBuffer.Length < maxBytes)
+                {
+                    int newSize = Math.Max(maxBytes, _writeBuffer.Length * 2);
+                    _writeBuffer = new byte[newSize];
+                }
+
+                int byteCount = Encoding.ASCII.GetBytes(sanitized, _writeBuffer);
+                byteCount += Encoding.ASCII.GetBytes(lineEnding, _writeBuffer.AsSpan(byteCount));
+
+                cancelReg = writeToken.UnsafeRegister(
+                    static state => SafeDiscardOutBuffer((SerialWriteChannel)state!),
+                    channel!);
+
+                Stream stream = channel!.GetBaseStream();
+                await stream.WriteAsync(_writeBuffer.AsMemory(0, byteCount), writeToken).ConfigureAwait(false);
+                request.TrySetResult();
+            }
+            catch (Exception ex)
+            {
+                int abortReason = ReadAbortReasonAndCheckCancel(currentWriteCts, out bool wasCtsCanceled);
+                if (request.CallerToken.IsCancellationRequested || abortReason == AbortCallerCancel)
+                {
+                    request.TrySetException(new OperationCanceledException(request.CallerToken));
+                }
+                else if (abortReason == AbortQueueCancel)
+                {
+                    request.TrySetException(new OperationCanceledException("Serial write was cancelled.", ex));
+                }
+                else if (wasCtsCanceled)
+                {
+                    request.TrySetException(new TimeoutException($"Serial write timed out after {_writeTimeoutMs} ms.", ex));
+                }
+                else
+                {
+                    request.TrySetException(ex);
+                }
+            }
+            finally
+            {
+                cancelReg.Dispose();
+                ReleaseActiveWrite(currentWriteCts);
+            }
+        }
+        finally
+        {
+            request.DisposeRegistration();
+        }
+    }
+
+    private ReusableWriteCts AcquireWriteCtsLocked()
+    {
+        if (_activeWriteCts is null)
+        {
+            _activeWriteCts = new ReusableWriteCts();
+        }
+        else if (!_activeWriteCts.Cts.TryReset())
+        {
+            var old = _activeWriteCts;
+            _activeWriteCts = new ReusableWriteCts();
+            old.ReleaseUser();
+        }
+
+        return _activeWriteCts;
+    }
+
+    private ReusableWriteCts? DetachActiveWriteCtsLocked()
+    {
+        var active = _activeWriteCts;
+        if (active != null && active.TryAddUser())
+        {
+            _activeWriteCts = null;
+            return active;
+        }
+        return null;
+    }
+
+    private int ReadAbortReasonAndCheckCancel(ReusableWriteCts currentWriteCts, out bool wasCtsCanceled)
+    {
+        lock (_queueLock)
+        {
+            wasCtsCanceled = currentWriteCts.Cts.IsCancellationRequested;
+            return _activeWriteAbortReason;
+        }
+    }
+
+    private void ReleaseActiveWrite(ReusableWriteCts? currentWriteCts)
+    {
+        if (currentWriteCts is null) return;
+
+        ReusableWriteCts? toRelease = null;
+        lock (_queueLock)
+        {
+            _activeLineRequest = null;
+            _activeEmergencyStopRequest = null;
+            _activeWriteAbortReason = AbortNone;
+
+            if (ReferenceEquals(_activeWriteCts, currentWriteCts))
+            {
+                if (!currentWriteCts.Cts.TryReset())
+                {
+                    _activeWriteCts = null;
+                    toRelease = currentWriteCts;
+                }
+            }
+            else
+            {
+                toRelease = currentWriteCts;
+            }
+        }
+
+        toRelease?.ReleaseUser();
+    }
+
+    private static void CancelDetachedWriteCts(ReusableWriteCts ctsToCancel)
+    {
+        try
+        {
+            ctsToCancel.Cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            ctsToCancel.ReleaseUser();
+        }
+    }
+
+    private static void CancelQueuedLineRequests(List<LineWriteRequest> requests)
+    {
+        foreach (var req in requests)
+        {
+            req.DisposeRegistration();
+            if (req.CallerToken.IsCancellationRequested)
+            {
+                req.TrySetCanceled(req.CallerToken);
+            }
+            else
+            {
+                req.TrySetException(new OperationCanceledException("Serial write was cancelled."));
+            }
+        }
+    }
+
+    private void OnLineCallerCanceled(LineWriteRequest req, CancellationToken token)
+    {
+        ReusableWriteCts? ctsToCancel = null;
+        bool completeImmediately = false;
+        lock (_queueLock)
+        {
+            if (ReferenceEquals(_activeLineRequest, req))
+            {
+                if (_activeWriteAbortReason == AbortNone)
+                {
+                    _activeWriteAbortReason = AbortCallerCancel;
+                }
+                ctsToCancel = DetachActiveWriteCtsLocked();
+            }
+            else
+            {
+                completeImmediately = true;
+            }
+        }
+
+        if (ctsToCancel != null)
+        {
+            CancelDetachedWriteCts(ctsToCancel);
+        }
+        else if (completeImmediately)
+        {
+            req.TrySetCanceled(token);
+        }
+    }
+
+    private void OnEmergencyStopCallerCanceled(EmergencyStopRequest req, CancellationToken token)
+    {
+        ReusableWriteCts? ctsToCancel = null;
+        bool completeImmediately = false;
+        lock (_queueLock)
+        {
+            if (ReferenceEquals(_activeEmergencyStopRequest, req))
+            {
+                if (_activeWriteAbortReason == AbortNone)
+                {
+                    _activeWriteAbortReason = AbortCallerCancel;
+                }
+                ctsToCancel = DetachActiveWriteCtsLocked();
+            }
+            else
+            {
+                completeImmediately = true;
+            }
+        }
+
+        if (ctsToCancel != null)
+        {
+            CancelDetachedWriteCts(ctsToCancel);
+        }
+        else if (completeImmediately)
+        {
+            req.TrySetCanceled(token);
+        }
+    }
+
+    private static void SafeDiscardOutBuffer(SerialWriteChannel channel)
+    {
+        try
+        {
+            channel.DiscardOutBuffer();
+        }
+        catch
+        {
+            // Best-effort abort of in-flight overlapped serial write; ignore port close/dispose races.
         }
     }
 
@@ -420,45 +1043,14 @@ public sealed class SerialGrblTransport : IGrblTransport
         }
     }
 
-    internal static async Task WriteBufferAsync(
-        SerialWriteChannel channel,
-        byte[] bytes,
-        CancellationToken cancelToken,
-        CancellationToken callerToken,
-        int timeoutMs)
+    private static byte[][] CreateSingleByteBuffers()
     {
-        using var timeoutCts = new CancellationTokenSource(timeoutMs);
-        using var writeCts = CancellationTokenSource.CreateLinkedTokenSource(cancelToken, timeoutCts.Token);
-        using var cancelReg = writeCts.Token.Register(() =>
+        var buffers = new byte[256][];
+        for (int i = 0; i < 256; i++)
         {
-            try
-            {
-                channel.DiscardOutBuffer();
-            }
-            catch
-            {
-                // Best-effort abort of in-flight overlapped serial write; ignore port close/dispose races.
-            }
-        });
-
-        try
-        {
-            Stream stream = channel.GetBaseStream();
-            await stream.WriteAsync(bytes.AsMemory(), writeCts.Token).ConfigureAwait(false);
+            buffers[i] = [(byte)i];
         }
-        catch (Exception ex) when (cancelToken.IsCancellationRequested)
-        {
-            if (callerToken.IsCancellationRequested)
-            {
-                throw new OperationCanceledException(callerToken);
-            }
-
-            throw new OperationCanceledException("Serial write was cancelled.", ex, cancelToken);
-        }
-        catch (Exception ex) when (timeoutCts.IsCancellationRequested)
-        {
-            throw new TimeoutException($"Serial write timed out after {timeoutMs} ms.", ex);
-        }
+        return buffers;
     }
 
     internal sealed record SerialWriteChannel(
@@ -467,6 +1059,141 @@ public sealed class SerialGrblTransport : IGrblTransport
         Action DiscardOutBuffer,
         Action<byte[], int, int> WriteSync,
         Action? Close);
+
+    private sealed class ReusableWriteCts
+    {
+        private int _users = 1;
+        public CancellationTokenSource Cts { get; } = new();
+
+        public bool TryAddUser()
+        {
+            int current;
+            do
+            {
+                current = Volatile.Read(ref _users);
+                if (current == 0) return false;
+            }
+            while (Interlocked.CompareExchange(ref _users, current + 1, current) != current);
+            return true;
+        }
+
+        public void ReleaseUser()
+        {
+            if (Interlocked.Decrement(ref _users) == 0)
+            {
+                Cts.Dispose();
+            }
+        }
+    }
+
+    private sealed class LineWriteRequest : TaskCompletionSource
+    {
+        private readonly SerialGrblTransport _owner;
+        private CancellationTokenRegistration _callerCancelReg;
+
+        public LineWriteRequest(SerialGrblTransport owner, string sanitizedLine, CancellationToken callerToken)
+            : base(TaskCreationOptions.RunContinuationsAsynchronously)
+        {
+            _owner = owner;
+            SanitizedLine = sanitizedLine;
+            CallerToken = callerToken;
+        }
+
+        public string SanitizedLine { get; }
+        public CancellationToken CallerToken { get; }
+        public long Generation { get; set; }
+
+        public void RegisterCallerCancellation()
+        {
+            if (CallerToken.CanBeCanceled)
+            {
+                _callerCancelReg = CallerToken.UnsafeRegister(
+                    static (state, token) => ((LineWriteRequest)state!).OnCallerCanceled(token),
+                    this);
+            }
+        }
+
+        public void DisposeRegistration()
+        {
+            _callerCancelReg.Dispose();
+        }
+
+        private void OnCallerCanceled(CancellationToken token)
+        {
+            _owner.OnLineCallerCanceled(this, token);
+        }
+    }
+
+    private sealed class EmergencyStopRequest
+    {
+        private readonly SerialGrblTransport _owner;
+        private readonly TaskCompletionSource? _tcs;
+        private CancellationTokenRegistration _callerCancelReg;
+
+        public EmergencyStopRequest(SerialGrblTransport owner, CancellationToken callerToken, bool trackCompletion)
+        {
+            _owner = owner;
+            CallerToken = callerToken;
+            if (trackCompletion)
+            {
+                _tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+        }
+
+        public CancellationToken CallerToken { get; }
+        public Task? Task => _tcs?.Task;
+
+        public void RegisterCallerCancellation()
+        {
+            if (CallerToken.CanBeCanceled)
+            {
+                _callerCancelReg = CallerToken.UnsafeRegister(
+                    static (state, token) => ((EmergencyStopRequest)state!).OnCallerCanceled(token),
+                    this);
+            }
+        }
+
+        public void DisposeRegistration() => _callerCancelReg.Dispose();
+        public void TrySetResult() => _tcs?.TrySetResult();
+        public void TrySetCanceled(CancellationToken token) => _tcs?.TrySetCanceled(token);
+
+        private void OnCallerCanceled(CancellationToken token)
+        {
+            _owner.OnEmergencyStopCallerCanceled(this, token);
+        }
+    }
+
+    private sealed class WriterSignal : IValueTaskSource<bool>
+    {
+        private ManualResetValueTaskSourceCore<bool> _core;
+        private bool _isWaiting;
+
+        public WriterSignal()
+        {
+            _core.RunContinuationsAsynchronously = true;
+        }
+
+        public ValueTask<bool> WaitAsync()
+        {
+            _core.Reset();
+            _isWaiting = true;
+            return new ValueTask<bool>(this, _core.Version);
+        }
+
+        public void Signal()
+        {
+            if (_isWaiting)
+            {
+                _isWaiting = false;
+                _core.SetResult(true);
+            }
+        }
+
+        public bool GetResult(short token) => _core.GetResult(token);
+        public ValueTaskSourceStatus GetStatus(short token) => _core.GetStatus(token);
+        public void OnCompleted(Action<object?> continuation, object? state, short token, ValueTaskSourceOnCompletedFlags flags)
+            => _core.OnCompleted(continuation, state, token, flags);
+    }
 
     private void ReadLoop(SerialPort sp, CancellationToken ct)
     {
@@ -546,7 +1273,7 @@ public sealed class SerialGrblTransport : IGrblTransport
         _isReadLoopAlive = false;
         var channel = _writeChannel;
         _writeChannel = null;
-        CancelPendingWrites(disposing: true);
+        StopWriterAndDrainQueues(disposing: true);
         _readCts?.Cancel();
         try { _port?.Close(); } catch { }
         _port?.Dispose();
@@ -556,6 +1283,5 @@ public sealed class SerialGrblTransport : IGrblTransport
         _readThread = null;
         _readCts?.Dispose();
         _readCts = null;
-        _writeLock.Dispose();
     }
 }
