@@ -556,7 +556,7 @@ public sealed class DxfImporter
             case DxfSpline spline:
                 foreach (var cp in spline.ControlPoints) counters.RecordZ(cp.Point.Z * unitScaleMm);
                 foreach (var fp in spline.FitPoints) counters.RecordZ(fp.Z * unitScaleMm);
-                var splinePoly = TessellateSpline(spline, tolMm, remainingVertexBudget, counters);
+                var splinePoly = TessellateSpline(spline, remainingVertexBudget, counters);
                 if (splinePoly != null) list.Add(splinePoly);
                 break;
 
@@ -719,7 +719,6 @@ public sealed class DxfImporter
 
     private static Polyline2D? TessellateSpline(
         DxfSpline spline,
-        double tolMm,
         int maxVertices,
         DxfValidationCounters counters)
     {
