@@ -315,4 +315,77 @@ public class ToolpathLimitsTests
     {
         Assert.Equal(expected, ToolpathLimits.ClampSpeedMmPerMin(input));
     }
+
+    [Fact]
+    public void ToolpathGenerator_ExtremeDurationPayload_ClampsToMaxValueWithoutOverflow()
+    {
+        const string layerId = "66666666-6666-6666-6666-666666666666";
+        var points = new string[551];
+        for (int i = 0; i < points.Length; i++)
+        {
+            points[i] = (i & 1) == 0
+                ? """{"X":-100000,"Y":-100000}"""
+                : """{"X":100000,"Y":100000}""";
+        }
+
+        string json = $$"""{"SchemaVersion":1,"Layers":[{"Id":"{{layerId}}","Name":"ExtremeSlow","Mode":"Line","SpeedMmPerMin":1.0,"Passes":100,"IsVisible":true,"IsOutputEnabled":true}],"Shapes":[{"$type":"path","LayerId":"{{layerId}}","IsVisible":true,"SubPaths":[{"Points":[{{string.Join(",", points)}}],"IsClosed":false}]}]}""";
+
+        LaserDocument doc = LaserDocument.DeserializeFromJson(json);
+        ToolpathJob job = new ToolpathGenerator().Generate(doc, new MachineProfile());
+
+        Assert.Equal(TimeSpan.MaxValue, job.EstimatedDuration);
+        Assert.Contains(job.Warnings, w => w.Contains("clamped", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Theory]
+    [InlineData(0.0)]
+    [InlineData(-1.0)]
+    [InlineData(double.NegativeInfinity)]
+    [InlineData(double.NaN)]
+    public void EstimateDurationFromMinutes_ZeroNegativeOrNaN_ReturnsZeroWithoutClamping(double totalMinutes)
+    {
+        TimeSpan duration = ToolpathGenerator.EstimateDurationFromMinutes(totalMinutes, out bool wasClamped);
+
+        Assert.Equal(TimeSpan.Zero, duration);
+        Assert.False(wasClamped);
+    }
+
+    [Fact]
+    public void EstimateDurationFromMinutes_NormalDuration_MatchesTimeSpanFromMinutes()
+    {
+        TimeSpan duration = ToolpathGenerator.EstimateDurationFromMinutes(12.5, out bool wasClamped);
+
+        Assert.Equal(TimeSpan.FromMinutes(12.5 * 1.12), duration);
+        Assert.False(wasClamped);
+    }
+
+    [Fact]
+    public void EstimateDurationFromMinutes_OverflowAndBoundaryValues_NeverThrow()
+    {
+        double maxUnscaled = TimeSpan.MaxValue.TotalMinutes / 1.12;
+
+        TimeSpan infDuration = ToolpathGenerator.EstimateDurationFromMinutes(double.PositiveInfinity, out bool infClamped);
+        Assert.Equal(TimeSpan.MaxValue, infDuration);
+        Assert.True(infClamped);
+
+        TimeSpan maxDoubleDuration = ToolpathGenerator.EstimateDurationFromMinutes(double.MaxValue, out bool maxDoubleClamped);
+        Assert.Equal(TimeSpan.MaxValue, maxDoubleDuration);
+        Assert.True(maxDoubleClamped);
+
+        TimeSpan atMaxDuration = ToolpathGenerator.EstimateDurationFromMinutes(maxUnscaled, out bool atMaxClamped);
+        Assert.True(atMaxDuration > TimeSpan.Zero);
+        Assert.True(atMaxDuration <= TimeSpan.MaxValue);
+        if (atMaxDuration == TimeSpan.MaxValue)
+        {
+            Assert.True(atMaxClamped);
+        }
+
+        TimeSpan justBelowDuration = ToolpathGenerator.EstimateDurationFromMinutes(Math.BitDecrement(maxUnscaled), out _);
+        Assert.True(justBelowDuration > TimeSpan.Zero);
+        Assert.True(justBelowDuration <= TimeSpan.MaxValue);
+
+        TimeSpan justAboveDuration = ToolpathGenerator.EstimateDurationFromMinutes(Math.BitIncrement(maxUnscaled), out bool justAboveClamped);
+        Assert.Equal(TimeSpan.MaxValue, justAboveDuration);
+        Assert.True(justAboveClamped);
+    }
 }

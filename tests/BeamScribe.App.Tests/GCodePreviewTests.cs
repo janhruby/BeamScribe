@@ -96,6 +96,19 @@ public class GCodePreviewTests
     }
 
     [Fact]
+    public void ViewModel_MaxEstimatedDuration_FormatsWithoutOverflowOrTruncation()
+    {
+        var job = new ToolpathJob
+        {
+            EstimatedDuration = TimeSpan.MaxValue
+        };
+
+        var vm = new GCodePreviewViewModel(job, new MachineProfile(), Array.Empty<LaserLayer>(), Array.Empty<string>(), new FakeDialogService());
+
+        Assert.Equal("256204778h 48m 5s", vm.EstimatedTimeText);
+    }
+
+    [Fact]
     public async Task ExportGCodeCommand_WhenConfirmed_WritesLinesAndUsesExpectedDialogArgs()
     {
         string tempDir = Path.Combine(Path.GetTempPath(), $"BeamScribe_GCodePreview_{Guid.NewGuid():N}");

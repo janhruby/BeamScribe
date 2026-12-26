@@ -183,7 +183,11 @@ public sealed class ToolpathGenerator
         job.Bounds = bounds;
         job.TotalCutDistanceMm = cutDist;
         job.TotalTravelDistanceMm = travelDist;
-        job.EstimatedDuration = TimeSpan.FromMinutes(totalMinutes * 1.12); // +12% acceleration overhead
+        job.EstimatedDuration = EstimateDurationFromMinutes(totalMinutes, out bool durationClamped);
+        if (durationClamped)
+        {
+            job.Warnings.Add("Estimated duration exceeds the maximum representable range and was clamped.");
+        }
 
         if (document.OriginMode == OriginMode.AbsoluteCoords && !bounds.IsEmpty)
         {
@@ -196,6 +200,38 @@ public sealed class ToolpathGenerator
         }
 
         return job;
+    }
+
+    internal static TimeSpan EstimateDurationFromMinutes(double totalMinutes, out bool wasClamped)
+    {
+        wasClamped = false;
+        if (double.IsNaN(totalMinutes) || totalMinutes <= 0)
+        {
+            return TimeSpan.Zero;
+        }
+
+        double estimatedMinutes = totalMinutes * 1.12; // +12% acceleration overhead
+        if (!double.IsFinite(estimatedMinutes))
+        {
+            wasClamped = true;
+            return TimeSpan.MaxValue;
+        }
+
+        double estimatedTicks = estimatedMinutes * TimeSpan.TicksPerMinute;
+        if (!double.IsFinite(estimatedTicks) || estimatedTicks >= long.MaxValue)
+        {
+            wasClamped = true;
+            return TimeSpan.MaxValue;
+        }
+
+        // Guard the narrow floating-point boundary near TimeSpan.MaxValue.TotalMinutes
+        // where TimeSpan.FromMinutes' internal rounding could still overflow.
+        if (estimatedMinutes >= TimeSpan.MaxValue.TotalMinutes - 1.0)
+        {
+            return TimeSpan.FromTicks((long)estimatedTicks);
+        }
+
+        return TimeSpan.FromMinutes(estimatedMinutes);
     }
 
     private static void ValidateOpenPolylinesMoveLowerBound(
