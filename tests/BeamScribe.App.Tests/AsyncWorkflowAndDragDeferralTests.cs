@@ -335,6 +335,7 @@ public class AsyncWorkflowAndDragDeferralTests
                 Assert.False(vm.UndoRedo.CanUndo);
 
                 // 5. Lost mouse capture clears preview state and leaves shapes untouched with no undo entry
+                vm.Selection.AddRange([vm.Document.Shapes[0].Id, vm.Document.Shapes[1].Id]);
                 canvas.BeginMoveDragForTest(new Point2D(50, 40));
                 canvas.ApplyMoveDrag(new Point2D(90, 80));
                 Assert.NotNull(canvas.BuildRenderStateForTest().DragDeltaMatrix);
