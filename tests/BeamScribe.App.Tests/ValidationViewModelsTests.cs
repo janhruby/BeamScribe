@@ -121,6 +121,7 @@ public class ValidationViewModelsTests
         vm.NumX = "-";
         Assert.False(vm.HasValidationErrors);
 
+        vm.NumX = "10";
         vm.NumW = "abc";
         vm.ApplyPositionOrSize(widthEdited: true, heightEdited: false);
         Assert.True(vm.HasValidationErrors);
@@ -130,7 +131,6 @@ public class ValidationViewModelsTests
         Assert.Empty(vm.GetErrors(nameof(TransformBarViewModel.NumW)));
         Assert.Equal(string.Empty, vm.ValidationSummary);
 
-        vm.NumX = "10";
         vm.ApplyPositionOrSize(widthEdited: true, heightEdited: false);
         Assert.Equal(1, getMutated());
     }
