@@ -119,6 +119,7 @@ public sealed class LaserDocument
             throw new InvalidDataException($"Project exceeds maximum shape group nesting depth of {MaxShapeNestingDepth}.");
         }
 
+        var limits = ToolpathLimits.Default;
         foreach (var shape in shapes)
         {
             if (shape == null)
@@ -128,6 +129,17 @@ public sealed class LaserDocument
 
             switch (shape)
             {
+                case TextShape textShape:
+                    try
+                    {
+                        limits.ValidateTextShape(textShape);
+                    }
+                    catch (ToolpathLimitExceededException ex)
+                    {
+                        throw new InvalidDataException(ex.Message, ex);
+                    }
+                    break;
+
                 case GroupShape group:
                     if (group.Children == null)
                     {
