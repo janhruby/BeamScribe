@@ -3,7 +3,7 @@ set -euo pipefail
 
 REPO="${GITHUB_REPOSITORY:-janhruby/BeamScribe}"
 BRANCH="main"
-RULESET_ID="30359000"
+RULESET_ID="30589878"
 RULESET_FILE=".github/rulesets/main.json"
 WORKFLOW_FILES=".github/workflows/ci.yml,.github/workflows/format.yml"
 LIVE_RULES_FILE=""
