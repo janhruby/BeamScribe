@@ -23,8 +23,13 @@
                     <Border DockPanel.Dock="Bottom" Background="{StaticResource BgPanelBrush}" Padding="8,6">
                         <DockPanel>
                             <Button DockPanel.Dock="Left" x:Name="PlayBtn" Content="Play" Style="{StaticResource CompactButtonStyle}" Width="64" Margin="0,0,8,0" Click="OnPlayToggleClick"/>
+                            <Label DockPanel.Dock="Left" Content="Move:" Target="{Binding ElementName=ScrubMoveSlider}"
+                                   Style="{StaticResource FormFieldLabelStyle}" Margin="0,0,6,0"/>
                             <TextBlock DockPanel.Dock="Right" Text="{Binding ScrubMoveIndex}" Width="55" TextAlignment="Right"/>
-                            <Slider Minimum="0" Maximum="{Binding MaxMoveIndex}" Value="{Binding ScrubMoveIndex, Mode=TwoWay}" VerticalAlignment="Center"/>
+                            <Slider x:Name="ScrubMoveSlider" Minimum="0" Maximum="{Binding MaxMoveIndex}" Value="{Binding ScrubMoveIndex, Mode=TwoWay}"
+                                    VerticalAlignment="Center"
+                                    ToolTip="Scrub through toolpath moves."
+                                    AutomationProperties.HelpText="Move index in the generated toolpath preview."/>
                         </DockPanel>
                     </Border>
                     <skia:SKElement x:Name="PreviewCanvas" PaintSurface="OnPaintPreview"/>
