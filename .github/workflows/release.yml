@@ -16,6 +16,10 @@ on:
         default: false
         type: boolean
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
@@ -36,6 +40,14 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'Directory.Build.props', 'dotnet-tools.json') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
 
       - name: Resolve version and release metadata
         id: meta
@@ -70,8 +82,11 @@ jobs:
           Add-Content -Path $env:GITHUB_OUTPUT -Value "artifact_name=$artifactName"
           Write-Host "Packaging BeamScribe $version (tag: $tag, publish: $publish)"
 
+      - name: Restore NuGet packages
+        run: dotnet restore BeamScribe.slnx
+
       - name: Run tests
-        run: dotnet test BeamScribe.slnx -c Release -p:ContinuousIntegrationBuild=true
+        run: dotnet test BeamScribe.slnx -c Release --no-restore -p:ContinuousIntegrationBuild=true
 
       - name: Publish framework-dependent win-x64 app
         run: |
@@ -80,6 +95,7 @@ jobs:
             -f net10.0-windows10.0.19041 `
             -r win-x64 `
             --self-contained false `
+            --no-restore `
             -p:ContinuousIntegrationBuild=true `
             -p:Version=$env:VERSION `
             -p:IncludeSourceRevisionInInformationalVersion=false `
