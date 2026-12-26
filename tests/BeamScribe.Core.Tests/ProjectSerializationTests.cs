@@ -207,6 +207,85 @@ public class ProjectSerializationTests
     }
 
     [Fact]
+    public void JsonStore_LegacyJsonWithRemovedRecentFilesAndDefaultOverscanMm_LoadsCleanlyAndOmitsKeysOnSave()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeTest_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new JsonStore(tempDir);
+
+            File.WriteAllText(store.AppSettingsPath, """
+                {
+                  "LastComPort": "COM7",
+                  "GridSpacingMm": 5.0,
+                  "CheckForUpdatesOnStartup": false,
+                  "RecentFiles": ["C:\\Projects\\sample.bscribe", "D:\\Designs\\box.bscribe"]
+                }
+                """);
+
+            File.WriteAllText(store.MachineProfilesPath, """
+                [
+                  {
+                    "Name": "Legacy Machine",
+                    "WorkAreaWidthMm": 350,
+                    "WorkAreaHeightMm": 250,
+                    "DefaultOverscanMm": 4.0
+                  }
+                ]
+                """);
+
+            var settings = store.LoadSettings();
+            var profiles = store.LoadMachineProfiles();
+            var importedProfiles = JsonStore.ImportMachineProfiles(store.MachineProfilesPath);
+
+            Assert.Empty(store.LoadWarnings);
+            Assert.Empty(Directory.GetFiles(tempDir, "*.corrupt.*.bak"));
+
+            Assert.Equal("COM7", settings.LastComPort);
+            Assert.Equal(5.0, settings.GridSpacingMm);
+            Assert.False(settings.CheckForUpdatesOnStartup);
+
+            var profile = Assert.Single(profiles);
+            Assert.Equal("Legacy Machine", profile.Name);
+            Assert.Equal(350, profile.WorkAreaWidthMm);
+            Assert.Equal(250, profile.WorkAreaHeightMm);
+
+            var importedProfile = Assert.Single(importedProfiles);
+            Assert.Equal("Legacy Machine", importedProfile.Name);
+            Assert.Equal(350, importedProfile.WorkAreaWidthMm);
+
+            store.SaveSettings(settings);
+            store.SaveMachineProfiles(profiles);
+
+            string exportPath = Path.Combine(tempDir, "exported_profiles.json");
+            JsonStore.ExportMachineProfiles(exportPath, profiles);
+
+            using (var settingsDoc = JsonDocument.Parse(File.ReadAllText(store.AppSettingsPath)))
+            {
+                Assert.False(settingsDoc.RootElement.TryGetProperty("RecentFiles", out _));
+                Assert.Equal("COM7", settingsDoc.RootElement.GetProperty("LastComPort").GetString());
+            }
+
+            using (var profilesDoc = JsonDocument.Parse(File.ReadAllText(store.MachineProfilesPath)))
+            {
+                var firstProfile = profilesDoc.RootElement[0];
+                Assert.False(firstProfile.TryGetProperty("DefaultOverscanMm", out _));
+                Assert.Equal("Legacy Machine", firstProfile.GetProperty("Name").GetString());
+            }
+
+            using (var exportedDoc = JsonDocument.Parse(File.ReadAllText(exportPath)))
+            {
+                Assert.False(exportedDoc.RootElement[0].TryGetProperty("DefaultOverscanMm", out _));
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
     public void LaserDocumentAndPreset_DashedMode_RoundTripsAndLegacyJsonUsesDefaults()
     {
         var doc = LaserDocument.CreateDefault();

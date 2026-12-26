@@ -67,9 +67,6 @@ public static class MachineProfileLimits
     public static double ClampCurveToleranceMm(double value) =>
         double.IsFinite(value) ? Math.Clamp(value, MinCurveToleranceMm, MaxCurveToleranceMm) : DefaultCurveToleranceMm;
 
-    public static double ClampDefaultOverscanMm(double value) =>
-        ToolpathLimits.ClampOverscanMm(value);
-
     public static int ClampRxBufferSizeBytes(int value) =>
         Math.Clamp(value, MinRxBufferSizeBytes, MaxRxBufferSizeBytes);
 
@@ -105,7 +102,6 @@ public static class MachineProfileLimits
         profile.FramePowerPercent = ClampFramePowerPercent(profile.FramePowerPercent);
         profile.FrameSpeedMmPerMin = ClampFrameSpeedMmPerMin(profile.FrameSpeedMmPerMin);
         profile.FirePowerPercent = ClampFirePowerPercent(profile.FirePowerPercent);
-        profile.DefaultOverscanMm = ClampDefaultOverscanMm(profile.DefaultOverscanMm);
         profile.CurveToleranceMm = ClampCurveToleranceMm(profile.CurveToleranceMm);
         profile.TravelSpeedEstimateMmPerMin = ClampTravelSpeedMmPerMin(profile.TravelSpeedEstimateMmPerMin);
         profile.StreamingMode = Enum.IsDefined(profile.StreamingMode)

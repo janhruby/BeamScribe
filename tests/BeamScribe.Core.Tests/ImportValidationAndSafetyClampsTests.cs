@@ -127,8 +127,7 @@ public class ImportValidationAndSafetyClampsTests
                     "FirePowerPercent": 80,
                     "FrameSpeedMmPerMin": 1e308,
                     "TravelSpeedEstimateMmPerMin": 1e308,
-                    "CurveToleranceMm": 0.0001,
-                    "DefaultOverscanMm": 50000
+                    "CurveToleranceMm": 0.0001
                   }
                 ]
                 """);
@@ -143,7 +142,6 @@ public class ImportValidationAndSafetyClampsTests
             Assert.Equal(MachineProfileLimits.MaxFrameSpeedMmPerMin, p.FrameSpeedMmPerMin);
             Assert.Equal(MachineProfileLimits.MaxTravelSpeedMmPerMin, p.TravelSpeedEstimateMmPerMin);
             Assert.Equal(MachineProfileLimits.MinCurveToleranceMm, p.CurveToleranceMm);
-            Assert.Equal(ToolpathLimits.DefaultMaxOverscanMm, p.DefaultOverscanMm);
         }
         finally
         {
