@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using BeamScribe.Core.Editing;
 using BeamScribe.Core.Geometry;
@@ -6,8 +7,18 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace BeamScribe.App.ViewModels;
 
-public partial class TransformBarViewModel : ObservableObject
+public partial class TransformBarViewModel : ObservableValidator
 {
+    private static readonly string[] FieldOrder =
+    [
+        nameof(NumX),
+        nameof(NumY),
+        nameof(NumW),
+        nameof(NumH),
+        nameof(NumRot),
+        nameof(NumCornerRadius)
+    ];
+
     private readonly Func<LaserDocument> _getDocument;
     private readonly SelectionState _selection;
     private readonly UndoRedoManager _undoRedo;
@@ -18,13 +29,37 @@ public partial class TransformBarViewModel : ObservableObject
     [ObservableProperty] public partial bool HasSelection { get; set; }
     [ObservableProperty] public partial bool CanEditCornerRadius { get; set; }
     [ObservableProperty] public partial bool LockAspectRatio { get; set; }
-    [ObservableProperty] public partial string NumX { get; set; }
-    [ObservableProperty] public partial string NumY { get; set; }
-    [ObservableProperty] public partial string NumW { get; set; }
-    [ObservableProperty] public partial string NumH { get; set; }
-    [ObservableProperty] public partial string NumRot { get; set; }
-    [ObservableProperty] public partial string NumCornerRadius { get; set; }
+
+    [ObservableProperty]
+    [CustomValidation(typeof(TransformBarViewModel), nameof(ValidateX))]
+    public partial string NumX { get; set; }
+
+    [ObservableProperty]
+    [CustomValidation(typeof(TransformBarViewModel), nameof(ValidateY))]
+    public partial string NumY { get; set; }
+
+    [ObservableProperty]
+    [CustomValidation(typeof(TransformBarViewModel), nameof(ValidateW))]
+    public partial string NumW { get; set; }
+
+    [ObservableProperty]
+    [CustomValidation(typeof(TransformBarViewModel), nameof(ValidateH))]
+    public partial string NumH { get; set; }
+
+    [ObservableProperty]
+    [CustomValidation(typeof(TransformBarViewModel), nameof(ValidateRot))]
+    public partial string NumRot { get; set; }
+
+    [ObservableProperty]
+    [CustomValidation(typeof(TransformBarViewModel), nameof(ValidateCornerRadius))]
+    public partial string NumCornerRadius { get; set; }
+
     [ObservableProperty] public partial string SelectionStatusText { get; set; }
+    [ObservableProperty] public partial string ValidationSummary { get; set; }
+
+    public bool HasValidationErrors => HasErrors;
+
+    public event EventHandler<string>? ValidationAnnouncementRequested;
 
     public Array AnchorPoints => Enum.GetValues<AnchorPoint>();
 
@@ -48,15 +83,27 @@ public partial class TransformBarViewModel : ObservableObject
         NumRot = "0.0";
         NumCornerRadius = "0.00";
         SelectionStatusText = "No selection";
+        ValidationSummary = string.Empty;
+
+        ErrorsChanged += (_, _) => UpdateValidationSummary();
     }
 
     partial void OnTransformAnchorChanged(AnchorPoint value) => SyncFromSelection();
+
+    partial void OnNumXChanged(string value) => RevalidateIfInvalid(value, nameof(NumX));
+    partial void OnNumYChanged(string value) => RevalidateIfInvalid(value, nameof(NumY));
+    partial void OnNumWChanged(string value) => RevalidateIfInvalid(value, nameof(NumW));
+    partial void OnNumHChanged(string value) => RevalidateIfInvalid(value, nameof(NumH));
+    partial void OnNumRotChanged(string value) => RevalidateIfInvalid(value, nameof(NumRot));
+    partial void OnNumCornerRadiusChanged(string value) => RevalidateIfInvalid(value, nameof(NumCornerRadius));
 
     public void SyncFromSelection()
     {
         var doc = _getDocument();
         var selected = _selection.GetSelectedShapes(doc);
         HasSelection = selected.Count > 0;
+
+        ClearErrors();
 
         if (selected.Count == 0)
         {
@@ -68,33 +115,95 @@ public partial class TransformBarViewModel : ObservableObject
         var bounds = _selection.GetSelectionBounds(doc);
         var anchorPt = bounds.GetAnchorPoint(TransformAnchor);
         _suppressSync = true;
-        NumX = anchorPt.X.ToString("0.00", CultureInfo.InvariantCulture);
-        NumY = anchorPt.Y.ToString("0.00", CultureInfo.InvariantCulture);
-        NumW = bounds.Width.ToString("0.00", CultureInfo.InvariantCulture);
-        NumH = bounds.Height.ToString("0.00", CultureInfo.InvariantCulture);
-
-        if (selected.Count == 1)
+        try
         {
-            NumRot = selected[0].Transform.GetRotationDegrees().ToString("0.0", CultureInfo.InvariantCulture);
-            if (selected[0] is RectangleShape rect)
+            NumX = anchorPt.X.ToString("0.00", CultureInfo.InvariantCulture);
+            NumY = anchorPt.Y.ToString("0.00", CultureInfo.InvariantCulture);
+            NumW = bounds.Width.ToString("0.00", CultureInfo.InvariantCulture);
+            NumH = bounds.Height.ToString("0.00", CultureInfo.InvariantCulture);
+
+            if (selected.Count == 1)
             {
-                CanEditCornerRadius = true;
-                NumCornerRadius = rect.CornerRadius.ToString("0.00", CultureInfo.InvariantCulture);
+                NumRot = selected[0].Transform.GetRotationDegrees().ToString("0.0", CultureInfo.InvariantCulture);
+                if (selected[0] is RectangleShape rect)
+                {
+                    CanEditCornerRadius = true;
+                    NumCornerRadius = rect.CornerRadius.ToString("0.00", CultureInfo.InvariantCulture);
+                }
+                else
+                {
+                    CanEditCornerRadius = false;
+                    NumCornerRadius = "0.00";
+                }
+                SelectionStatusText = string.Format(CultureInfo.InvariantCulture, "{0} ({1:0.0} × {2:0.0} mm)", selected[0].Name, bounds.Width, bounds.Height);
             }
             else
             {
                 CanEditCornerRadius = false;
-                NumCornerRadius = "0.00";
+                NumRot = "0.0";
+                SelectionStatusText = string.Format(CultureInfo.InvariantCulture, "{0} items ({1:0.0} × {2:0.0} mm)", selected.Count, bounds.Width, bounds.Height);
             }
-            SelectionStatusText = string.Format(CultureInfo.InvariantCulture, "{0} ({1:0.0} × {2:0.0} mm)", selected[0].Name, bounds.Width, bounds.Height);
         }
-        else
+        finally
         {
-            CanEditCornerRadius = false;
-            NumRot = "0.0";
-            SelectionStatusText = string.Format(CultureInfo.InvariantCulture, "{0} items ({1:0.0} × {2:0.0} mm)", selected.Count, bounds.Width, bounds.Height);
+            _suppressSync = false;
         }
-        _suppressSync = false;
+    }
+
+    public void CancelEdit(string? propertyName = null)
+    {
+        if (string.IsNullOrEmpty(propertyName))
+        {
+            SyncFromSelection();
+            return;
+        }
+
+        var doc = _getDocument();
+        var selected = _selection.GetSelectedShapes(doc);
+        _suppressSync = true;
+        try
+        {
+            if (selected.Count == 0)
+            {
+                RestoreFieldToDefault(propertyName);
+            }
+            else
+            {
+                var bounds = _selection.GetSelectionBounds(doc);
+                var anchorPt = bounds.GetAnchorPoint(TransformAnchor);
+                switch (propertyName)
+                {
+                    case nameof(NumX):
+                        NumX = anchorPt.X.ToString("0.00", CultureInfo.InvariantCulture);
+                        break;
+                    case nameof(NumY):
+                        NumY = anchorPt.Y.ToString("0.00", CultureInfo.InvariantCulture);
+                        break;
+                    case nameof(NumW):
+                        NumW = bounds.Width.ToString("0.00", CultureInfo.InvariantCulture);
+                        break;
+                    case nameof(NumH):
+                        NumH = bounds.Height.ToString("0.00", CultureInfo.InvariantCulture);
+                        break;
+                    case nameof(NumRot):
+                        NumRot = selected.Count == 1
+                            ? selected[0].Transform.GetRotationDegrees().ToString("0.0", CultureInfo.InvariantCulture)
+                            : "0.0";
+                        break;
+                    case nameof(NumCornerRadius):
+                        NumCornerRadius = selected.Count == 1 && selected[0] is RectangleShape rect
+                            ? rect.CornerRadius.ToString("0.00", CultureInfo.InvariantCulture)
+                            : "0.00";
+                        break;
+                }
+            }
+        }
+        finally
+        {
+            _suppressSync = false;
+        }
+
+        ClearErrors(propertyName);
     }
 
     public void ApplyPositionOrSize(bool widthEdited, bool heightEdited)
@@ -103,17 +212,23 @@ public partial class TransformBarViewModel : ObservableObject
         var doc = _getDocument();
         if (_selection.SelectedIds.Count == 0) return;
 
-        if (!TryParseNumber(NumX, out double targetX) ||
-            !TryParseNumber(NumY, out double targetY) ||
-            !TryParseNumber(NumW, out double targetW) ||
-            !TryParseNumber(NumH, out double targetH))
+        ValidateProperty(NumX, nameof(NumX));
+        ValidateProperty(NumY, nameof(NumY));
+        ValidateProperty(NumW, nameof(NumW));
+        ValidateProperty(NumH, nameof(NumH));
+
+        if (HasPropertyError(nameof(NumX)) ||
+            HasPropertyError(nameof(NumY)) ||
+            HasPropertyError(nameof(NumW)) ||
+            HasPropertyError(nameof(NumH)) ||
+            !ValidationParsing.TryParseFiniteDouble(NumX, out double targetX) ||
+            !ValidationParsing.TryParseFiniteDouble(NumY, out double targetY) ||
+            !ValidationParsing.TryParseFiniteDouble(NumW, out double targetW) ||
+            !ValidationParsing.TryParseFiniteDouble(NumH, out double targetH))
         {
-            SyncFromSelection();
+            AnnounceErrors();
             return;
         }
-
-        targetW = Math.Max(0.1, targetW);
-        targetH = Math.Max(0.1, targetH);
 
         var curBounds = _selection.GetSelectionBounds(doc);
         if (LockAspectRatio && curBounds.Width > 0.01 && curBounds.Height > 0.01)
@@ -132,9 +247,12 @@ public partial class TransformBarViewModel : ObservableObject
     public void ApplyRotation()
     {
         if (_suppressSync) return;
-        if (!TryParseNumber(NumRot, out double targetDeg))
+        if (_selection.SelectedIds.Count == 0) return;
+
+        ValidateProperty(NumRot, nameof(NumRot));
+        if (HasPropertyError(nameof(NumRot)) || !ValidationParsing.TryParseFiniteDouble(NumRot, out double targetDeg))
         {
-            SyncFromSelection();
+            AnnounceErrors();
             return;
         }
 
@@ -147,9 +265,12 @@ public partial class TransformBarViewModel : ObservableObject
     public void ApplyCornerRadius()
     {
         if (_suppressSync) return;
-        if (!TryParseNumber(NumCornerRadius, out double radius))
+        if (!CanEditCornerRadius || _selection.SelectedIds.Count == 0) return;
+
+        ValidateProperty(NumCornerRadius, nameof(NumCornerRadius));
+        if (HasPropertyError(nameof(NumCornerRadius)) || !ValidationParsing.TryParseFiniteDouble(NumCornerRadius, out double radius))
         {
-            SyncFromSelection();
+            AnnounceErrors();
             return;
         }
 
@@ -159,10 +280,84 @@ public partial class TransformBarViewModel : ObservableObject
         }
     }
 
-    private static bool TryParseNumber(string raw, out double value)
+    public static ValidationResult? ValidateX(string? value, ValidationContext context) =>
+        ValidationParsing.TryParseFiniteDouble(value, out _)
+            ? ValidationResult.Success
+            : new ValidationResult("X must be a valid number (mm).");
+
+    public static ValidationResult? ValidateY(string? value, ValidationContext context) =>
+        ValidationParsing.TryParseFiniteDouble(value, out _)
+            ? ValidationResult.Success
+            : new ValidationResult("Y must be a valid number (mm).");
+
+    public static ValidationResult? ValidateW(string? value, ValidationContext context) =>
+        ValidationParsing.TryParseFiniteDouble(value, out double w) && w >= 0.1
+            ? ValidationResult.Success
+            : new ValidationResult("W must be a number of at least 0.1 mm.");
+
+    public static ValidationResult? ValidateH(string? value, ValidationContext context) =>
+        ValidationParsing.TryParseFiniteDouble(value, out double h) && h >= 0.1
+            ? ValidationResult.Success
+            : new ValidationResult("H must be a number of at least 0.1 mm.");
+
+    public static ValidationResult? ValidateRot(string? value, ValidationContext context) =>
+        ValidationParsing.TryParseFiniteDouble(value, out _)
+            ? ValidationResult.Success
+            : new ValidationResult("Rot must be a valid angle in degrees.");
+
+    public static ValidationResult? ValidateCornerRadius(string? value, ValidationContext context) =>
+        ValidationParsing.TryParseFiniteDouble(value, out double r) && r >= 0
+            ? ValidationResult.Success
+            : new ValidationResult("R (corner radius) must be a number of at least 0 mm.");
+
+    private void RevalidateIfInvalid(string value, string propertyName)
     {
-        if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out value))
-            return true;
-        return double.TryParse(raw?.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+        if (_suppressSync) return;
+        if (HasPropertyError(propertyName))
+        {
+            ValidateProperty(value, propertyName);
+        }
+    }
+
+    private bool HasPropertyError(string propertyName) =>
+        GetErrors(propertyName).Any();
+
+    private void RestoreFieldToDefault(string propertyName)
+    {
+        switch (propertyName)
+        {
+            case nameof(NumX): NumX = "0.00"; break;
+            case nameof(NumY): NumY = "0.00"; break;
+            case nameof(NumW): NumW = "0.00"; break;
+            case nameof(NumH): NumH = "0.00"; break;
+            case nameof(NumRot): NumRot = "0.0"; break;
+            case nameof(NumCornerRadius): NumCornerRadius = "0.00"; break;
+        }
+    }
+
+    private void UpdateValidationSummary()
+    {
+        var messages = new List<string>();
+        foreach (string field in FieldOrder)
+        {
+            foreach (var error in GetErrors(field))
+            {
+                if (!string.IsNullOrWhiteSpace(error.ErrorMessage))
+                {
+                    messages.Add(error.ErrorMessage);
+                }
+            }
+        }
+
+        ValidationSummary = string.Join(" ", messages);
+        OnPropertyChanged(nameof(HasValidationErrors));
+    }
+
+    private void AnnounceErrors()
+    {
+        if (!string.IsNullOrEmpty(ValidationSummary))
+        {
+            ValidationAnnouncementRequested?.Invoke(this, ValidationSummary);
+        }
     }
 }

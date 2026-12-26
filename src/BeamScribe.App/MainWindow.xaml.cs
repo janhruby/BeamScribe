@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using BeamScribe.App.Controls;
+using BeamScribe.App.Services;
 using BeamScribe.App.ViewModels;
 using BeamScribe.Core.Models;
 
@@ -22,6 +23,7 @@ public partial class MainWindow : Window
         ViewModel.AttachCanvas(CanvasControl);
         CanvasControl.ShapeContextMenuRequested += OnCanvasShapeContextMenuRequested;
         ViewModel.Machine.ConsoleLines.CollectionChanged += OnConsoleLinesChanged;
+        ViewModel.TransformBar.ValidationAnnouncementRequested += OnTransformValidationAnnouncementRequested;
         Loaded += OnWindowLoaded;
         StateChanged += OnWindowStateChanged;
         Closed += (_, _) => ViewModel.Dispose();
@@ -66,9 +68,22 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnTransformValidationAnnouncementRequested(object? sender, string message)
+        => LiveRegionHelper.Announce(TransformValidationSummaryText);
+
     private void OnPositionBoxKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter) ViewModel.TransformBar.ApplyPositionOrSize(false, false);
+        if (e.Key == Key.Enter)
+        {
+            ViewModel.TransformBar.ApplyPositionOrSize(false, false);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            string prop = ReferenceEquals(sender, NumYBox) ? nameof(TransformBarViewModel.NumY) : nameof(TransformBarViewModel.NumX);
+            CancelTransformBoxEdit(sender as TextBox, prop);
+            e.Handled = true;
+        }
     }
 
     private void OnPositionBoxLostFocus(object sender, RoutedEventArgs e)
@@ -76,7 +91,16 @@ public partial class MainWindow : Window
 
     private void OnWidthBoxKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter) ViewModel.TransformBar.ApplyPositionOrSize(true, false);
+        if (e.Key == Key.Enter)
+        {
+            ViewModel.TransformBar.ApplyPositionOrSize(true, false);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            CancelTransformBoxEdit(sender as TextBox, nameof(TransformBarViewModel.NumW));
+            e.Handled = true;
+        }
     }
 
     private void OnWidthBoxLostFocus(object sender, RoutedEventArgs e)
@@ -84,7 +108,16 @@ public partial class MainWindow : Window
 
     private void OnHeightBoxKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter) ViewModel.TransformBar.ApplyPositionOrSize(false, true);
+        if (e.Key == Key.Enter)
+        {
+            ViewModel.TransformBar.ApplyPositionOrSize(false, true);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            CancelTransformBoxEdit(sender as TextBox, nameof(TransformBarViewModel.NumH));
+            e.Handled = true;
+        }
     }
 
     private void OnHeightBoxLostFocus(object sender, RoutedEventArgs e)
@@ -92,7 +125,16 @@ public partial class MainWindow : Window
 
     private void OnRotBoxKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter) ViewModel.TransformBar.ApplyRotation();
+        if (e.Key == Key.Enter)
+        {
+            ViewModel.TransformBar.ApplyRotation();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            CancelTransformBoxEdit(sender as TextBox, nameof(TransformBarViewModel.NumRot));
+            e.Handled = true;
+        }
     }
 
     private void OnRotBoxLostFocus(object sender, RoutedEventArgs e)
@@ -100,11 +142,26 @@ public partial class MainWindow : Window
 
     private void OnCornerBoxKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter) ViewModel.TransformBar.ApplyCornerRadius();
+        if (e.Key == Key.Enter)
+        {
+            ViewModel.TransformBar.ApplyCornerRadius();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            CancelTransformBoxEdit(sender as TextBox, nameof(TransformBarViewModel.NumCornerRadius));
+            e.Handled = true;
+        }
     }
 
     private void OnCornerBoxLostFocus(object sender, RoutedEventArgs e)
         => ViewModel.TransformBar.ApplyCornerRadius();
+
+    private void CancelTransformBoxEdit(TextBox? textBox, string propertyName)
+    {
+        ViewModel.TransformBar.CancelEdit(propertyName);
+        textBox?.SelectAll();
+    }
 
     private void OnLayerControlGotFocus(object sender, RoutedEventArgs e)
         => ViewModel.Layers.BeginLayerEditCheckpoint();

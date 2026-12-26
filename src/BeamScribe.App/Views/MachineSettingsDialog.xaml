@@ -3,9 +3,12 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Machine Profiles &amp; GRBL Settings"
         Icon="/Assets/BeamScribe.ico"
-        Width="780" Height="640"
+        Width="800" Height="660"
         MinWidth="680" MinHeight="500"
         WindowStartupLocation="CenterOwner">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+    </Window.Resources>
     <Grid Margin="12">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="230"/>
@@ -50,8 +53,9 @@
 
             <Border Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderBrushDark}" BorderThickness="1" CornerRadius="4" Padding="12">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <Grid DataContext="{Binding SelectedProfile}">
+                    <Grid DataContext="{Binding SelectedProfileEditor}">
                         <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
@@ -82,87 +86,157 @@
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
 
-                        <TextBlock Grid.Row="0" Grid.Column="0" Text="Profile Name:" Margin="0,0,8,6"/>
-                        <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,0,6"/>
+                        <Border Grid.Row="0" Grid.ColumnSpan="2"
+                                Style="{StaticResource ErrorSummaryBannerStyle}"
+                                Visibility="{Binding HasValidationErrors, Converter={StaticResource BoolToVis}}">
+                            <StackPanel Orientation="Horizontal">
+                                <Border Width="14" Height="14" CornerRadius="7" Background="{StaticResource DangerBrush}" Margin="0,1,8,0" VerticalAlignment="Top">
+                                    <TextBlock Text="!" Foreground="White" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock x:Name="ErrorSummaryText"
+                                           Text="{Binding ValidationSummary}"
+                                           Foreground="{StaticResource DangerTextBrush}"
+                                           FontSize="12"
+                                           TextWrapping="Wrap"
+                                           AutomationProperties.LiveSetting="Assertive"
+                                           AutomationProperties.Name="Machine profile validation error summary"/>
+                            </StackPanel>
+                        </Border>
 
-                        <TextBlock Grid.Row="1" Grid.Column="0" Text="Work Area Width (mm):" Margin="0,0,8,6"/>
-                        <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding WorkAreaWidthMm, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,0,6"/>
-
-                        <TextBlock Grid.Row="2" Grid.Column="0" Text="Work Area Height (mm):" Margin="0,0,8,6"/>
-                        <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding WorkAreaHeightMm, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,0,6"/>
-
-                        <TextBlock Grid.Row="3" Grid.Column="0" Text="Baud Rate:" Margin="0,0,8,6"/>
-                        <ComboBox Grid.Row="3" Grid.Column="1" SelectedItem="{Binding BaudRate}" Style="{StaticResource CompactComboBoxStyle}"
-                                  ItemsSource="{Binding DataContext.BaudRates, RelativeSource={RelativeSource AncestorType=Window}}" Margin="0,0,0,6"/>
-
-                        <TextBlock Grid.Row="4" Grid.Column="0" Text="Max Spindle S ($30):" Margin="0,0,8,6"/>
-                        <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding MaxSValue, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,0,6"/>
-
-                        <TextBlock Grid.Row="5" Grid.Column="0" Text="Laser Command Mode:" Margin="0,0,8,6"/>
-                        <ComboBox Grid.Row="5" Grid.Column="1" SelectedItem="{Binding LaserCommandMode}" Style="{StaticResource CompactComboBoxStyle}"
-                                  ItemsSource="{Binding DataContext.LaserModes, RelativeSource={RelativeSource AncestorType=Window}}" Margin="0,0,0,6"/>
-
-                        <TextBlock Grid.Row="6" Grid.Column="0" Text="Default Origin Mode:" Margin="0,0,8,6"/>
-                        <ComboBox Grid.Row="6" Grid.Column="1" SelectedItem="{Binding DefaultOriginMode}" Style="{StaticResource CompactComboBoxStyle}"
-                                  ItemsSource="{Binding DataContext.OriginModes, RelativeSource={RelativeSource AncestorType=Window}}" Margin="0,0,0,6"/>
-
-                        <CheckBox Grid.Row="7" Grid.Column="1" Content="Machine has limit switches / homing ($H)" IsChecked="{Binding HasHoming}" Margin="0,0,0,6"/>
-                        <CheckBox Grid.Row="8" Grid.Column="1" Content="Home machine ($H) before starting job" IsChecked="{Binding HomeBeforeStart}" Margin="0,0,0,6"
-                                  ToolTip="Runs $H and waits for homing to complete before cutting starts (requires limit switches/homing enabled above)."/>
-                        <CheckBox Grid.Row="9" Grid.Column="1" Content="Return to origin when job finishes" IsChecked="{Binding ReturnToOriginOnFinish}" Margin="0,0,0,6"/>
-
-                        <TextBlock Grid.Row="10" Grid.Column="0" Text="Frame Power (%) / Speed:" Margin="0,0,8,6"/>
-                        <StackPanel Grid.Row="10" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,6">
-                            <TextBox Text="{Binding FramePowerPercent, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Width="75"/>
-                            <TextBlock Text="%   Speed:" Margin="6,0,6,0"/>
-                            <TextBox Text="{Binding FrameSpeedMmPerMin, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Width="85"/>
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="Profile Name:" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,0,0,4">
+                            <TextBox x:Name="NameInput" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                     AutomationProperties.Name="Profile Name"
+                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="Name"/>
+                            <TextBlock Text="{Binding NameError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
-                        <TextBlock Grid.Row="11" Grid.Column="0" Text="Fire Focus Power (%):" Margin="0,0,8,6"/>
-                        <TextBox Grid.Row="11" Grid.Column="1" Text="{Binding FirePowerPercent, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,0,6"/>
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="Work Area Width (mm):" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="2" Grid.Column="1" Margin="0,0,0,4">
+                            <TextBox x:Name="WorkAreaWidthInput" Text="{Binding WorkAreaWidthText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                     AutomationProperties.Name="Work Area Width (mm)"
+                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="WorkAreaWidthText"/>
+                            <TextBlock Text="{Binding WorkAreaWidthError}" Style="{StaticResource FieldErrorTextStyle}"/>
+                        </StackPanel>
 
-                        <TextBlock Grid.Row="12" Grid.Column="0" Text="Curve Tolerance (mm):" Margin="0,0,8,6"/>
-                        <TextBox Grid.Row="12" Grid.Column="1" Text="{Binding CurveToleranceMm, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,0,6"/>
+                        <TextBlock Grid.Row="3" Grid.Column="0" Text="Work Area Height (mm):" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="3" Grid.Column="1" Margin="0,0,0,4">
+                            <TextBox x:Name="WorkAreaHeightInput" Text="{Binding WorkAreaHeightText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                     AutomationProperties.Name="Work Area Height (mm)"
+                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="WorkAreaHeightText"/>
+                            <TextBlock Text="{Binding WorkAreaHeightError}" Style="{StaticResource FieldErrorTextStyle}"/>
+                        </StackPanel>
 
-                        <Border Grid.Row="13" Grid.ColumnSpan="2" Height="1" Background="{StaticResource BorderBrushDark}" Margin="0,6,0,8"/>
-                        <TextBlock Grid.Row="14" Grid.ColumnSpan="2" Text="GRBL Communication &amp; G-Code"
+                        <TextBlock Grid.Row="4" Grid.Column="0" Text="Baud Rate:" Margin="0,0,8,6"/>
+                        <ComboBox Grid.Row="4" Grid.Column="1" SelectedItem="{Binding BaudRate}" Style="{StaticResource CompactComboBoxStyle}"
+                                  ItemsSource="{Binding DataContext.BaudRates, RelativeSource={RelativeSource AncestorType=Window}}" Margin="0,0,0,6"/>
+
+                        <TextBlock Grid.Row="5" Grid.Column="0" Text="Max Spindle S ($30):" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="5" Grid.Column="1" Margin="0,0,0,4">
+                            <TextBox x:Name="MaxSValueInput" Text="{Binding MaxSValueText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                     AutomationProperties.Name="Max Spindle S ($30)"
+                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="MaxSValueText"/>
+                            <TextBlock Text="{Binding MaxSValueError}" Style="{StaticResource FieldErrorTextStyle}"/>
+                        </StackPanel>
+
+                        <TextBlock Grid.Row="6" Grid.Column="0" Text="Laser Command Mode:" Margin="0,0,8,6"/>
+                        <ComboBox Grid.Row="6" Grid.Column="1" SelectedItem="{Binding LaserCommandMode}" Style="{StaticResource CompactComboBoxStyle}"
+                                  ItemsSource="{Binding DataContext.LaserModes, RelativeSource={RelativeSource AncestorType=Window}}" Margin="0,0,0,6"/>
+
+                        <TextBlock Grid.Row="7" Grid.Column="0" Text="Default Origin Mode:" Margin="0,0,8,6"/>
+                        <ComboBox Grid.Row="7" Grid.Column="1" SelectedItem="{Binding DefaultOriginMode}" Style="{StaticResource CompactComboBoxStyle}"
+                                  ItemsSource="{Binding DataContext.OriginModes, RelativeSource={RelativeSource AncestorType=Window}}" Margin="0,0,0,6"/>
+
+                        <CheckBox Grid.Row="8" Grid.Column="1" Content="Machine has limit switches / homing ($H)" IsChecked="{Binding HasHoming}" Margin="0,0,0,6"/>
+                        <CheckBox Grid.Row="9" Grid.Column="1" Content="Home machine ($H) before starting job" IsChecked="{Binding HomeBeforeStart}" Margin="0,0,0,6"
+                                  ToolTip="Runs $H and waits for homing to complete before cutting starts (requires limit switches/homing enabled above)."/>
+                        <CheckBox Grid.Row="10" Grid.Column="1" Content="Return to origin when job finishes" IsChecked="{Binding ReturnToOriginOnFinish}" Margin="0,0,0,6"/>
+
+                        <TextBlock Grid.Row="11" Grid.Column="0" Text="Frame Power (%) / Speed:" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="11" Grid.Column="1" Margin="0,0,0,4">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBox x:Name="FramePowerInput" Text="{Binding FramePowerPercentText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                         AutomationProperties.Name="Frame Power (%)"
+                                         Style="{StaticResource CompactTextBoxStyle}" Width="75" LostFocus="OnFieldLostFocus" Tag="FramePowerPercentText"/>
+                                <TextBlock Text="%   Speed:" Margin="6,0,6,0"/>
+                                <TextBox x:Name="FrameSpeedInput" Text="{Binding FrameSpeedMmPerMinText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                         AutomationProperties.Name="Frame Speed (mm/min)"
+                                         Style="{StaticResource CompactTextBoxStyle}" Width="85" LostFocus="OnFieldLostFocus" Tag="FrameSpeedMmPerMinText"/>
+                            </StackPanel>
+                            <TextBlock Text="{Binding FramePowerError}" Style="{StaticResource FieldErrorTextStyle}"/>
+                            <TextBlock Text="{Binding FrameSpeedError}" Style="{StaticResource FieldErrorTextStyle}"/>
+                        </StackPanel>
+
+                        <TextBlock Grid.Row="12" Grid.Column="0" Text="Fire Focus Power (%):" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="12" Grid.Column="1" Margin="0,0,0,4">
+                            <TextBox x:Name="FirePowerInput" Text="{Binding FirePowerPercentText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                     AutomationProperties.Name="Fire Focus Power (%)"
+                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="FirePowerPercentText"/>
+                            <TextBlock Text="{Binding FirePowerError}" Style="{StaticResource FieldErrorTextStyle}"/>
+                        </StackPanel>
+
+                        <TextBlock Grid.Row="13" Grid.Column="0" Text="Curve Tolerance (mm):" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="13" Grid.Column="1" Margin="0,0,0,4">
+                            <TextBox x:Name="CurveToleranceInput" Text="{Binding CurveToleranceMmText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                     AutomationProperties.Name="Curve Tolerance (mm)"
+                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="CurveToleranceMmText"/>
+                            <TextBlock Text="{Binding CurveToleranceError}" Style="{StaticResource FieldErrorTextStyle}"/>
+                        </StackPanel>
+
+                        <Border Grid.Row="14" Grid.ColumnSpan="2" Height="1" Background="{StaticResource BorderBrushDark}" Margin="0,6,0,8"/>
+                        <TextBlock Grid.Row="15" Grid.ColumnSpan="2" Text="GRBL Communication &amp; G-Code"
                                    Foreground="{StaticResource TextMutedBrush}" FontWeight="SemiBold" Margin="0,0,0,8"/>
 
-                        <CheckBox Grid.Row="15" Grid.Column="1" Content="Auto-connect to machine on startup" IsChecked="{Binding AutoConnectOnStartup}" Margin="0,0,0,6"
+                        <CheckBox Grid.Row="16" Grid.Column="1" Content="Auto-connect to machine on startup" IsChecked="{Binding AutoConnectOnStartup}" Margin="0,0,0,6"
                                   ToolTip="Automatically connects to the last used COM port (or the only available COM port) when BeamScribe starts."/>
 
-                        <TextBlock Grid.Row="16" Grid.Column="0" Text="Streaming Mode:" Margin="0,0,8,6"/>
-                        <ComboBox Grid.Row="16" Grid.Column="1" SelectedItem="{Binding StreamingMode}" Style="{StaticResource CompactComboBoxStyle}"
+                        <TextBlock Grid.Row="17" Grid.Column="0" Text="Streaming Mode:" Margin="0,0,8,6"/>
+                        <ComboBox Grid.Row="17" Grid.Column="1" SelectedItem="{Binding StreamingMode}" Style="{StaticResource CompactComboBoxStyle}"
                                   ItemsSource="{Binding DataContext.StreamingModes, RelativeSource={RelativeSource AncestorType=Window}}" Margin="0,0,0,6"
                                   ToolTip="Synchronous waits for 'ok' after each line (safest, prevents RX buffer overflow). Buffered pipelines lines up to RX Buffer Size."/>
 
-                        <TextBlock Grid.Row="17" Grid.Column="0" Text="RX Buffer Size (bytes):" Margin="0,0,8,6"/>
-                        <TextBox Grid.Row="17" Grid.Column="1" Text="{Binding RxBufferSizeBytes, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,0,6"
-                                 ToolTip="Max in-flight serial bytes in Buffered mode (32-127). 64 is safest for USB-CDC / clone GRBL boards."/>
+                        <TextBlock Grid.Row="18" Grid.Column="0" Text="RX Buffer Size (bytes):" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="18" Grid.Column="1" Margin="0,0,0,4">
+                            <TextBox x:Name="RxBufferSizeInput" Text="{Binding RxBufferSizeBytesText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                     AutomationProperties.Name="RX Buffer Size (bytes)"
+                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="RxBufferSizeBytesText"
+                                     ToolTip="Max in-flight serial bytes in Buffered mode (32-127). 64 is safest for USB-CDC / clone GRBL boards."/>
+                            <TextBlock Text="{Binding RxBufferSizeError}" Style="{StaticResource FieldErrorTextStyle}"/>
+                        </StackPanel>
 
-                        <TextBlock Grid.Row="18" Grid.Column="0" Text="Status Poll Interval (ms):" Margin="0,0,8,6"/>
-                        <TextBox Grid.Row="18" Grid.Column="1" Text="{Binding StatusPollIntervalMs, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,0,6"
-                                 ToolTip="Interval for '?' status queries in milliseconds (100-5000, or 0 to disable)."/>
+                        <TextBlock Grid.Row="19" Grid.Column="0" Text="Status Poll Interval (ms):" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="19" Grid.Column="1" Margin="0,0,0,4">
+                            <TextBox x:Name="StatusPollIntervalInput" Text="{Binding StatusPollIntervalMsText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                     AutomationProperties.Name="Status Poll Interval (ms)"
+                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="StatusPollIntervalMsText"
+                                     ToolTip="Interval for '?' status queries in milliseconds (100-5000, or 0 to disable)."/>
+                            <TextBlock Text="{Binding StatusPollIntervalError}" Style="{StaticResource FieldErrorTextStyle}"/>
+                        </StackPanel>
 
-                        <TextBlock Grid.Row="19" Grid.Column="0" Text="Command ACK Timeout (s):" Margin="0,0,8,6"/>
-                        <TextBox Grid.Row="19" Grid.Column="1" Text="{Binding CommandAckTimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,0,6"
-                                 ToolTip="Seconds to wait for GRBL 'ok' before aborting (5-600, or 0 to disable; paused during Feed Hold)."/>
+                        <TextBlock Grid.Row="20" Grid.Column="0" Text="Command ACK Timeout (s):" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="20" Grid.Column="1" Margin="0,0,0,4">
+                            <TextBox x:Name="CommandAckTimeoutInput" Text="{Binding CommandAckTimeoutSecondsText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                     AutomationProperties.Name="Command ACK Timeout (s)"
+                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="CommandAckTimeoutSecondsText"
+                                     ToolTip="Seconds to wait for GRBL 'ok' before aborting (5-600, or 0 to disable; paused during Feed Hold)."/>
+                            <TextBlock Text="{Binding CommandAckTimeoutError}" Style="{StaticResource FieldErrorTextStyle}"/>
+                        </StackPanel>
 
-                        <CheckBox Grid.Row="20" Grid.Column="1" Content="Poll status (?) during active job" IsChecked="{Binding PollStatusDuringJob}" Margin="0,0,0,6"
+                        <CheckBox Grid.Row="21" Grid.Column="1" Content="Poll status (?) during active job" IsChecked="{Binding PollStatusDuringJob}" Margin="0,0,0,6"
                                   ToolTip="Uncheck if your controller drops '?' polls or echoes extra bytes while streaming."/>
 
-                        <TextBlock Grid.Row="21" Grid.Column="0" Text="Serial Control Lines:" Margin="0,0,8,6"/>
-                        <StackPanel Grid.Row="21" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,6">
+                        <TextBlock Grid.Row="22" Grid.Column="0" Text="Serial Control Lines:" Margin="0,0,8,6"/>
+                        <StackPanel Grid.Row="22" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,6">
                             <CheckBox Content="Enable DTR" IsChecked="{Binding DtrEnable}" Margin="0,0,16,0"
                                       ToolTip="Takes effect on next serial connect."/>
                             <CheckBox Content="Enable RTS" IsChecked="{Binding RtsEnable}"
                                       ToolTip="Takes effect on next serial connect."/>
                         </StackPanel>
 
-                        <CheckBox Grid.Row="22" Grid.Column="1" Content="Use CRLF (\r\n) line endings" IsChecked="{Binding UseCrLfLineEndings}" Margin="0,0,0,6"
+                        <CheckBox Grid.Row="23" Grid.Column="1" Content="Use CRLF (\r\n) line endings" IsChecked="{Binding UseCrLfLineEndings}" Margin="0,0,0,6"
                                   ToolTip="Some serial bridges or firmwares expect CR+LF instead of LF. Takes effect on next connect."/>
 
-                        <CheckBox Grid.Row="23" Grid.Column="1" Content="Compact modal G-code (2 decimals, omit repeated G1)" IsChecked="{Binding UseCompactGCode}" Margin="0,0,0,0"
+                        <CheckBox Grid.Row="24" Grid.Column="1" Content="Compact modal G-code (2 decimals, omit repeated G1)" IsChecked="{Binding UseCompactGCode}" Margin="0,0,0,0"
                                   ToolTip="Produces shorter lines matching LightBurn/LaserGRBL style (recommended)."/>
                     </Grid>
                 </ScrollViewer>

@@ -1,39 +1,65 @@
-using System.Globalization;
 using System.Windows;
+using System.Windows.Controls;
+using BeamScribe.App.Services;
+using BeamScribe.App.ViewModels;
 
 namespace BeamScribe.App.Views;
 
 public partial class GridArrayDialog : Window
 {
-    public int Columns { get; private set; } = 3;
-    public int Rows { get; private set; } = 2;
-    public double XGapMm { get; private set; } = 5.0;
-    public double YGapMm { get; private set; } = 5.0;
+    public GridArrayDialogViewModel ViewModel { get; }
+
+    public int Columns => ViewModel.Columns;
+    public int Rows => ViewModel.Rows;
+    public double XGapMm => ViewModel.XGapMm;
+    public double YGapMm => ViewModel.YGapMm;
 
     public GridArrayDialog()
     {
         InitializeComponent();
+        ViewModel = new GridArrayDialogViewModel();
+        DataContext = ViewModel;
     }
+
+    private void OnColsLostFocus(object sender, RoutedEventArgs e)
+        => ViewModel.ValidateField(nameof(GridArrayDialogViewModel.ColumnsText));
+
+    private void OnRowsLostFocus(object sender, RoutedEventArgs e)
+        => ViewModel.ValidateField(nameof(GridArrayDialogViewModel.RowsText));
+
+    private void OnXGapLostFocus(object sender, RoutedEventArgs e)
+        => ViewModel.ValidateField(nameof(GridArrayDialogViewModel.XGapText));
+
+    private void OnYGapLostFocus(object sender, RoutedEventArgs e)
+        => ViewModel.ValidateField(nameof(GridArrayDialogViewModel.YGapText));
 
     private void OnOkClick(object sender, RoutedEventArgs e)
     {
-        if (!int.TryParse(ColsInput.Text, out int cols) || cols < 1 || cols > 100 ||
-            !int.TryParse(RowsInput.Text, out int rows) || rows < 1 || rows > 100)
+        if (!ViewModel.TrySubmit())
         {
-            MessageBox.Show("Rows and Columns must be integers between 1 and 100.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-        if (!double.TryParse(XGapInput.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double xg) ||
-            !double.TryParse(YGapInput.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double yg))
-        {
-            MessageBox.Show("Gaps must be valid numbers in mm.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+            LiveRegionHelper.Announce(ErrorSummaryText);
+            FocusFirstInvalidControl();
             return;
         }
 
-        Columns = cols;
-        Rows = rows;
-        XGapMm = xg;
-        YGapMm = yg;
         DialogResult = true;
+    }
+
+    private void FocusFirstInvalidControl()
+    {
+        TextBox? target = ViewModel.FirstInvalidPropertyName switch
+        {
+            nameof(GridArrayDialogViewModel.ColumnsText) => ColsInput,
+            nameof(GridArrayDialogViewModel.RowsText) => RowsInput,
+            nameof(GridArrayDialogViewModel.XGapText) => XGapInput,
+            nameof(GridArrayDialogViewModel.YGapText) => YGapInput,
+            _ => null
+        };
+
+        if (target is not null)
+        {
+            target.Focus();
+            target.SelectAll();
+        }
     }
 }
