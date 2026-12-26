@@ -257,6 +257,95 @@ public class GrblUiBatchingAndTimerTests
     }
 
     [Fact]
+    public async Task StreamJob_WatchdogPausesDuringHoldAndDoor_AndTriggersM5OnAckTimeout()
+    {
+        var timeProvider = new ManualTimeProvider();
+        var fake = new FakeCallbackTransport();
+        var sentLines = new List<string>();
+        var firstLineSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondLineSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        fake.OnSendLine = line =>
+        {
+            lock (sentLines)
+            {
+                sentLines.Add(line);
+            }
+
+            if (line == "G1 X10 F1000")
+            {
+                firstLineSent.TrySetResult();
+            }
+            else if (line == "G1 X20 F1000")
+            {
+                secondLineSent.TrySetResult();
+            }
+        };
+
+        using var grbl = new GrblController(
+            simSpeedMultiplier: 1.0,
+            transportFactory: _ => fake,
+            timeProvider: timeProvider);
+
+        await grbl.ConnectAsync(
+            "COM1",
+            115200,
+            new GrblConnectionOptions(
+                StreamingMode: GrblStreamingMode.Synchronous,
+                StatusPollIntervalMs: 0,
+                CommandAckTimeoutSeconds: 5));
+
+        Task jobTask = grbl.StreamJobAsync(["G1 X10 F1000", "G1 X20 F1000"]);
+        await firstLineSent.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await Task.Delay(20);
+
+        // Pause in Hold for 15s (3x the 5s timeout) — must NOT time out or send M5.
+        fake.EmitLine("<Hold:0|MPos:0.000,0.000,0.000|FS:0,0>");
+        for (int s = 0; s < 15; s++)
+        {
+            timeProvider.Advance(TimeSpan.FromSeconds(1));
+            await Task.Yield();
+        }
+
+        Assert.False(jobTask.IsCompleted);
+        Assert.DoesNotContain("M5", sentLines);
+
+        // Transition to Door for another 15s — must NOT time out or send M5.
+        fake.EmitLine("<Door:0|MPos:0.000,0.000,0.000|FS:0,0>");
+        for (int s = 0; s < 15; s++)
+        {
+            timeProvider.Advance(TimeSpan.FromSeconds(1));
+            await Task.Yield();
+        }
+
+        Assert.False(jobTask.IsCompleted);
+        Assert.DoesNotContain("M5", sentLines);
+
+        // Resume to Run and acknowledge first line.
+        fake.EmitLine("<Run|MPos:0.000,0.000,0.000|FS:1000,500>");
+        fake.EmitLine("ok");
+        await secondLineSent.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await Task.Delay(20);
+
+        // Advance 4s without ack — still under the 5s timeout.
+        for (int s = 0; s < 4; s++)
+        {
+            timeProvider.Advance(TimeSpan.FromSeconds(1));
+            await Task.Yield();
+        }
+
+        Assert.False(jobTask.IsCompleted);
+
+        // Advance past the 5s timeout — must send M5 and throw TimeoutException.
+        timeProvider.Advance(TimeSpan.FromSeconds(2));
+        TimeoutException ex = await Assert.ThrowsAsync<TimeoutException>(() => jobTask.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Contains("Timed out after 5s", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("M5", sentLines);
+
+        await grbl.DisconnectAsync();
+    }
+
+    [Fact]
     public async Task ImmediateFlush_DeliversAlarmAndEmergencyStopLinesWithoutWaitingForTimer()
     {
         var fake = new FakeCallbackTransport();
@@ -566,6 +655,8 @@ public class GrblUiBatchingAndTimerTests
         public override DateTimeOffset GetUtcNow() => new(_currentTicks, TimeSpan.Zero);
 
         public override long GetTimestamp() => _currentTicks;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
