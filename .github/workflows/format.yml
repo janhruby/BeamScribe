@@ -39,4 +39,28 @@ jobs:
         run: dotnet restore BeamScribe.slnx
 
       - name: Verify code formatting
-        run: dotnet format BeamScribe.slnx --no-restore --verify-no-changes
+        id: format
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path TestResults | Out-Null
+          $ErrorActionPreference = 'Continue'
+          dotnet format BeamScribe.slnx --no-restore --verify-no-changes 2>&1 | ForEach-Object { $_.ToString() } | Tee-Object -FilePath TestResults/format.log
+          $exitCode = $LASTEXITCODE
+          exit $exitCode
+
+      - name: Publish format summary
+        if: always()
+        shell: pwsh
+        run: |
+          ./scripts/ci-report-format-results.ps1 `
+            -LogPath TestResults/format.log `
+            -FormatOutcome "${{ steps.format.outcome }}"
+
+      - name: Upload format log on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: format-log
+          path: TestResults/format.log
+          retention-days: 14
+          if-no-files-found: ignore
