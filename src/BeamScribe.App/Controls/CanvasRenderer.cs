@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Windows;
+using BeamScribe.App.Theme;
 using BeamScribe.Core.Geometry;
 using BeamScribe.Core.Models;
 using BeamScribe.Core.Toolpath;
@@ -25,7 +26,7 @@ public sealed record CanvasRenderState(
 
 public sealed class CanvasRenderer : IDisposable
 {
-    private readonly SKPaint _bedFill = new() { Color = new SKColor(0xF4, 0xF5, 0xF7), Style = SKPaintStyle.Fill };
+    private readonly SKPaint _bedFill = new() { Color = ToolpathPalette.BedFillColor, Style = SKPaintStyle.Fill };
     private readonly SKPaint _minorGrid = new() { Color = new SKColor(0xDF, 0xE3, 0xE8), StrokeWidth = 1f, Style = SKPaintStyle.Stroke };
     private readonly SKPaint _majorGrid = new() { Color = new SKColor(0xC5, 0xCB, 0xD3), StrokeWidth = 1f, Style = SKPaintStyle.Stroke };
     private readonly SKPaint _bedBorder = new() { Color = new SKColor(0x6B, 0x72, 0x80), StrokeWidth = 1.5f, Style = SKPaintStyle.Stroke };
@@ -35,10 +36,10 @@ public sealed class CanvasRenderer : IDisposable
     private readonly SKPaint _shapeFill = new() { Style = SKPaintStyle.Fill, IsAntialias = true };
     private readonly SKPaint _shapeStroke = new() { Style = SKPaintStyle.Stroke, IsAntialias = true };
 
-    private readonly SKPathEffect _travelDashEffect = SKPathEffect.CreateDash(new[] { 4f, 4f }, 0);
+    private readonly SKPathEffect _travelDashEffect = ToolpathPalette.CreateTravelDashEffect();
     private readonly SKPaint _travelPaint;
-    private readonly SKPaint _cutOverlayPaint = new() { Color = new SKColor(0x0F, 0x76, 0x6E, 180), StrokeWidth = 1.2f, IsAntialias = true };
-    private readonly SKPaint _overscanOverlayPaint = new() { Color = new SKColor(0x9C, 0xA3, 0xAF, 130), StrokeWidth = 1f, IsAntialias = true };
+    private readonly SKPaint _cutOverlayPaint = new() { Color = ToolpathPalette.CutOverlayColor, StrokeWidth = 1.2f, IsAntialias = true };
+    private readonly SKPaint _overscanOverlayPaint = new() { Color = ToolpathPalette.OverscanColor, StrokeWidth = 1f, IsAntialias = true };
 
     private readonly SKPathEffect _selectionDashEffect = SKPathEffect.CreateDash(new[] { 5f, 3f }, 0);
     private readonly SKPaint _selectionDashPaint;
@@ -69,7 +70,7 @@ public sealed class CanvasRenderer : IDisposable
     {
         _travelPaint = new SKPaint
         {
-            Color = new SKColor(0xDC, 0x26, 0x26, 140),
+            Color = ToolpathPalette.TravelColor,
             StrokeWidth = 1f,
             PathEffect = _travelDashEffect,
             IsAntialias = true
