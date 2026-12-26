@@ -45,15 +45,41 @@ jobs:
         run: dotnet restore BeamScribe.slnx
 
       - name: Build (Release)
-        run: dotnet build BeamScribe.slnx -c Release --no-restore
+        id: build
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path TestResults | Out-Null
+          $ErrorActionPreference = 'Continue'
+          dotnet build BeamScribe.slnx -c Release --no-restore 2>&1 | ForEach-Object { $_.ToString() } | Tee-Object -FilePath TestResults/build.log
+          $exitCode = $LASTEXITCODE
+          exit $exitCode
 
       - name: Test (Release)
-        run: dotnet test BeamScribe.slnx -c Release --no-build --logger trx --results-directory TestResults
+        id: test
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path TestResults | Out-Null
+          $ErrorActionPreference = 'Continue'
+          dotnet test BeamScribe.slnx -c Release --no-build --logger "console;verbosity=normal" --logger trx --results-directory TestResults 2>&1 | ForEach-Object { $_.ToString() } | Tee-Object -FilePath TestResults/test-output.log
+          $exitCode = $LASTEXITCODE
+          exit $exitCode
 
-      - name: Upload test results on failure
-        if: failure()
+      - name: Publish build and test summary
+        if: always()
+        shell: pwsh
+        run: |
+          ./scripts/ci-report-ci-results.ps1 `
+            -ResultsDir TestResults `
+            -BuildLogPath TestResults/build.log `
+            -TestLogPath TestResults/test-output.log `
+            -BuildOutcome "${{ steps.build.outcome }}" `
+            -TestOutcome "${{ steps.test.outcome }}"
+
+      - name: Upload build and test results
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-results
           path: TestResults
+          retention-days: 14
           if-no-files-found: ignore
