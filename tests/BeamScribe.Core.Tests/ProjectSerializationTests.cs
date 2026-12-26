@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 using BeamScribe.Core.Geometry;
 using BeamScribe.Core.Models;
 using BeamScribe.Core.Storage;
+using BeamScribe.Core.Toolpath;
 using Xunit;
 
 namespace BeamScribe.Core.Tests;
@@ -242,5 +243,45 @@ public class ProjectSerializationTests
         Assert.Equal(LaserOperationMode.Dashed, target.Mode);
         Assert.Equal(4.5, target.DashLengthMm);
         Assert.Equal(1.5, target.DashGapMm);
+    }
+
+    [Theory]
+    [InlineData(1_000_000.0)]
+    [InlineData(10_000.1)]
+    [InlineData(0.0)]
+    [InlineData(-5.0)]
+    public void LaserDocument_DeserializeFromJson_RejectsOutOfRangeTextFontSize(double fontSizeMm)
+    {
+        string text = new string('O', 50);
+        string json = $$"""{"Layers":[{"Id":"11111111-1111-1111-1111-111111111111","Mode":"Line","Passes":1,"IsVisible":true,"IsOutputEnabled":true}],"Shapes":[{"$type":"text","LayerId":"11111111-1111-1111-1111-111111111111","Text":"{{text}}","FontSizeMm":{{fontSizeMm.ToString(System.Globalization.CultureInfo.InvariantCulture)}},"IsVisible":true}]}""";
+
+        var ex = Assert.Throws<InvalidDataException>(() => LaserDocument.DeserializeFromJson(json));
+        Assert.Contains("font size", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void LaserDocument_DeserializeFromJson_RejectsOversizedTextLengthIncludingNestedGroup()
+    {
+        string oversized = new string('A', ToolpathLimits.DefaultMaxTextLength + 1);
+        string json = $$"""{"Layers":[{"Id":"11111111-1111-1111-1111-111111111111","Mode":"Line","Passes":1,"IsVisible":true,"IsOutputEnabled":true}],"Shapes":[{"$type":"group","LayerId":"11111111-1111-1111-1111-111111111111","IsVisible":true,"Children":[{"$type":"text","LayerId":"11111111-1111-1111-1111-111111111111","Text":"{{oversized}}","FontSizeMm":20,"IsVisible":true}]}]}""";
+
+        var ex = Assert.Throws<InvalidDataException>(() => LaserDocument.DeserializeFromJson(json));
+        Assert.Contains("characters", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    public void ToolpathLimits_ValidateTextShape_RejectsNonFiniteFontSize(double fontSizeMm)
+    {
+        var textShape = new TextShape
+        {
+            Text = "Test",
+            FontSizeMm = fontSizeMm
+        };
+
+        var ex = Assert.Throws<ToolpathLimitExceededException>(() => ToolpathLimits.Default.ValidateTextShape(textShape));
+        Assert.Equal(nameof(ToolpathLimits.MaxFontSizeMm), ex.LimitName);
     }
 }

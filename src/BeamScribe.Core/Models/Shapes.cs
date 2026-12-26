@@ -651,8 +651,10 @@ public sealed class TextShape : ShapeItem
         var weight = IsBold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal;
         using var typeface = SKTypeface.FromFamilyName(FontFamily, weight, SKFontStyleWidth.Normal, slant)
                              ?? SKTypeface.Default;
-        using var font = new SKFont(typeface, (float)Math.Max(1.0, FontSizeMm));
-        using var path = font.GetTextPath(Text, SKPoint.Empty);
+        double boundedFontSizeMm = Toolpath.ToolpathLimits.ClampFontSizeMm(FontSizeMm);
+        string boundedText = Toolpath.ToolpathLimits.TruncateText(Text);
+        using var font = new SKFont(typeface, (float)boundedFontSizeMm);
+        using var path = font.GetTextPath(boundedText, SKPoint.Empty);
         if (path == null || path.IsEmpty)
         {
             var empty = new List<Polyline2D>();

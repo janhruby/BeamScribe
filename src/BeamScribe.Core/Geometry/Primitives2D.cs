@@ -1,3 +1,4 @@
+using BeamScribe.Core.Toolpath;
 using SkiaSharp;
 
 namespace BeamScribe.Core.Geometry;
@@ -295,11 +296,19 @@ public sealed class Polyline2D
 
 public static class PathFlattener
 {
-    public static List<Polyline2D> FlattenSKPath(SKPath path, double toleranceMm = 0.05)
+    public static List<Polyline2D> FlattenSKPath(
+        SKPath path,
+        double toleranceMm = 0.05,
+        int maxVertices = ToolpathLimits.DefaultMaxFlattenedVertices)
     {
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxVertices, 1);
+
+        double effectiveTolerance = double.IsFinite(toleranceMm) && toleranceMm > 0 ? toleranceMm : 0.05;
         var result = new List<Polyline2D>();
         var current = new List<Point2D>();
         var pts = new SKPoint[4];
+        int emittedVertices = 0;
 
         using var iter = path.CreateRawIterator();
         SKPathVerb verb;
@@ -309,11 +318,11 @@ public static class PathFlattener
             {
                 case SKPathVerb.Move:
                     FlushCurrent(result, current, isClosed: false);
-                    current.Add(new Point2D(pts[0].X, pts[0].Y));
+                    AddPointChecked(current, new Point2D(pts[0].X, pts[0].Y), ref emittedVertices, maxVertices);
                     break;
 
                 case SKPathVerb.Line:
-                    AddPointIfDistinct(current, new Point2D(pts[1].X, pts[1].Y));
+                    AddPointIfDistinct(current, new Point2D(pts[1].X, pts[1].Y), ref emittedVertices, maxVertices);
                     break;
 
                 case SKPathVerb.Quad:
@@ -321,7 +330,7 @@ public static class PathFlattener
                         new Point2D(pts[0].X, pts[0].Y),
                         new Point2D(pts[1].X, pts[1].Y),
                         new Point2D(pts[2].X, pts[2].Y),
-                        toleranceMm, current, 0);
+                        effectiveTolerance, current, 0, ref emittedVertices, maxVertices);
                     break;
 
                 case SKPathVerb.Conic:
@@ -330,7 +339,7 @@ public static class PathFlattener
                         new Point2D(pts[1].X, pts[1].Y),
                         new Point2D(pts[2].X, pts[2].Y),
                         iter.ConicWeight(),
-                        toleranceMm, current, 0);
+                        effectiveTolerance, current, 0, ref emittedVertices, maxVertices);
                     break;
 
                 case SKPathVerb.Cubic:
@@ -339,7 +348,7 @@ public static class PathFlattener
                         new Point2D(pts[1].X, pts[1].Y),
                         new Point2D(pts[2].X, pts[2].Y),
                         new Point2D(pts[3].X, pts[3].Y),
-                        toleranceMm, current, 0);
+                        effectiveTolerance, current, 0, ref emittedVertices, maxVertices);
                     break;
 
                 case SKPathVerb.Close:
@@ -368,37 +377,55 @@ public static class PathFlattener
         current.Clear();
     }
 
-    private static void AddPointIfDistinct(List<Point2D> list, Point2D p)
+    private static void AddPointIfDistinct(List<Point2D> list, Point2D p, ref int emittedVertices, int maxVertices)
     {
         if (list.Count == 0 || list[^1].DistanceSquaredTo(p) > 1e-10)
         {
-            list.Add(p);
+            AddPointChecked(list, p, ref emittedVertices, maxVertices);
         }
     }
 
-    private static void FlattenQuad(Point2D p0, Point2D p1, Point2D p2, double tol, List<Point2D> outPts, int depth)
+    private static void AddPointChecked(List<Point2D> list, Point2D p, ref int emittedVertices, int maxVertices)
+    {
+        if (++emittedVertices > maxVertices)
+        {
+            throw new ToolpathLimitExceededException(
+                nameof(ToolpathLimits.MaxFlattenedVertices),
+                $"Flattening path exceeded the maximum allowed budget of {maxVertices} vertices.");
+        }
+
+        list.Add(p);
+    }
+
+    private static void FlattenQuad(
+        Point2D p0, Point2D p1, Point2D p2,
+        double tol, List<Point2D> outPts, int depth,
+        ref int emittedVertices, int maxVertices)
     {
         double dist = PointToLineDistance(p1, p0, p2);
-        if (dist <= tol || depth >= 12)
+        if (!double.IsFinite(dist) || dist <= tol || depth >= 12)
         {
-            AddPointIfDistinct(outPts, p2);
+            AddPointIfDistinct(outPts, p2, ref emittedVertices, maxVertices);
             return;
         }
 
         var p01 = Mid(p0, p1);
         var p12 = Mid(p1, p2);
         var p012 = Mid(p01, p12);
-        FlattenQuad(p0, p01, p012, tol, outPts, depth + 1);
-        FlattenQuad(p012, p12, p2, tol, outPts, depth + 1);
+        FlattenQuad(p0, p01, p012, tol, outPts, depth + 1, ref emittedVertices, maxVertices);
+        FlattenQuad(p012, p12, p2, tol, outPts, depth + 1, ref emittedVertices, maxVertices);
     }
 
-    private static void FlattenConic(Point2D p0, Point2D p1, Point2D p2, float w, double tol, List<Point2D> outPts, int depth)
+    private static void FlattenConic(
+        Point2D p0, Point2D p1, Point2D p2, float w,
+        double tol, List<Point2D> outPts, int depth,
+        ref int emittedVertices, int maxVertices)
     {
         // Rational quadratic Bezier subdivision
         double dist = PointToLineDistance(p1, p0, p2);
-        if (dist <= tol || depth >= 12)
+        if (!double.IsFinite(dist) || dist <= tol || depth >= 12)
         {
-            AddPointIfDistinct(outPts, p2);
+            AddPointIfDistinct(outPts, p2, ref emittedVertices, maxVertices);
             return;
         }
 
@@ -407,17 +434,20 @@ public static class PathFlattener
         var p12 = new Point2D((w * p1.X + p2.X) / denom, (w * p1.Y + p2.Y) / denom);
         var q = Mid(p01, p12);
         float wSub = (float)Math.Sqrt((1.0 + w) * 0.5);
-        FlattenConic(p0, p01, q, wSub, tol, outPts, depth + 1);
-        FlattenConic(q, p12, p2, wSub, tol, outPts, depth + 1);
+        FlattenConic(p0, p01, q, wSub, tol, outPts, depth + 1, ref emittedVertices, maxVertices);
+        FlattenConic(q, p12, p2, wSub, tol, outPts, depth + 1, ref emittedVertices, maxVertices);
     }
 
-    private static void FlattenCubic(Point2D p0, Point2D p1, Point2D p2, Point2D p3, double tol, List<Point2D> outPts, int depth)
+    private static void FlattenCubic(
+        Point2D p0, Point2D p1, Point2D p2, Point2D p3,
+        double tol, List<Point2D> outPts, int depth,
+        ref int emittedVertices, int maxVertices)
     {
         double d1 = PointToLineDistance(p1, p0, p3);
         double d2 = PointToLineDistance(p2, p0, p3);
-        if (Math.Max(d1, d2) <= tol || depth >= 12)
+        if (!double.IsFinite(d1) || !double.IsFinite(d2) || Math.Max(d1, d2) <= tol || depth >= 12)
         {
-            AddPointIfDistinct(outPts, p3);
+            AddPointIfDistinct(outPts, p3, ref emittedVertices, maxVertices);
             return;
         }
 
@@ -428,8 +458,8 @@ public static class PathFlattener
         var p123 = Mid(p12, p23);
         var p0123 = Mid(p012, p123);
 
-        FlattenCubic(p0, p01, p012, p0123, tol, outPts, depth + 1);
-        FlattenCubic(p0123, p123, p23, p3, tol, outPts, depth + 1);
+        FlattenCubic(p0, p01, p012, p0123, tol, outPts, depth + 1, ref emittedVertices, maxVertices);
+        FlattenCubic(p0123, p123, p23, p3, tol, outPts, depth + 1, ref emittedVertices, maxVertices);
     }
 
     private static Point2D Mid(Point2D a, Point2D b) => new((a.X + b.X) * 0.5, (a.Y + b.Y) * 0.5);

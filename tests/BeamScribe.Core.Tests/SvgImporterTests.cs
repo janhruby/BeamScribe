@@ -4,6 +4,7 @@ using System.Text;
 using BeamScribe.Core.Geometry;
 using BeamScribe.Core.Import;
 using BeamScribe.Core.Models;
+using BeamScribe.Core.Toolpath;
 using Xunit;
 
 namespace BeamScribe.Core.Tests;
@@ -365,5 +366,73 @@ public class SvgImporterTests
         var viewportBounds = viewportResult.RootGroup.GetWorldBounds();
         Assert.Equal(25.4, viewportBounds.Width, 2);
         Assert.Equal(12.7, viewportBounds.Height, 2);
+    }
+
+    [Fact]
+    public void ImportXml_OversizedTextFontSize_BoundsFontSizeAndCompletesWithinVertexBudget()
+    {
+        string repeated = new string('O', 50);
+        string svg = $"""
+            <svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">
+              <text x="0" y="50" font-size="1000000">{repeated}</text>
+            </svg>
+            """;
+
+        var doc = LaserDocument.CreateDefault();
+        var sw = Stopwatch.StartNew();
+        var result = new SvgImporter().ImportXml(svg, "HugeText", doc);
+        sw.Stop();
+
+        Assert.True(sw.ElapsedMilliseconds < 5000, $"Expected oversized SVG <text> import to stay bounded, took {sw.ElapsedMilliseconds} ms.");
+        var issue = Assert.Single(result.Issues, i => i.Code == "SVG_TEXT_LIMIT_EXCEEDED");
+        Assert.Equal(ImportIssueSeverity.Warning, issue.Severity);
+        Assert.Equal(1, issue.Count);
+        Assert.DoesNotContain(result.Issues, i => i.Code == "SVG_VERTEX_LIMIT_EXCEEDED");
+
+        int totalVertices = result.RootGroup.Children
+            .OfType<PathShape>()
+            .SelectMany(p => p.SubPaths)
+            .Sum(poly => poly.Points.Count);
+        Assert.InRange(totalVertices, 1, ToolpathLimits.DefaultMaxFlattenedVertices);
+    }
+
+    [Fact]
+    public void ImportXml_TextWithManyTspansExceedingLengthLimit_TruncatesAndEmitsWarning()
+    {
+        var sb = new StringBuilder();
+        sb.Append("""<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100"><text x="0" y="20" font-size="12">""");
+        string chunk = new string('I', 500);
+        for (int i = 0; i < 25; i++)
+        {
+            sb.Append($"<tspan>{chunk}</tspan>");
+        }
+        sb.Append("</text></svg>");
+
+        var doc = LaserDocument.CreateDefault();
+        var sw = Stopwatch.StartNew();
+        var result = new SvgImporter().ImportXml(sb.ToString(), "ManyTspans", doc);
+        sw.Stop();
+
+        Assert.True(sw.ElapsedMilliseconds < 5000, $"Expected long <tspan> SVG import to stay bounded, took {sw.ElapsedMilliseconds} ms.");
+        var issue = Assert.Single(result.Issues, i => i.Code == "SVG_TEXT_LIMIT_EXCEEDED");
+        Assert.Equal(ImportIssueSeverity.Warning, issue.Severity);
+        Assert.Equal(1, issue.Count);
+    }
+
+    [Fact]
+    public void ImportXml_NonFiniteTextFontSize_FallsBackSafelyAndEmitsWarning()
+    {
+        const string svg = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">
+              <text x="1e400" y="20" font-size="1e400">Hello</text>
+            </svg>
+            """;
+
+        var doc = LaserDocument.CreateDefault();
+        var result = new SvgImporter().ImportXml(svg, "NonFiniteFont", doc);
+
+        var issue = Assert.Single(result.Issues, i => i.Code == "SVG_TEXT_LIMIT_EXCEEDED");
+        Assert.Equal(ImportIssueSeverity.Warning, issue.Severity);
+        Assert.Single(result.RootGroup.Children);
     }
 }

@@ -38,6 +38,11 @@ public sealed class ToolpathLimits
 
     public const double DefaultMaxKerfOffsetMm = 1_000.0;
 
+    public const double MinFontSizeMm = 1.0;
+    public const double DefaultMaxFontSizeMm = 10_000.0;
+    public const int DefaultMaxTextLength = 10_000;
+    public const int DefaultMaxFlattenedVertices = 1_000_000;
+
     // Conservative ceiling so value * Clipper2Helper.Scale (1000.0) never overflows Int64 or Clipper2's internal bounds.
     private const double MaxSafeClipperCoordMm = 1_000_000_000.0;
 
@@ -53,6 +58,9 @@ public sealed class ToolpathLimits
     public double MaxDashGapMm { get; init; } = DefaultMaxDashGapMm;
     public double MaxOverscanMm { get; init; } = DefaultMaxOverscanMm;
     public double MaxKerfOffsetMm { get; init; } = DefaultMaxKerfOffsetMm;
+    public double MaxFontSizeMm { get; init; } = DefaultMaxFontSizeMm;
+    public int MaxTextLength { get; init; } = DefaultMaxTextLength;
+    public int MaxFlattenedVertices { get; init; } = DefaultMaxFlattenedVertices;
 
     public void ValidateFinite(double value, string parameterName)
     {
@@ -209,6 +217,33 @@ public sealed class ToolpathLimits
         }
     }
 
+    public void ValidateTextShape(TextShape textShape)
+    {
+        ArgumentNullException.ThrowIfNull(textShape);
+
+        if (!double.IsFinite(textShape.FontSizeMm))
+        {
+            throw new ToolpathLimitExceededException(
+                nameof(MaxFontSizeMm),
+                $"Text shape '{textShape.Name}' specifies a non-finite font size ({textShape.FontSizeMm}).");
+        }
+
+        if (textShape.FontSizeMm < MinFontSizeMm || textShape.FontSizeMm > MaxFontSizeMm)
+        {
+            throw new ToolpathLimitExceededException(
+                nameof(MaxFontSizeMm),
+                $"Text shape '{textShape.Name}' specifies font size {textShape.FontSizeMm:0.###} mm, which is outside the allowed range of {MinFontSizeMm:0.###} to {MaxFontSizeMm:0.###} mm.");
+        }
+
+        int textLength = textShape.Text?.Length ?? 0;
+        if (textLength > MaxTextLength)
+        {
+            throw new ToolpathLimitExceededException(
+                nameof(MaxTextLength),
+                $"Text shape '{textShape.Name}' has {textLength} characters, exceeding the maximum allowed limit of {MaxTextLength}.");
+        }
+    }
+
     public static int ClampPasses(int passes) => Math.Clamp(passes, MinPasses, DefaultMaxPasses);
 
     public static double ClampHatchIntervalMm(double value) =>
@@ -225,4 +260,13 @@ public sealed class ToolpathLimits
 
     public static double ClampKerfOffsetMm(double value) =>
         double.IsFinite(value) ? Math.Clamp(value, -DefaultMaxKerfOffsetMm, DefaultMaxKerfOffsetMm) : 0.0;
+
+    public static double ClampFontSizeMm(double value, double fallback = 20.0) =>
+        double.IsFinite(value) ? Math.Clamp(value, MinFontSizeMm, DefaultMaxFontSizeMm) : fallback;
+
+    public static string TruncateText(string text, int maxLength = DefaultMaxTextLength)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        return text.Length > maxLength ? text[..maxLength] : text;
+    }
 }
