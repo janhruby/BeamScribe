@@ -74,16 +74,25 @@ public class PathOptimizerTests
                 PathOptimizer.OptimizeLineOrder(Array.Empty<Polyline2D>(), open, Point2D.Zero, preCancelled.Token));
         }
 
-        // Mid-search cancellation inside the exact O(N^2) loop
+        // Arm cancellation only after input collection, when the exact O(N^2) search is starting.
         using var cts = new CancellationTokenSource();
+        IEnumerable<Polyline2D> OpenPolylinesAndArmCancellation()
+        {
+            foreach (var polyline in open)
+            {
+                yield return polyline;
+            }
+
+            cts.CancelAfter(20);
+        }
+
         var worker = Task.Run(() =>
             PathOptimizer.OptimizeLineOrder(
                 Array.Empty<Polyline2D>(),
-                open,
+                OpenPolylinesAndArmCancellation(),
                 Point2D.Zero,
                 cts.Token,
                 exactNearestNeighborThreshold: 20_000));
-        cts.CancelAfter(20);
 
         var completed = await Task.WhenAny(worker, Task.Delay(2_000));
         Assert.Same(worker, completed);
