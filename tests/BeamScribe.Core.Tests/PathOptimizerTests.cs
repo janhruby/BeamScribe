@@ -71,7 +71,7 @@ public class PathOptimizerTests
         {
             preCancelled.Cancel();
             Assert.Throws<OperationCanceledException>(() =>
-                PathOptimizer.OptimizeLineOrder(Array.Empty<Polyline2D>(), open, Point2D.Zero, preCancelled.Token));
+                PathOptimizer.OptimizeLineOrder(Array.Empty<Polyline2D>(), open, Point2D.Zero, cancellationToken: preCancelled.Token));
         }
 
         // Arm cancellation only after input collection, when the exact O(N^2) search is starting.
@@ -93,8 +93,8 @@ public class PathOptimizerTests
                 Array.Empty<Polyline2D>(),
                 OpenPolylinesAndArmCancellation(),
                 Point2D.Zero,
-                cts.Token,
-                exactNearestNeighborThreshold: 20_000),
+                exactNearestNeighborThreshold: 20_000,
+                cts.Token),
             CancellationToken.None,
             TaskCreationOptions.LongRunning,
             TaskScheduler.Default);
@@ -126,8 +126,8 @@ public class PathOptimizerTests
             closed,
             Array.Empty<Polyline2D>(),
             Point2D.Zero,
-            CancellationToken.None,
-            exactNearestNeighborThreshold: 5);
+            exactNearestNeighborThreshold: 5,
+            CancellationToken.None);
 
         Assert.Equal(pairCount * 2, ordered.Count);
 
@@ -167,8 +167,8 @@ public class PathOptimizerTests
             Array.Empty<Polyline2D>(),
             open,
             Point2D.Zero,
-            CancellationToken.None,
-            exactNearestNeighborThreshold: 1);
+            exactNearestNeighborThreshold: 1,
+            CancellationToken.None);
 
         Assert.Equal(3, ordered.Count);
         Assert.Equal(new Point2D(1, 0), ordered[0].Points[0]);

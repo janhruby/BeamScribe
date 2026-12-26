@@ -347,7 +347,7 @@ public sealed class SerialGrblTransport : IGrblTransport
 
         Interlocked.Increment(ref _emergencyStopPending);
 
-        var request = new EmergencyStopRequest(this, ct, trackCompletion: true);
+        var request = new EmergencyStopRequest(this, trackCompletion: true, ct);
         request.RegisterCallerCancellation();
         if (request.Task!.IsCompleted)
         {
@@ -397,7 +397,7 @@ public sealed class SerialGrblTransport : IGrblTransport
             {
                 if (!_disposed && !_writerStopping && IsChannelConnected(_writeChannel))
                 {
-                    _emergencyStopQueue.Enqueue(new EmergencyStopRequest(this, CancellationToken.None, trackCompletion: false));
+                    _emergencyStopQueue.Enqueue(new EmergencyStopRequest(this, trackCompletion: false, CancellationToken.None));
                     EnsureWriterStartedLocked();
                     _writerSignal.Signal();
                     enqueued = true;
@@ -1130,7 +1130,7 @@ public sealed class SerialGrblTransport : IGrblTransport
         private readonly TaskCompletionSource? _tcs;
         private CancellationTokenRegistration _callerCancelReg;
 
-        public EmergencyStopRequest(SerialGrblTransport owner, CancellationToken callerToken, bool trackCompletion)
+        public EmergencyStopRequest(SerialGrblTransport owner, bool trackCompletion, CancellationToken callerToken)
         {
             _owner = owner;
             CallerToken = callerToken;

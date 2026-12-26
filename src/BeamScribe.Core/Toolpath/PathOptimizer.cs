@@ -19,8 +19,8 @@ public static class PathOptimizer
         IEnumerable<Polyline2D> closedPolylines,
         IEnumerable<Polyline2D> openPolylines,
         Point2D startHeadPos,
-        CancellationToken cancellationToken = default,
-        int exactNearestNeighborThreshold = DefaultExactNearestNeighborThreshold)
+        int exactNearestNeighborThreshold = DefaultExactNearestNeighborThreshold,
+        CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         int threshold = Math.Max(0, exactNearestNeighborThreshold);
@@ -34,7 +34,7 @@ public static class PathOptimizer
             cancellationToken.ThrowIfCancellationRequested();
             var tree = Clipper2Helper.BuildContainmentTree(Clipper2Helper.ToPaths64(closedList));
             cancellationToken.ThrowIfCancellationRequested();
-            head = EmitTreeChildrenNearestFirst(tree, head, ordered, cancellationToken, threshold);
+            head = EmitTreeChildrenNearestFirst(tree, head, ordered, threshold, cancellationToken);
         }
 
         var remainingOpen = new List<Polyline2D>();
@@ -146,8 +146,8 @@ public static class PathOptimizer
         PolyPath64 parentNode,
         Point2D head,
         List<Polyline2D> output,
-        CancellationToken cancellationToken,
-        int exactNearestNeighborThreshold)
+        int exactNearestNeighborThreshold,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         int count = parentNode.Count;
@@ -155,7 +155,7 @@ public static class PathOptimizer
 
         if (count == 1)
         {
-            return EmitTreeNodePostOrder(parentNode[0], head, output, cancellationToken, exactNearestNeighborThreshold);
+            return EmitTreeNodePostOrder(parentNode[0], head, output, exactNearestNeighborThreshold, cancellationToken);
         }
 
         var repPoints = new Point2D[count];
@@ -196,7 +196,7 @@ public static class PathOptimizer
                 }
 
                 used[bestIdx] = true;
-                head = EmitTreeNodePostOrder(parentNode[bestIdx], head, output, cancellationToken, exactNearestNeighborThreshold);
+                head = EmitTreeNodePostOrder(parentNode[bestIdx], head, output, exactNearestNeighborThreshold, cancellationToken);
             }
         }
         else
@@ -206,7 +206,7 @@ public static class PathOptimizer
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 int idx = (int)(uint)sortedKeys[k];
-                head = EmitTreeNodePostOrder(parentNode[idx], head, output, cancellationToken, exactNearestNeighborThreshold);
+                head = EmitTreeNodePostOrder(parentNode[idx], head, output, exactNearestNeighborThreshold, cancellationToken);
             }
         }
 
@@ -217,15 +217,15 @@ public static class PathOptimizer
         PolyPath64 node,
         Point2D head,
         List<Polyline2D> output,
-        CancellationToken cancellationToken,
-        int exactNearestNeighborThreshold)
+        int exactNearestNeighborThreshold,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
         // Post-order: emit all children (holes / inner islands) BEFORE this node's polygon
         if (node.Count > 0)
         {
-            head = EmitTreeChildrenNearestFirst(node, head, output, cancellationToken, exactNearestNeighborThreshold);
+            head = EmitTreeChildrenNearestFirst(node, head, output, exactNearestNeighborThreshold, cancellationToken);
         }
 
         if (node.Polygon is { Count: >= 3 })
