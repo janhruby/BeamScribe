@@ -501,6 +501,7 @@
 
     <!-- Win11 Custom WindowChrome Title Bar Styles -->
     <Style x:Key="TitleBarButtonStyle" TargetType="Button">
+        <Setter Property="IsTabStop" Value="False"/>
         <Setter Property="FocusVisualStyle" Value="{StaticResource InsetKeyboardFocusVisualStyle}"/>
         <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
         <Setter Property="FontFamily" Value="Segoe Fluent Icons"/>
