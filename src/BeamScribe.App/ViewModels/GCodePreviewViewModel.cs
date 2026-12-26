@@ -27,7 +27,7 @@ public partial class GCodePreviewViewModel : ObservableObject
     public string CutDistanceText => $"{Job.TotalCutDistanceMm:0.0} mm";
     public string TravelDistanceText => $"{Job.TotalTravelDistanceMm:0.0} mm";
     public string EstimatedTimeText => Job.EstimatedDuration.TotalHours >= 1
-        ? $"{(int)Job.EstimatedDuration.TotalHours}h {Job.EstimatedDuration.Minutes}m {Job.EstimatedDuration.Seconds}s"
+        ? $"{(long)Math.Floor(Job.EstimatedDuration.TotalHours)}h {Job.EstimatedDuration.Minutes}m {Job.EstimatedDuration.Seconds}s"
         : $"{Job.EstimatedDuration.Minutes}m {Job.EstimatedDuration.Seconds}s";
     public string BoundsText => Job.Bounds.IsEmpty
         ? "Empty"
