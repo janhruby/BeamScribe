@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using BeamScribe.Core.Toolpath;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace BeamScribe.App.ViewModels;
@@ -71,8 +72,10 @@ public partial class TextDialogViewModel : ObservableValidator
 
         string trimmed = Text.Trim();
         if (string.IsNullOrEmpty(trimmed) ||
+            trimmed.Length > ToolpathLimits.DefaultMaxTextLength ||
             !ValidationParsing.TryParseFiniteDouble(FontSizeText, out double size) ||
-            size <= 0.5)
+            size < ToolpathLimits.MinFontSizeMm ||
+            size > ToolpathLimits.DefaultMaxFontSizeMm)
         {
             return false;
         }
@@ -82,15 +85,27 @@ public partial class TextDialogViewModel : ObservableValidator
         return true;
     }
 
-    public static ValidationResult? ValidateText(string? value, ValidationContext _) =>
-        !string.IsNullOrWhiteSpace(value)
-            ? ValidationResult.Success
-            : new ValidationResult("Text is required. Enter text to add.");
+    public static ValidationResult? ValidateText(string? value, ValidationContext _)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return new ValidationResult("Text is required. Enter text to add.");
+        }
+
+        if (value.Trim().Length > ToolpathLimits.DefaultMaxTextLength)
+        {
+            return new ValidationResult($"Text must be at most {ToolpathLimits.DefaultMaxTextLength:N0} characters.");
+        }
+
+        return ValidationResult.Success;
+    }
 
     public static ValidationResult? ValidateFontSize(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double size) && size > 0.5
+        ValidationParsing.TryParseFiniteDouble(value, out double size) &&
+        size >= ToolpathLimits.MinFontSizeMm &&
+        size <= ToolpathLimits.DefaultMaxFontSizeMm
             ? ValidationResult.Success
-            : new ValidationResult("Height (mm) must be a number greater than 0.5 mm.");
+            : new ValidationResult($"Height (mm) must be a number between {ToolpathLimits.MinFontSizeMm:0.##} and {ToolpathLimits.DefaultMaxFontSizeMm:N0} mm.");
 
     private void RevalidateIfInvalid(string value, string propertyName)
     {

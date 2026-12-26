@@ -216,6 +216,32 @@ public class ValidationViewModelsTests
     }
 
     [Fact]
+    public void TextDialogViewModel_RejectsOversizedFontSizeAndTextLength()
+    {
+        var vm = new TextDialogViewModel
+        {
+            Text = new string('X', ToolpathLimits.DefaultMaxTextLength + 1),
+            FontSizeText = (ToolpathLimits.DefaultMaxFontSizeMm + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)
+        };
+
+        Assert.False(vm.TrySubmit());
+        Assert.True(vm.HasValidationErrors);
+        Assert.NotEmpty(vm.TextError);
+        Assert.NotEmpty(vm.FontSizeError);
+
+        vm.FontSizeText = "Infinity";
+        vm.ValidateField(nameof(TextDialogViewModel.FontSizeText));
+        Assert.NotEmpty(vm.FontSizeError);
+
+        vm.Text = "Valid";
+        vm.FontSizeText = ToolpathLimits.DefaultMaxFontSizeMm.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        Assert.True(vm.TrySubmit());
+        Assert.False(vm.HasValidationErrors);
+        Assert.Equal("Valid", vm.ResultText);
+        Assert.Equal(ToolpathLimits.DefaultMaxFontSizeMm, vm.ResultFontSizeMm, 3);
+    }
+
+    [Fact]
     public void MachineSettingsViewModel_InvalidEditorValuesBlockSaveAndIdentifyFirstInvalidField()
     {
         string tempDir = CreateTempDirectory();
