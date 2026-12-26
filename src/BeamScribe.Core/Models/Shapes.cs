@@ -103,14 +103,19 @@ public abstract class ShapeItem
             return entry.Polylines;
         }
 
+        bool hasExistingBounds = entry.HasBounds && entry.WorldTransform == worldTransform && entry.Stamp == stamp;
         var local = GetLocalPolylinesInternal(toleranceMm);
         var result = new List<Polyline2D>(local.Count);
-        var bounds = Rect2D.Empty;
+        var bounds = hasExistingBounds ? entry.Bounds : Rect2D.Empty;
+        bool isIdentity = worldTransform == Matrix2D.Identity;
         for (int i = 0; i < local.Count; i++)
         {
-            var transformed = local[i].Transform(worldTransform);
-            result.Add(transformed);
-            bounds = bounds.Union(transformed.GetBounds());
+            var poly = isIdentity ? local[i] : local[i].Transform(worldTransform);
+            result.Add(poly);
+            if (!hasExistingBounds)
+            {
+                bounds = bounds.Union(poly.GetBounds());
+            }
         }
 
         entry.WorldTransform = worldTransform;
@@ -135,9 +140,34 @@ public abstract class ShapeItem
             return entry.Bounds;
         }
 
-        // Compute world polylines and bounds together in a single pass.
-        _ = GetCachedWorldPolylines(worldTransform, toleranceMm);
-        return entry.Bounds;
+        if (entry.WorldTransform != worldTransform || entry.Stamp != stamp)
+        {
+            entry.Polylines = null;
+        }
+
+        var local = GetLocalPolylinesInternal(toleranceMm);
+        var bounds = Rect2D.Empty;
+        for (int i = 0; i < local.Count; i++)
+        {
+            bounds = bounds.Union(local[i].GetTransformedBounds(worldTransform));
+        }
+
+        entry.WorldTransform = worldTransform;
+        entry.Stamp = stamp;
+        entry.Bounds = bounds;
+        entry.HasBounds = true;
+        return bounds;
+    }
+
+    internal bool HasCachedWorldPolylines(double toleranceMm = 0.05)
+    {
+        double cacheTol = LocalGeometryDependsOnTolerance ? toleranceMm : 0.0;
+        if (_primaryCacheEntry != null && _primaryCacheTol == cacheTol)
+        {
+            return _primaryCacheEntry.Polylines != null;
+        }
+
+        return _worldCache != null && _worldCache.TryGetValue(cacheTol, out var entry) && entry.Polylines != null;
     }
 
     private CachedWorldGeometry GetOrCreateCacheEntry(double cacheTol)

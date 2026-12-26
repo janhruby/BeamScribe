@@ -222,4 +222,63 @@ public class ImportPipelineHelpersTests
         Assert.Equal("Bad payload", issue.Details);
         Assert.Equal("Re-export as ASCII DXF.", issue.Remediation);
     }
+
+    [Fact]
+    public void AlignShapesToOrigin_WhenAlreadyAtOrigin_PreservesIdentityAndBoundsCache()
+    {
+        var poly = new Polyline2D(
+            [new Point2D(10, 15), new Point2D(20, 15), new Point2D(20, 25)],
+            isClosed: true);
+        var shape = new PathShape
+        {
+            Name = "AlreadyAligned",
+            Transform = Matrix2D.Identity,
+            SubPaths = [poly]
+        };
+
+        var options = new ImportOptions { PlaceAtOriginMm = new Point2D(10, 15) };
+        ImportPipelineHelpers.AlignShapesToOrigin([shape], options);
+
+        Assert.Equal(Matrix2D.Identity, shape.Transform);
+        Assert.False(shape.HasCachedWorldPolylines(options.CurveToleranceMm));
+
+        var cached = shape.GetCachedWorldPolylines(shape.Transform, options.CurveToleranceMm);
+        Assert.Single(cached);
+        Assert.Same(poly, cached[0]);
+    }
+
+    [Fact]
+    public void AlignShapesToOrigin_100kVertexPathShape_AllocatesNearZeroBytesPerVertex()
+    {
+        const int vertexCount = 100_000;
+        var pts = new Point2D[vertexCount];
+        for (int i = 0; i < vertexCount; i++)
+        {
+            pts[i] = new Point2D(25.0 + i * 0.01, 40.0 + (i % 100) * 0.1);
+        }
+
+        var poly = new Polyline2D(pts, isClosed: false);
+        var options = new ImportOptions { PlaceAtOriginMm = new Point2D(5, 5), CurveToleranceMm = 0.05 };
+
+        // Warmup JIT
+        var warmupShape = new PathShape { SubPaths = [poly], Transform = Matrix2D.Identity };
+        ImportPipelineHelpers.AlignShapesToOrigin([warmupShape], options);
+
+        var shape = new PathShape { SubPaths = [poly], Transform = Matrix2D.Identity };
+        var shapes = new List<ShapeItem>(1) { shape };
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        ImportPipelineHelpers.AlignShapesToOrigin(shapes, options);
+        long allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        // A 100,000-vertex Point2D[] copy would allocate ~1.6 MB; allocation-free bounds should be O(shape count).
+        Assert.True(
+            allocatedBytes < 4096,
+            $"Expected AlignShapesToOrigin on {vertexCount} vertices to allocate < 4096 bytes, actual: {allocatedBytes} bytes.");
+        Assert.False(shape.HasCachedWorldPolylines(options.CurveToleranceMm));
+
+        var alignedBounds = shape.GetWorldBounds(options.CurveToleranceMm);
+        Assert.Equal(5.0, alignedBounds.MinX, 6);
+        Assert.Equal(5.0, alignedBounds.MinY, 6);
+    }
 }
