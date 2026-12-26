@@ -26,6 +26,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private readonly SvgImporter _svgImporter = new();
     private readonly DxfImporter _dxfImporter = new();
     private readonly Func<LaserDocument, MachineProfile, CancellationToken, ToolpathJob> _generateToolpath;
+    private readonly Func<string, Task<string>> _readAllTextAsync;
+    private readonly Func<string, string, Task> _writeAllTextAsync;
+    private readonly Func<string, IEnumerable<string>, Task> _writeAllLinesAsync;
+    private readonly Func<LaserDocument, string> _serializeProject;
+    private readonly Func<string, LaserDocument> _deserializeProject;
+    private readonly Func<string, LaserDocument, ImportOptions, ImportResult> _importDxf;
+    private readonly Func<string, LaserDocument, ImportOptions, ImportResult> _importSvg;
     private readonly ToolpathOverlayCoordinator _overlayCoordinator;
 
     private LaserCanvasControl? _canvas;
@@ -71,6 +78,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [NotifyCanExecuteChangedFor(nameof(ExportGCodeCommand))]
     [NotifyCanExecuteChangedFor(nameof(PreviewToolpathCommand))]
     public partial bool IsGeneratingToolpath { get; set; }
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(NewProjectCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenProjectCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveProjectCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveProjectAsCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ImportFileCommand))]
+    public partial bool IsFileOperationBusy { get; set; }
 
     public string? CurrentProjectPath { get; private set; }
     public Array OriginModes => Enum.GetValues<OriginMode>();
@@ -87,13 +101,27 @@ public partial class MainViewModel : ObservableObject, IDisposable
         IDialogService? dialogs,
         JsonStore? store,
         IAppUpdateService? updateService,
-        Func<LaserDocument, MachineProfile, CancellationToken, ToolpathJob>? generateToolpath)
+        Func<LaserDocument, MachineProfile, CancellationToken, ToolpathJob>? generateToolpath,
+        Func<string, Task<string>>? readAllTextAsync = null,
+        Func<string, string, Task>? writeAllTextAsync = null,
+        Func<string, IEnumerable<string>, Task>? writeAllLinesAsync = null,
+        Func<LaserDocument, string>? serializeProject = null,
+        Func<string, LaserDocument>? deserializeProject = null,
+        Func<string, LaserDocument, ImportOptions, ImportResult>? importDxf = null,
+        Func<string, LaserDocument, ImportOptions, ImportResult>? importSvg = null)
     {
         _store = store ?? new JsonStore();
         _dialogs = dialogs ?? new WpfDialogService();
         _updateService = updateService ?? new VelopackUpdateService();
         var defaultGenerator = new ToolpathGenerator();
         _generateToolpath = generateToolpath ?? defaultGenerator.Generate;
+        _readAllTextAsync = readAllTextAsync ?? (path => File.ReadAllTextAsync(path));
+        _writeAllTextAsync = writeAllTextAsync ?? ((path, content) => File.WriteAllTextAsync(path, content));
+        _writeAllLinesAsync = writeAllLinesAsync ?? ((path, lines) => File.WriteAllLinesAsync(path, lines));
+        _serializeProject = serializeProject ?? (doc => doc.SerializeToJson());
+        _deserializeProject = deserializeProject ?? LaserDocument.DeserializeFromJson;
+        _importDxf = importDxf ?? ((path, doc, options) => _dxfImporter.ImportFile(path, doc, options));
+        _importSvg = importSvg ?? ((path, doc, options) => _svgImporter.ImportFile(path, doc, options));
         _overlayCoordinator = new ToolpathOverlayCoordinator(
             _generateToolpath,
             DispatchToUiThread,
@@ -321,9 +349,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     // --- File & Import ---
 
-    [RelayCommand]
+    private bool CanExecuteFileOperation() => !IsFileOperationBusy;
+
+    [RelayCommand(CanExecute = nameof(CanExecuteFileOperation))]
     private void NewProject()
     {
+        if (IsFileOperationBusy) return;
         Document = LaserDocument.CreateDefault();
         Document.OriginMode = ActiveMachine.DefaultOriginMode;
         OriginMode = Document.OriginMode;
@@ -337,22 +368,27 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _canvas?.ZoomToFit();
     }
 
-    [RelayCommand]
-    private void OpenProject()
+    [RelayCommand(CanExecute = nameof(CanExecuteFileOperation))]
+    private async Task OpenProjectAsync()
     {
-        string? path = _dialogs.OpenFile("BeamScribe Project (*.bsproj)|*.bsproj");
-        if (path == null) return;
-
+        if (IsFileOperationBusy) return;
+        IsFileOperationBusy = true;
         try
         {
+            string? path = _dialogs.OpenFile("BeamScribe Project (*.bsproj)|*.bsproj");
+            if (path == null) return;
+
             const long maxProjectBytes = 50L * 1024 * 1024;
-            var fileInfo = new FileInfo(path);
-            if (fileInfo.Length > maxProjectBytes)
+            long fileLength = await Task.Run(() => new FileInfo(path).Length);
+            if (fileLength > maxProjectBytes)
             {
                 throw new InvalidDataException($"Project file exceeds maximum supported size of {maxProjectBytes / (1024 * 1024)} MB.");
             }
 
-            Document = LaserDocument.DeserializeFromJson(File.ReadAllText(path));
+            string json = await _readAllTextAsync(path);
+            LaserDocument loadedDocument = await Task.Run(() => _deserializeProject(json));
+
+            Document = loadedDocument;
             OriginMode = Document.OriginMode;
             JobAnchor = Document.JobAnchor;
             CurrentProjectPath = path;
@@ -367,37 +403,77 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             _dialogs.ShowError($"Failed to open project:\n{ex.Message}", "Open Project Error");
         }
+        finally
+        {
+            IsFileOperationBusy = false;
+        }
     }
 
-    [RelayCommand]
-    private void SaveProject()
+    [RelayCommand(CanExecute = nameof(CanExecuteFileOperation))]
+    private async Task SaveProjectAsync()
     {
+        if (IsFileOperationBusy) return;
         if (string.IsNullOrEmpty(CurrentProjectPath))
         {
-            SaveProjectAs();
+            await SaveProjectAsAsync();
             return;
         }
-        File.WriteAllText(CurrentProjectPath, Document.SerializeToJson());
-        WindowTitle = $"BeamScribe - {Path.GetFileName(CurrentProjectPath)}";
-    }
 
-    [RelayCommand]
-    private void SaveProjectAs()
-    {
-        string? path = _dialogs.SaveFile("BeamScribe Project (*.bsproj)|*.bsproj", ".bsproj", "project.bsproj");
-        if (path == null) return;
-        CurrentProjectPath = path;
-        SaveProject();
-    }
-
-    [RelayCommand]
-    private void ImportFile()
-    {
-        string? path = _dialogs.OpenFile("Vector Files (*.svg;*.dxf)|*.svg;*.dxf|SVG Files (*.svg)|*.svg|DXF Files (*.dxf)|*.dxf");
-        if (path == null) return;
-
+        IsFileOperationBusy = true;
         try
         {
+            await SaveDocumentSnapshotToPathAsync(CurrentProjectPath);
+        }
+        finally
+        {
+            IsFileOperationBusy = false;
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanExecuteFileOperation))]
+    private async Task SaveProjectAsAsync()
+    {
+        if (IsFileOperationBusy) return;
+        IsFileOperationBusy = true;
+        try
+        {
+            string? path = _dialogs.SaveFile("BeamScribe Project (*.bsproj)|*.bsproj", ".bsproj", "project.bsproj");
+            if (path == null) return;
+
+            await SaveDocumentSnapshotToPathAsync(path);
+        }
+        finally
+        {
+            IsFileOperationBusy = false;
+        }
+    }
+
+    private async Task SaveDocumentSnapshotToPathAsync(string path)
+    {
+        try
+        {
+            LaserDocument snapshot = Document.Clone();
+            string json = await Task.Run(() => _serializeProject(snapshot));
+            await _writeAllTextAsync(path, json);
+            CurrentProjectPath = path;
+            WindowTitle = $"BeamScribe - {Path.GetFileName(path)}";
+        }
+        catch (Exception ex)
+        {
+            _dialogs.ShowError($"Failed to save project:\n{ex.Message}", "Save Project Error");
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanExecuteFileOperation))]
+    private async Task ImportFileAsync()
+    {
+        if (IsFileOperationBusy) return;
+        IsFileOperationBusy = true;
+        try
+        {
+            string? path = _dialogs.OpenFile("Vector Files (*.svg;*.dxf)|*.svg;*.dxf|SVG Files (*.svg)|*.svg|DXF Files (*.dxf)|*.dxf");
+            if (path == null) return;
+
             var options = new ImportOptions
             {
                 AutoMapLayers = Settings.AutoMapImportLayers,
@@ -409,18 +485,18 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 WorkAreaHeightMm = ActiveMachine.WorkAreaHeightMm
             };
 
-            // Stage import so canceling out of validation leaves Document and UndoRedo untouched.
+            // Stage import with cloned layers so background parsing is isolated and canceling leaves Document and UndoRedo untouched.
             var stagingDoc = new LaserDocument
             {
-                Layers = new List<LaserLayer>(Document.Layers)
+                Layers = Document.Layers.Select(l => l.Clone()).ToList()
             };
 
             string fileName = Path.GetFileName(path);
             string ext = Path.GetExtension(path).ToLowerInvariant();
             ImportResult res = ext switch
             {
-                ".dxf" => _dxfImporter.ImportFile(path, stagingDoc, options),
-                ".svg" => _svgImporter.ImportFile(path, stagingDoc, options),
+                ".dxf" => await Task.Run(() => _importDxf(path, stagingDoc, options)),
+                ".svg" => await Task.Run(() => _importSvg(path, stagingDoc, options)),
                 _ => BuildUnsupportedFormatResult(ext)
             };
 
@@ -459,6 +535,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             _dialogs.ShowError($"Failed to import file: {ex.Message}", "Import Error");
+        }
+        finally
+        {
+            IsFileOperationBusy = false;
         }
     }
 
@@ -523,8 +603,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
             string? path = _dialogs.SaveFile("G-Code Files (*.gcode;*.nc)|*.gcode;*.nc", ".gcode", "laser_job.gcode");
             if (path != null)
             {
-                File.WriteAllLines(path, result.GCode);
-                Machine.AppendConsole($"Exported {result.GCode.Count} G-code lines to {path}");
+                try
+                {
+                    await _writeAllLinesAsync(path, result.GCode);
+                    Machine.AppendConsole($"Exported {result.GCode.Count} G-code lines to {path}");
+                }
+                catch (Exception ex)
+                {
+                    _dialogs.ShowError($"Failed to export G-code:\n{ex.Message}", "Export G-Code Error");
+                }
             }
         }
         finally
