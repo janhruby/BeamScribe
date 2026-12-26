@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
@@ -30,16 +32,31 @@ public class AsyncWorkflowAndDragDeferralTests
         public int LastErrorThreadId { get; private set; } = -1;
         public int LastValidationDialogThreadId { get; private set; } = -1;
         public string? LastErrorMessage { get; private set; }
+        public string? LastErrorTitle { get; private set; }
+        public string? LastInfoMessage { get; private set; }
+        public string? LastInfoTitle { get; private set; }
+        public IReadOnlyList<string>? LastPreviewGCode { get; private set; }
         public string? OpenPathToReturn { get; set; }
         public string? SavePathToReturn { get; set; }
         public bool ValidationDialogResult { get; set; } = true;
+        public Action? OnShowInfo { get; set; }
+        public Action? OnShowError { get; set; }
+        public Action? OnShowGCodePreview { get; set; }
 
-        public void ShowInfo(string message, string title) => InfoCalls++;
+        public void ShowInfo(string message, string title)
+        {
+            InfoCalls++;
+            LastInfoMessage = message;
+            LastInfoTitle = title;
+            OnShowInfo?.Invoke();
+        }
         public void ShowError(string message, string title)
         {
             ErrorCalls++;
             LastErrorMessage = message;
+            LastErrorTitle = title;
             LastErrorThreadId = Environment.CurrentManagedThreadId;
+            OnShowError?.Invoke();
         }
         public bool ConfirmInfo(string message, string title) => true;
         public bool ConfirmWarning(string message, string title) => true;
@@ -57,7 +74,12 @@ public class AsyncWorkflowAndDragDeferralTests
         public GridArrayDialogResult? ShowGridArrayDialog() => null;
         public void ShowPresetsDialog(JsonStore store, LaserLayer? targetLayer, Action onApplied, Action? onBeforeApply = null) { }
         public MachineProfile? ShowMachineSettingsDialog(JsonStore store, Guid? activeProfileId) => null;
-        public void ShowGCodePreview(ToolpathJob job, MachineProfile machine, IEnumerable<LaserLayer> layers, IReadOnlyList<string> gcode) => PreviewCalls++;
+        public void ShowGCodePreview(ToolpathJob job, MachineProfile machine, IEnumerable<LaserLayer> layers, IReadOnlyList<string> gcode)
+        {
+            PreviewCalls++;
+            LastPreviewGCode = gcode;
+            OnShowGCodePreview?.Invoke();
+        }
         public bool ShowImportValidationDialog(string fileName, ImportResult result)
         {
             ValidationDialogCalls++;
@@ -270,6 +292,178 @@ public class AsyncWorkflowAndDragDeferralTests
                     Directory.Delete(tempDir, recursive: true);
             }
         });
+    }
+
+    [Fact]
+    public Task MainViewModel_ExportAndPreviewCommands_HandleToolpathLimitExceededAndResetState()
+    {
+        return RunOnStaThreadAsync(async () =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeToolpathLimitTest_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var store = new JsonStore(tempDir);
+                var dialogs = new RecordingDialogService();
+                const string limitMessage = "Move budget exceeded (test limit)";
+
+                using var vm = new MainViewModel(
+                    dialogs,
+                    store,
+                    new StubUpdateService(),
+                    generateToolpath: (_, _, _) => throw new ToolpathLimitExceededException("MaxMoves", limitMessage));
+
+                var exportWarningTcs = WatchConsoleLine(
+                    vm.Machine.ConsoleLines,
+                    line => line == $"[WARN] Export G-Code blocked: {limitMessage}");
+
+                await vm.ExportGCodeCommand.ExecuteAsync(null);
+
+                Assert.False(vm.IsGeneratingToolpath);
+                Assert.True(vm.ExportGCodeCommand.CanExecute(null));
+                Assert.True(vm.PreviewToolpathCommand.CanExecute(null));
+                Assert.Equal(1, dialogs.ErrorCalls);
+                Assert.Equal(limitMessage, dialogs.LastErrorMessage);
+                Assert.Equal("Toolpath Limit Exceeded", dialogs.LastErrorTitle);
+                Assert.Equal(0, dialogs.SaveCalls);
+                Assert.Equal(0, dialogs.InfoCalls);
+                await exportWarningTcs.WaitAsync(TimeSpan.FromSeconds(5));
+
+                var previewWarningTcs = WatchConsoleLine(
+                    vm.Machine.ConsoleLines,
+                    line => line == $"[WARN] Toolpath preview blocked: {limitMessage}");
+
+                await vm.PreviewToolpathCommand.ExecuteAsync(null);
+
+                Assert.False(vm.IsGeneratingToolpath);
+                Assert.True(vm.ExportGCodeCommand.CanExecute(null));
+                Assert.True(vm.PreviewToolpathCommand.CanExecute(null));
+                Assert.Equal(2, dialogs.ErrorCalls);
+                Assert.Equal(limitMessage, dialogs.LastErrorMessage);
+                Assert.Equal("Toolpath Limit Exceeded", dialogs.LastErrorTitle);
+                Assert.Equal(0, dialogs.PreviewCalls);
+                await previewWarningTcs.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+        });
+    }
+
+    [Fact]
+    public Task MainViewModel_ExportAndPreviewCommands_HandleEmptyMovesAndKeepBusyDuringDialogs()
+    {
+        return RunOnStaThreadAsync(async () =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeEmptyToolpathTest_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var store = new JsonStore(tempDir);
+                var dialogs = new RecordingDialogService();
+
+                using var vm = new MainViewModel(
+                    dialogs,
+                    store,
+                    new StubUpdateService(),
+                    generateToolpath: (_, _, _) => new ToolpathJob());
+
+                bool busyDuringInfoDialog = false;
+                dialogs.OnShowInfo = () => busyDuringInfoDialog = vm.IsGeneratingToolpath;
+
+                await vm.ExportGCodeCommand.ExecuteAsync(null);
+
+                Assert.True(busyDuringInfoDialog);
+                Assert.False(vm.IsGeneratingToolpath);
+                Assert.True(vm.ExportGCodeCommand.CanExecute(null));
+                Assert.True(vm.PreviewToolpathCommand.CanExecute(null));
+                Assert.Equal(1, dialogs.InfoCalls);
+                Assert.Equal("Nothing to export (no enabled shapes or layers).", dialogs.LastInfoMessage);
+                Assert.Equal("Export G-Code", dialogs.LastInfoTitle);
+                Assert.Equal(0, dialogs.SaveCalls);
+
+                bool busyDuringPreviewDialog = false;
+                dialogs.OnShowGCodePreview = () => busyDuringPreviewDialog = vm.IsGeneratingToolpath;
+
+                await vm.PreviewToolpathCommand.ExecuteAsync(null);
+
+                Assert.True(busyDuringPreviewDialog);
+                Assert.False(vm.IsGeneratingToolpath);
+                Assert.True(vm.ExportGCodeCommand.CanExecute(null));
+                Assert.True(vm.PreviewToolpathCommand.CanExecute(null));
+                Assert.Equal(1, dialogs.PreviewCalls);
+                Assert.NotNull(dialogs.LastPreviewGCode);
+                Assert.Contains("M2", dialogs.LastPreviewGCode);
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+        });
+    }
+
+    [Fact]
+    public Task MainViewModel_ExportAndPreviewCommands_ResetIsGeneratingToolpathWhenDialogThrows()
+    {
+        return RunOnStaThreadAsync(async () =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeDialogThrowTest_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var store = new JsonStore(tempDir);
+                var dialogs = new RecordingDialogService
+                {
+                    OnShowInfo = () => throw new InvalidOperationException("Info dialog failed"),
+                    OnShowGCodePreview = () => throw new InvalidOperationException("Preview dialog failed")
+                };
+
+                using var vm = new MainViewModel(
+                    dialogs,
+                    store,
+                    new StubUpdateService(),
+                    generateToolpath: (_, _, _) => new ToolpathJob());
+
+                await Assert.ThrowsAsync<InvalidOperationException>(() => vm.ExportGCodeCommand.ExecuteAsync(null));
+                Assert.False(vm.IsGeneratingToolpath);
+                Assert.True(vm.ExportGCodeCommand.CanExecute(null));
+                Assert.True(vm.PreviewToolpathCommand.CanExecute(null));
+
+                await Assert.ThrowsAsync<InvalidOperationException>(() => vm.PreviewToolpathCommand.ExecuteAsync(null));
+                Assert.False(vm.IsGeneratingToolpath);
+                Assert.True(vm.ExportGCodeCommand.CanExecute(null));
+                Assert.True(vm.PreviewToolpathCommand.CanExecute(null));
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+        });
+    }
+
+    private static Task<string> WatchConsoleLine(
+        ObservableCollection<string> consoleLines,
+        Func<string, bool> predicate)
+    {
+        var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        NotifyCollectionChangedEventHandler? handler = null;
+        handler = (_, _) =>
+        {
+            for (int i = 0; i < consoleLines.Count; i++)
+            {
+                string line = consoleLines[i];
+                if (predicate(line))
+                {
+                    consoleLines.CollectionChanged -= handler;
+                    tcs.TrySetResult(line);
+                    return;
+                }
+            }
+        };
+
+        consoleLines.CollectionChanged += handler;
+        return tcs.Task;
     }
 
     [Fact]
