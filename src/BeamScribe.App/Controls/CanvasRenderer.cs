@@ -59,8 +59,11 @@ public sealed class CanvasRenderer : IDisposable
     private readonly SKFont _rulerFont = new(SKTypeface.Default, 10f);
     private readonly Dictionary<Guid, LaserLayer> _layerMap = new();
 
+    internal const int MaxGridLinesPerAxis = 2_000;
+
     internal int LastDrawnLeafCount { get; private set; }
     internal int LastCulledShapeCount { get; private set; }
+    internal int LastDrawnGridLineCount { get; private set; }
 
     public CanvasRenderer()
     {
@@ -90,7 +93,7 @@ public sealed class CanvasRenderer : IDisposable
 
         canvas.Save();
         canvas.ClipRect(new SKRect(CanvasViewport.RulerPx, CanvasViewport.RulerPx, viewW, viewH));
-        DrawWorkBed(canvas, viewport, state.Machine);
+        DrawWorkBed(canvas, viewport, viewW, viewH, state.Machine);
         DrawShapes(canvas, viewport, viewW, viewH, state.Document, state.SelectedIds);
         DrawToolpathOverlay(canvas, viewport, state);
         DrawSelectionGizmo(canvas, viewport, state.SelectionBounds);
@@ -102,31 +105,74 @@ public sealed class CanvasRenderer : IDisposable
         canvas.Restore();
     }
 
-    private void DrawWorkBed(SKCanvas canvas, CanvasViewport viewport, MachineProfile machine)
+    private void DrawWorkBed(SKCanvas canvas, CanvasViewport viewport, float viewW, float viewH, MachineProfile machine)
     {
+        LastDrawnGridLineCount = 0;
+
+        double workW = MachineProfileLimits.ClampWorkAreaMm(machine.WorkAreaWidthMm);
+        double workH = MachineProfileLimits.ClampWorkAreaMm(machine.WorkAreaHeightMm);
+
         var bl = viewport.WorldToScreen(new Point2D(0, 0));
-        var tr = viewport.WorldToScreen(new Point2D(machine.WorkAreaWidthMm, machine.WorkAreaHeightMm));
+        var tr = viewport.WorldToScreen(new Point2D(workW, workH));
         var bedRect = new SKRect(bl.X, tr.Y, tr.X, bl.Y);
 
         canvas.DrawRect(bedRect, _bedFill);
 
-        if (viewport.ShowGrid && viewport.GridSpacingMm > 0)
+        if (viewport.ShowGrid &&
+            double.IsFinite(viewport.GridSpacingMm) &&
+            viewport.GridSpacingMm > 0 &&
+            double.IsFinite(viewport.Zoom) &&
+            viewport.Zoom > 0)
         {
-            double step = viewport.GridSpacingMm;
-            while (step * viewport.Zoom < 8.0) step *= 2.0;
-
-            int i = 0;
-            for (double x = 0; x <= machine.WorkAreaWidthMm + 1e-4; x += step, i++)
+            var visibleWorldBounds = ComputeVisibleWorldBounds(viewport, viewW, viewH);
+            if (!visibleWorldBounds.IsEmpty)
             {
-                float sx = viewport.WorldToScreen(new Point2D(x, 0)).X;
-                canvas.DrawLine(sx, bedRect.Top, sx, bedRect.Bottom, (i % 5 == 0) ? _majorGrid : _minorGrid);
-            }
+                double step = Math.Max(0.001, viewport.GridSpacingMm);
+                double minStep = 8.0 / viewport.Zoom;
+                if (step < minStep)
+                {
+                    double pow = Math.Ceiling(Math.Log2(minStep / step));
+                    step *= Math.Pow(2.0, pow);
+                }
 
-            i = 0;
-            for (double y = 0; y <= machine.WorkAreaHeightMm + 1e-4; y += step, i++)
-            {
-                float sy = viewport.WorldToScreen(new Point2D(0, y)).Y;
-                canvas.DrawLine(bedRect.Left, sy, bedRect.Right, sy, (i % 5 == 0) ? _majorGrid : _minorGrid);
+                if (double.IsFinite(step) && step > 0)
+                {
+                    double minX = Math.Max(0.0, visibleWorldBounds.MinX);
+                    double maxX = Math.Min(workW, visibleWorldBounds.MaxX);
+                    if (minX <= maxX)
+                    {
+                        long startIdx = Math.Max(0L, (long)Math.Floor(minX / step));
+                        long maxWorkIdx = (long)Math.Floor((workW + 1e-4) / step);
+                        long endIdx = Math.Min(maxWorkIdx, (long)Math.Ceiling(maxX / step));
+                        int drawnX = 0;
+                        for (long idx = startIdx; idx <= endIdx && drawnX < MaxGridLinesPerAxis; idx++, drawnX++)
+                        {
+                            double x = idx * step;
+                            if (x > workW + 1e-4) break;
+                            float sx = viewport.WorldToScreen(new Point2D(x, 0)).X;
+                            canvas.DrawLine(sx, bedRect.Top, sx, bedRect.Bottom, (idx % 5 == 0) ? _majorGrid : _minorGrid);
+                        }
+                        LastDrawnGridLineCount += drawnX;
+                    }
+
+                    double minY = Math.Max(0.0, visibleWorldBounds.MinY);
+                    double maxY = Math.Min(workH, visibleWorldBounds.MaxY);
+                    if (minY <= maxY)
+                    {
+                        long startIdx = Math.Max(0L, (long)Math.Floor(minY / step));
+                        long maxWorkIdx = (long)Math.Floor((workH + 1e-4) / step);
+                        long endIdx = Math.Min(maxWorkIdx, (long)Math.Ceiling(maxY / step));
+                        int drawnY = 0;
+                        for (long idx = startIdx; idx <= endIdx && drawnY < MaxGridLinesPerAxis; idx++, drawnY++)
+                        {
+                            double y = idx * step;
+                            if (y > workH + 1e-4) break;
+                            float sy = viewport.WorldToScreen(new Point2D(0, y)).Y;
+                            canvas.DrawLine(bedRect.Left, sy, bedRect.Right, sy, (idx % 5 == 0) ? _majorGrid : _minorGrid);
+                        }
+                        LastDrawnGridLineCount += drawnY;
+                    }
+                }
             }
         }
 

@@ -31,7 +31,12 @@ public sealed class JsonStore
     }
 
     public List<MachineProfile> LoadMachineProfiles() =>
-        LoadOrDefault(MachineProfilesPath, CreateDefaultMachineProfiles, SaveMachineProfiles, list => list is { Count: > 0 });
+        LoadOrDefault<List<MachineProfile?>, List<MachineProfile>>(
+            MachineProfilesPath,
+            CreateDefaultMachineProfiles,
+            SaveMachineProfiles,
+            MachineProfileLimits.SanitizeList,
+            list => list.Count > 0);
 
     public void SaveMachineProfiles(IEnumerable<MachineProfile> profiles)
     {
@@ -40,7 +45,12 @@ public sealed class JsonStore
     }
 
     public List<CuttingPreset> LoadCuttingPresets() =>
-        LoadOrDefault(CuttingPresetsPath, CreateDefaultCuttingPresets, SaveCuttingPresets, list => list is { Count: > 0 });
+        LoadOrDefault<List<CuttingPreset?>, List<CuttingPreset>>(
+            CuttingPresetsPath,
+            CreateDefaultCuttingPresets,
+            SaveCuttingPresets,
+            MachineProfileLimits.SanitizeList,
+            list => list.Count > 0);
 
     public void SaveCuttingPresets(IEnumerable<CuttingPreset> presets)
     {
@@ -49,16 +59,27 @@ public sealed class JsonStore
     }
 
     public AppSettings LoadSettings() =>
-        LoadOrDefault(AppSettingsPath, () => new AppSettings(), SaveSettings, settings => settings != null);
+        LoadOrDefault<AppSettings, AppSettings>(
+            AppSettingsPath,
+            () => new AppSettings(),
+            SaveSettings,
+            settings => settings ?? new AppSettings(),
+            settings => settings != null);
 
-    private T LoadOrDefault<T>(string path, Func<T> defaultFactory, Action<T> saveAction, Func<T?, bool> isValid)
+    private TResult LoadOrDefault<TRaw, TResult>(
+        string path,
+        Func<TResult> defaultFactory,
+        Action<TResult> saveAction,
+        Func<TRaw?, TResult> sanitize,
+        Func<TResult, bool> isValid)
     {
         if (File.Exists(path))
         {
             try
             {
-                var loaded = JsonSerializer.Deserialize<T>(File.ReadAllText(path), JsonOptions);
-                if (isValid(loaded)) return loaded!;
+                var raw = JsonSerializer.Deserialize<TRaw>(ReadJsonTextWithLimit(path), JsonOptions);
+                var sanitized = sanitize(raw);
+                if (isValid(sanitized)) return sanitized;
             }
             catch (Exception ex)
             {
@@ -99,8 +120,8 @@ public sealed class JsonStore
 
     public static List<CuttingPreset> ImportPresets(string filePath)
     {
-        return JsonSerializer.Deserialize<List<CuttingPreset>>(ReadJsonTextWithLimit(filePath), JsonOptions)
-               ?? new List<CuttingPreset>();
+        var raw = JsonSerializer.Deserialize<List<CuttingPreset?>>(ReadJsonTextWithLimit(filePath), JsonOptions);
+        return MachineProfileLimits.SanitizeList(raw);
     }
 
     public static void ExportMachineProfiles(string filePath, IEnumerable<MachineProfile> profiles)
@@ -110,8 +131,8 @@ public sealed class JsonStore
 
     public static List<MachineProfile> ImportMachineProfiles(string filePath)
     {
-        return JsonSerializer.Deserialize<List<MachineProfile>>(ReadJsonTextWithLimit(filePath), JsonOptions)
-               ?? new List<MachineProfile>();
+        var raw = JsonSerializer.Deserialize<List<MachineProfile?>>(ReadJsonTextWithLimit(filePath), JsonOptions);
+        return MachineProfileLimits.SanitizeList(raw);
     }
 
     private static string ReadJsonTextWithLimit(string filePath)

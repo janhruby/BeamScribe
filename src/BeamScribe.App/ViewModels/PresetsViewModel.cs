@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
+using System.IO;
+using System.Text.Json;
 using BeamScribe.App.Services;
 using BeamScribe.Core.Models;
 using BeamScribe.Core.Storage;
@@ -199,19 +201,22 @@ public partial class CuttingPresetEditorViewModel : ObservableValidator
             : new ValidationResult("Preset Name is required.");
 
     public static ValidationResult? ValidateThicknessMm(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double v) && v is >= 0 and <= 1000
+        ValidationParsing.TryParseFiniteDouble(value, out double v) &&
+        v is >= ToolpathLimits.MinThicknessMm and <= ToolpathLimits.MaxThicknessMm
             ? ValidationResult.Success
-            : new ValidationResult("Thickness must be a number between 0 and 1000 mm.");
+            : new ValidationResult($"Thickness must be a number between {ToolpathLimits.MinThicknessMm.ToString(CultureInfo.InvariantCulture)} and {ToolpathLimits.MaxThicknessMm.ToString(CultureInfo.InvariantCulture)} mm.");
 
     public static ValidationResult? ValidateSpeedMmPerMin(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double v) && v is >= 1 and <= 100000
+        ValidationParsing.TryParseFiniteDouble(value, out double v) &&
+        v is >= ToolpathLimits.MinSpeedMmPerMin and <= ToolpathLimits.DefaultMaxSpeedMmPerMin
             ? ValidationResult.Success
-            : new ValidationResult("Speed must be a number between 1 and 100000 mm/min.");
+            : new ValidationResult($"Speed must be a number between {ToolpathLimits.MinSpeedMmPerMin.ToString(CultureInfo.InvariantCulture)} and {ToolpathLimits.DefaultMaxSpeedMmPerMin.ToString(CultureInfo.InvariantCulture)} mm/min.");
 
     public static ValidationResult? ValidatePowerPercent(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double v) && v is >= 0 and <= 100
+        ValidationParsing.TryParseFiniteDouble(value, out double v) &&
+        v is >= ToolpathLimits.MinPowerPercent and <= ToolpathLimits.MaxPowerPercent
             ? ValidationResult.Success
-            : new ValidationResult("Power (%) must be a number between 0 and 100.");
+            : new ValidationResult($"Power (%) must be a number between {ToolpathLimits.MinPowerPercent.ToString(CultureInfo.InvariantCulture)} and {ToolpathLimits.MaxPowerPercent.ToString(CultureInfo.InvariantCulture)}.");
 
     public static ValidationResult? ValidatePasses(string? value, ValidationContext _) =>
         ValidationParsing.TryParseInt(value, out int v) && v is >= ToolpathLimits.MinPasses and <= ToolpathLimits.DefaultMaxPasses
@@ -224,9 +229,10 @@ public partial class CuttingPresetEditorViewModel : ObservableValidator
             : new ValidationResult($"Hatch Interval must be a number between {ToolpathLimits.MinHatchIntervalMm.ToString(CultureInfo.InvariantCulture)} and {ToolpathLimits.DefaultMaxHatchIntervalMm.ToString(CultureInfo.InvariantCulture)} mm.");
 
     public static ValidationResult? ValidateHatchAngleDeg(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double v) && v is >= -360 and <= 360
+        ValidationParsing.TryParseFiniteDouble(value, out double v) &&
+        v is >= ToolpathLimits.MinHatchAngleDeg and <= ToolpathLimits.MaxHatchAngleDeg
             ? ValidationResult.Success
-            : new ValidationResult("Hatch Angle must be a number between -360 and 360 degrees.");
+            : new ValidationResult($"Hatch Angle must be a number between {ToolpathLimits.MinHatchAngleDeg.ToString(CultureInfo.InvariantCulture)} and {ToolpathLimits.MaxHatchAngleDeg.ToString(CultureInfo.InvariantCulture)} degrees.");
 
     public static ValidationResult? ValidateOverscanMm(string? value, ValidationContext _) =>
         ValidationParsing.TryParseFiniteDouble(value, out double v) && v is >= ToolpathLimits.MinOverscanMm and <= ToolpathLimits.DefaultMaxOverscanMm
@@ -348,9 +354,10 @@ public partial class PresetsViewModel : ObservableObject
         string q = SearchText.Trim();
         foreach (var p in Presets)
         {
+            if (p is null) continue;
             if (string.IsNullOrEmpty(q) ||
-                p.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                p.Material.Contains(q, StringComparison.OrdinalIgnoreCase))
+                (p.Name ?? string.Empty).Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                (p.Material ?? string.Empty).Contains(q, StringComparison.OrdinalIgnoreCase))
             {
                 FilteredPresets.Add(p);
             }
@@ -453,14 +460,22 @@ public partial class PresetsViewModel : ObservableObject
     {
         string? path = _dialogs.OpenFile("JSON Files (*.json)|*.json");
         if (string.IsNullOrEmpty(path)) return;
-        var imported = JsonStore.ImportPresets(path);
-        foreach (var p in imported)
+        try
         {
-            p.Id = Guid.NewGuid();
-            Presets.Add(p);
+            var imported = JsonStore.ImportPresets(path);
+            foreach (var p in imported)
+            {
+                if (p is null) continue;
+                p.Id = Guid.NewGuid();
+                Presets.Add(p);
+            }
+            RefreshFilter();
+            TrySaveAll();
         }
-        RefreshFilter();
-        TrySaveAll();
+        catch (Exception ex) when (ex is JsonException or InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            _dialogs.ShowError($"Failed to import cutting presets: {ex.Message}", "Import Error");
+        }
     }
 
     [RelayCommand]

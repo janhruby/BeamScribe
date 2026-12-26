@@ -71,11 +71,14 @@ public static class GCodeEmitter
         OriginMode originMode,
         AnchorPoint jobAnchor)
     {
+        ArgumentNullException.ThrowIfNull(profile);
         var lines = new List<string> { "G21", "M5" };
         if (bounds.IsEmpty) return lines;
 
-        int frameS = Math.Max(1, (int)Math.Round(Math.Clamp(profile.FramePowerPercent, 0.1, 20) / 100.0 * profile.MaxSValue));
-        double feed = Math.Max(100, profile.FrameSpeedMmPerMin);
+        int maxS = MachineProfileLimits.ClampMaxSValue(profile.MaxSValue);
+        double framePower = MachineProfileLimits.ClampFramePowerPercent(profile.FramePowerPercent);
+        int frameS = Math.Clamp((int)Math.Round(framePower / 100.0 * maxS), 1, maxS);
+        double feed = MachineProfileLimits.ClampFrameSpeedMmPerMin(profile.FrameSpeedMmPerMin);
         var anchorPt = bounds.GetAnchorPoint(jobAnchor);
 
         var corners = new[]
@@ -329,8 +332,9 @@ public static class GCodeEmitter
 
             bool emitG1 = !_compactMode || _lastMotionCode != "G1";
             double clampedFeed = ToolpathLimits.ClampSpeedMmPerMin(feedRate);
+            int safePowerS = Math.Max(0, powerS);
             bool emitFeed = alwaysEmitFeed || _currentFeed == null || Math.Abs(_currentFeed.Value - clampedFeed) > 0.5;
-            bool emitPower = emitPowerWord && _currentS != powerS;
+            bool emitPower = emitPowerWord && _currentS != safePowerS;
 
             if (emitFeed)
             {
@@ -338,7 +342,7 @@ public static class GCodeEmitter
             }
             if (emitPower)
             {
-                _currentS = powerS;
+                _currentS = safePowerS;
             }
 
             Span<char> lineBuf = stackalloc char[128];
@@ -362,7 +366,7 @@ public static class GCodeEmitter
             if (ok && emitPower)
             {
                 ok = TryAppend(lineBuf, ref pos, " S") &&
-                     TryAppendInt(lineBuf, ref pos, powerS);
+                     TryAppendInt(lineBuf, ref pos, safePowerS);
             }
 
             if (ok)
@@ -383,7 +387,7 @@ public static class GCodeEmitter
                 }
                 if (emitPower)
                 {
-                    sb.Append(" S").Append(powerS.ToString(CultureInfo.InvariantCulture));
+                    sb.Append(" S").Append(safePowerS.ToString(CultureInfo.InvariantCulture));
                 }
                 _lines.Add(sb.ToString());
             }

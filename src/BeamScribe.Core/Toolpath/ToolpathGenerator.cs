@@ -26,7 +26,9 @@ public sealed class ToolpathGenerator
         _limits.ValidateFinite(profile.TravelSpeedEstimateMmPerMin, nameof(profile.TravelSpeedEstimateMmPerMin));
 
         var job = new ToolpathJob();
-        double tol = Math.Max(0.005, profile.CurveToleranceMm);
+        double tol = MachineProfileLimits.ClampCurveToleranceMm(profile.CurveToleranceMm);
+        int maxS = MachineProfileLimits.ClampMaxSValue(profile.MaxSValue);
+        double travelSpeed = MachineProfileLimits.ClampTravelSpeedMmPerMin(profile.TravelSpeedEstimateMmPerMin);
 
         // Group visible leaf shapes by LayerId
         var byLayer = new Dictionary<Guid, List<Polyline2D>>();
@@ -63,8 +65,8 @@ public sealed class ToolpathGenerator
             _limits.ValidatePolylines(layerPolys, cancellationToken);
 
             int passes = Math.Max(ToolpathLimits.MinPasses, layer.Passes);
-            int powerS = (int)Math.Round(Math.Clamp(layer.PowerPercent, 0, 100) / 100.0 * profile.MaxSValue);
-            double feed = Math.Max(1.0, layer.SpeedMmPerMin);
+            int powerS = Math.Clamp((int)Math.Round(Math.Clamp(layer.PowerPercent, 0, 100) / 100.0 * maxS), 0, maxS);
+            double feed = ToolpathLimits.ClampSpeedMmPerMin(layer.SpeedMmPerMin);
 
             if (layer.Mode == LaserOperationMode.Fill)
             {
@@ -123,7 +125,7 @@ public sealed class ToolpathGenerator
                         foreach (var dash in dashedPolys)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            EmitPolylineMoves(job, dash, ref headPos, feed, powerS, profile, layer.Id, _limits);
+                            EmitPolylineMoves(job, dash, ref headPos, feed, powerS, travelSpeed, layer.Id, _limits);
                         }
                     }
                 }
@@ -143,7 +145,7 @@ public sealed class ToolpathGenerator
                         foreach (var poly in optimized)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            EmitPolylineMoves(job, poly, ref headPos, feed, powerS, profile, layer.Id, _limits);
+                            EmitPolylineMoves(job, poly, ref headPos, feed, powerS, travelSpeed, layer.Id, _limits);
                         }
                     }
                 }
@@ -169,7 +171,7 @@ public sealed class ToolpathGenerator
             if (m.IsTravel)
             {
                 travelDist += len;
-                totalMinutes += len / Math.Max(1.0, profile.TravelSpeedEstimateMmPerMin);
+                totalMinutes += len / travelSpeed;
             }
             else
             {
@@ -257,7 +259,7 @@ public sealed class ToolpathGenerator
         ref Point2D headPos,
         double feed,
         int powerS,
-        MachineProfile profile,
+        double travelSpeed,
         Guid layerId,
         ToolpathLimits limits)
     {
@@ -270,7 +272,7 @@ public sealed class ToolpathGenerator
             job.Moves.Add(new ToolpathMove(
                 headPos, start,
                 IsTravel: true, IsOverscan: false,
-                profile.TravelSpeedEstimateMmPerMin, 0, layerId));
+                travelSpeed, 0, layerId));
         }
 
         var prev = start;
