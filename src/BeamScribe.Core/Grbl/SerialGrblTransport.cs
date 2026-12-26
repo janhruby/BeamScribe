@@ -8,20 +8,50 @@ public sealed class SerialGrblTransport : IGrblTransport
     public const string VirtualPortName = "[Virtual GRBL Simulator]";
     public const int MaxIncomingLineLength = 4096;
 
+    internal const int WriteTimeoutMs = 2000;
     private const int EmergencyStopWriteLockTimeoutMs = 500;
 
     private SerialPort? _port;
+    private SerialWriteChannel? _writeChannel;
     private CancellationTokenSource? _readCts;
     private Thread? _readThread;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly object _writeCancelLock = new();
     private CancellationTokenSource? _writeQueueCts = new();
+    private readonly int _writeTimeoutMs = WriteTimeoutMs;
     private string _lineEnding = "\n";
     private volatile bool _isReadLoopAlive;
     private volatile bool _disposed;
     private int _emergencyStopPending;
 
-    public bool IsConnected => _port is { IsOpen: true } && _isReadLoopAlive;
+    public SerialGrblTransport()
+    {
+    }
+
+    internal SerialGrblTransport(
+        Func<Stream> streamProvider,
+        Action? discardOutBuffer = null,
+        Action<byte[], int, int>? writeSync = null,
+        Func<bool>? isOpen = null,
+        Action? onClose = null,
+        int writeTimeoutMs = WriteTimeoutMs,
+        string portName = "TEST_PORT")
+    {
+        ArgumentNullException.ThrowIfNull(streamProvider);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(writeTimeoutMs);
+
+        _writeTimeoutMs = writeTimeoutMs;
+        PortName = portName;
+        _isReadLoopAlive = true;
+        _writeChannel = new SerialWriteChannel(
+            IsOpen: isOpen ?? (() => _isReadLoopAlive),
+            GetBaseStream: streamProvider,
+            DiscardOutBuffer: discardOutBuffer ?? (() => { }),
+            WriteSync: writeSync ?? ((buf, offset, count) => streamProvider().Write(buf, offset, count)),
+            Close: onClose);
+    }
+
+    public bool IsConnected => IsChannelConnected(_writeChannel);
     public string PortName { get; private set; } = string.Empty;
 
     public event Action<string>? LineReceived;
@@ -82,7 +112,7 @@ public sealed class SerialGrblTransport : IGrblTransport
             DtrEnable = opts.DtrEnable,
             RtsEnable = opts.RtsEnable,
             ReadTimeout = 100,
-            WriteTimeout = 2000
+            WriteTimeout = _writeTimeoutMs
         };
 
         using var cancelReg = ct.Register(() =>
@@ -120,6 +150,12 @@ public sealed class SerialGrblTransport : IGrblTransport
         }
 
         _port = sp;
+        _writeChannel = new SerialWriteChannel(
+            IsOpen: () => sp.IsOpen,
+            GetBaseStream: () => sp.BaseStream,
+            DiscardOutBuffer: sp.DiscardOutBuffer,
+            WriteSync: (buf, offset, count) => sp.Write(buf, offset, count),
+            Close: null);
         PortName = port;
         _readCts = new CancellationTokenSource();
         _isReadLoopAlive = true;
@@ -136,11 +172,13 @@ public sealed class SerialGrblTransport : IGrblTransport
     public async Task DisconnectAsync()
     {
         var port = _port;
+        var channel = _writeChannel;
         var thread = _readThread;
         var cts = _readCts;
 
         _isReadLoopAlive = false;
         _port = null;
+        _writeChannel = null;
         _readThread = null;
         _readCts = null;
         PortName = string.Empty;
@@ -166,6 +204,14 @@ public sealed class SerialGrblTransport : IGrblTransport
             catch { }
             port.Dispose();
         }
+        else if (channel?.Close != null)
+        {
+            try
+            {
+                channel.Close();
+            }
+            catch { }
+        }
 
         if (thread != null && thread.IsAlive)
         {
@@ -177,8 +223,8 @@ public sealed class SerialGrblTransport : IGrblTransport
 
     public async Task SendLineAsync(string line, CancellationToken ct = default)
     {
-        var sp = _port;
-        if (sp is not { IsOpen: true } || !_isReadLoopAlive)
+        var channel = _writeChannel;
+        if (!IsChannelConnected(channel))
         {
             throw new InvalidOperationException("Serial port is not connected.");
         }
@@ -198,21 +244,45 @@ public sealed class SerialGrblTransport : IGrblTransport
 
         using (linkedCts)
         {
-            await _writeLock.WaitAsync(linkedCts.Token).ConfigureAwait(false);
+            bool lockAcquired = false;
             try
             {
+                try
+                {
+                    await _writeLock.WaitAsync(linkedCts.Token).ConfigureAwait(false);
+                    lockAcquired = true;
+                }
+                catch (ObjectDisposedException) when (linkedCts.IsCancellationRequested)
+                {
+                    if (ct.IsCancellationRequested)
+                    {
+                        throw new OperationCanceledException(ct);
+                    }
+
+                    throw new OperationCanceledException("Serial write was cancelled.", linkedCts.Token);
+                }
+
                 linkedCts.Token.ThrowIfCancellationRequested();
-                if (sp is not { IsOpen: true } || !_isReadLoopAlive)
+                channel = _writeChannel;
+                if (!IsChannelConnected(channel))
                 {
                     throw new InvalidOperationException("Serial port is not connected.");
                 }
 
                 byte[] bytes = Encoding.ASCII.GetBytes(sanitized + _lineEnding);
-                sp.Write(bytes, 0, bytes.Length);
+                await WriteBufferAsync(
+                    channel!,
+                    bytes,
+                    cancelToken: linkedCts.Token,
+                    callerToken: ct,
+                    timeoutMs: _writeTimeoutMs).ConfigureAwait(false);
             }
             finally
             {
-                _writeLock.Release();
+                if (lockAcquired)
+                {
+                    try { _writeLock.Release(); } catch (ObjectDisposedException) { }
+                }
             }
         }
     }
@@ -227,8 +297,8 @@ public sealed class SerialGrblTransport : IGrblTransport
             bool lockAcquired = false;
             try
             {
-                var sp = _port;
-                if (sp is not { IsOpen: true } || !_isReadLoopAlive)
+                var channel = _writeChannel;
+                if (!IsChannelConnected(channel))
                 {
                     ErrorOccurred?.Invoke("Serial emergency stop (0x18) failed: Serial port is not connected.");
                     return;
@@ -241,15 +311,20 @@ public sealed class SerialGrblTransport : IGrblTransport
                     return;
                 }
 
-                sp = _port;
-                if (sp is not { IsOpen: true } || !_isReadLoopAlive)
+                channel = _writeChannel;
+                if (!IsChannelConnected(channel))
                 {
                     ErrorOccurred?.Invoke("Serial emergency stop (0x18) failed: Serial port is not connected.");
                     return;
                 }
 
-                byte[] buf = { 0x18 };
-                sp.Write(buf, 0, 1);
+                byte[] buf = [0x18];
+                await WriteBufferAsync(
+                    channel!,
+                    buf,
+                    cancelToken: ct,
+                    callerToken: ct,
+                    timeoutMs: _writeTimeoutMs).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -272,10 +347,21 @@ public sealed class SerialGrblTransport : IGrblTransport
 
     public void SendRealtimeByte(byte value)
     {
-        var sp = _port;
-        if (sp is not { IsOpen: true } || !_isReadLoopAlive) return;
+        var channel = _writeChannel;
+        if (!IsChannelConnected(channel)) return;
         if (value != 0x18 && Volatile.Read(ref _emergencyStopPending) > 0) return;
-        if (!_writeLock.Wait(500))
+
+        bool lockAcquired;
+        try
+        {
+            lockAcquired = _writeLock.Wait(EmergencyStopWriteLockTimeoutMs);
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        if (!lockAcquired)
         {
             if (value == 0x18)
             {
@@ -283,11 +369,13 @@ public sealed class SerialGrblTransport : IGrblTransport
             }
             return;
         }
+
         try
         {
-            if (sp is not { IsOpen: true } || !_isReadLoopAlive) return;
-            byte[] buf = { value };
-            sp.Write(buf, 0, 1);
+            channel = _writeChannel;
+            if (!IsChannelConnected(channel)) return;
+            byte[] buf = [value];
+            channel!.WriteSync(buf, 0, 1);
         }
         catch (Exception ex)
         {
@@ -295,17 +383,17 @@ public sealed class SerialGrblTransport : IGrblTransport
         }
         finally
         {
-            _writeLock.Release();
+            try { _writeLock.Release(); } catch (ObjectDisposedException) { }
         }
     }
 
-    private void CancelPendingWrites(bool disposing = false)
+    internal void CancelPendingWrites(bool disposing = false)
     {
         CancellationTokenSource? oldCts;
         lock (_writeCancelLock)
         {
             oldCts = _writeQueueCts;
-            _writeQueueCts = disposing ? null : new CancellationTokenSource();
+            _writeQueueCts = (disposing || _disposed) ? null : new CancellationTokenSource();
         }
 
         if (oldCts != null)
@@ -314,6 +402,71 @@ public sealed class SerialGrblTransport : IGrblTransport
             oldCts.Dispose();
         }
     }
+
+    private bool IsChannelConnected(SerialWriteChannel? channel)
+    {
+        if (channel is null || !_isReadLoopAlive) return false;
+        try
+        {
+            return channel.IsOpen();
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    internal static async Task WriteBufferAsync(
+        SerialWriteChannel channel,
+        byte[] bytes,
+        CancellationToken cancelToken,
+        CancellationToken callerToken,
+        int timeoutMs)
+    {
+        using var timeoutCts = new CancellationTokenSource(timeoutMs);
+        using var writeCts = CancellationTokenSource.CreateLinkedTokenSource(cancelToken, timeoutCts.Token);
+        using var cancelReg = writeCts.Token.Register(() =>
+        {
+            try
+            {
+                channel.DiscardOutBuffer();
+            }
+            catch
+            {
+                // Best-effort abort of in-flight overlapped serial write; ignore port close/dispose races.
+            }
+        });
+
+        try
+        {
+            Stream stream = channel.GetBaseStream();
+            await stream.WriteAsync(bytes.AsMemory(), writeCts.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (cancelToken.IsCancellationRequested)
+        {
+            if (callerToken.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(callerToken);
+            }
+
+            throw new OperationCanceledException("Serial write was cancelled.", ex, cancelToken);
+        }
+        catch (Exception ex) when (timeoutCts.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Serial write timed out after {timeoutMs} ms.", ex);
+        }
+    }
+
+    internal sealed record SerialWriteChannel(
+        Func<bool> IsOpen,
+        Func<Stream> GetBaseStream,
+        Action DiscardOutBuffer,
+        Action<byte[], int, int> WriteSync,
+        Action? Close);
 
     private void ReadLoop(SerialPort sp, CancellationToken ct)
     {
@@ -391,11 +544,14 @@ public sealed class SerialGrblTransport : IGrblTransport
     {
         _disposed = true;
         _isReadLoopAlive = false;
+        var channel = _writeChannel;
+        _writeChannel = null;
         CancelPendingWrites(disposing: true);
         _readCts?.Cancel();
         try { _port?.Close(); } catch { }
         _port?.Dispose();
         _port = null;
+        try { channel?.Close?.Invoke(); } catch { }
         try { _readThread?.Join(500); } catch { }
         _readThread = null;
         _readCts?.Dispose();
