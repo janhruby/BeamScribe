@@ -372,6 +372,17 @@ public abstract class ShapeItem
         _ => 1.0
     };
 
+    protected void CopyBasePropertiesTo(ShapeItem target, bool preserveIds)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        target.Id = preserveIds ? Id : Guid.NewGuid();
+        target.Name = Name;
+        target.LayerId = LayerId;
+        target.Transform = Transform;
+        target.IsVisible = IsVisible;
+        target.IsLocked = IsLocked;
+    }
+
     public abstract ShapeItem CloneWithNewIds(bool preserveIds = false);
 }
 
@@ -423,17 +434,12 @@ public sealed class LineShape : ShapeItem
     {
         var clone = new LineShape
         {
-            Id = preserveIds ? Id : Guid.NewGuid(),
-            Name = Name,
-            LayerId = LayerId,
-            Transform = Transform,
-            IsVisible = IsVisible,
-            IsLocked = IsLocked,
             X1 = X1,
             Y1 = Y1,
             X2 = X2,
             Y2 = Y2
         };
+        CopyBasePropertiesTo(clone, preserveIds);
         clone.CopyCacheFrom(this);
         return clone;
     }
@@ -501,6 +507,14 @@ public abstract class SizedShape : ShapeItem
         var pt = scaleMatrix.TransformPoint(new Point2D(originalTransform.Tx, originalTransform.Ty));
         Transform = new Matrix2D(originalTransform.M11, 0, 0, originalTransform.M22, pt.X, pt.Y);
     }
+
+    protected void CopySizedPropertiesTo(SizedShape target, bool preserveIds)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        CopyBasePropertiesTo(target, preserveIds);
+        target.LocalWidth = LocalWidth;
+        target.LocalHeight = LocalHeight;
+    }
 }
 
 public sealed class RectangleShape : SizedShape
@@ -553,16 +567,9 @@ public sealed class RectangleShape : SizedShape
     {
         var clone = new RectangleShape
         {
-            Id = preserveIds ? Id : Guid.NewGuid(),
-            Name = Name,
-            LayerId = LayerId,
-            Transform = Transform,
-            IsVisible = IsVisible,
-            IsLocked = IsLocked,
-            LocalWidth = LocalWidth,
-            LocalHeight = LocalHeight,
             CornerRadius = CornerRadius
         };
+        CopySizedPropertiesTo(clone, preserveIds);
         clone.CopyCacheFrom(this);
         return clone;
     }
@@ -593,17 +600,8 @@ public sealed class EllipseShape : SizedShape
 
     public override ShapeItem CloneWithNewIds(bool preserveIds = false)
     {
-        var clone = new EllipseShape
-        {
-            Id = preserveIds ? Id : Guid.NewGuid(),
-            Name = Name,
-            LayerId = LayerId,
-            Transform = Transform,
-            IsVisible = IsVisible,
-            IsLocked = IsLocked,
-            LocalWidth = LocalWidth,
-            LocalHeight = LocalHeight
-        };
+        var clone = new EllipseShape();
+        CopySizedPropertiesTo(clone, preserveIds);
         clone.CopyCacheFrom(this);
         return clone;
     }
@@ -657,14 +655,9 @@ public sealed class PathShape : ShapeItem
     {
         var clone = new PathShape
         {
-            Id = preserveIds ? Id : Guid.NewGuid(),
-            Name = Name,
-            LayerId = LayerId,
-            Transform = Transform,
-            IsVisible = IsVisible,
-            IsLocked = IsLocked,
             SubPaths = new List<Polyline2D>(_subPaths)
         };
+        CopyBasePropertiesTo(clone, preserveIds);
         clone.CopyCacheFrom(this);
         return clone;
     }
@@ -832,18 +825,13 @@ public sealed class TextShape : ShapeItem
     {
         var clone = new TextShape
         {
-            Id = preserveIds ? Id : Guid.NewGuid(),
-            Name = Name,
-            LayerId = LayerId,
-            Transform = Transform,
-            IsVisible = IsVisible,
-            IsLocked = IsLocked,
             Text = Text,
             FontFamily = FontFamily,
             FontSizeMm = FontSizeMm,
             IsBold = IsBold,
             IsItalic = IsItalic
         };
+        CopyBasePropertiesTo(clone, preserveIds);
         clone.CopyCacheFrom(this);
         if (_localPolylinesByTolerance is { Count: > 0 } localCache)
         {
@@ -1203,14 +1191,9 @@ public sealed class GroupShape : ShapeItem
     {
         var clone = new GroupShape
         {
-            Id = preserveIds ? Id : Guid.NewGuid(),
-            Name = Name,
-            LayerId = LayerId,
-            Transform = Transform,
-            IsVisible = IsVisible,
-            IsLocked = IsLocked,
             Children = Children.Select(c => c.CloneWithNewIds(preserveIds)).ToList()
         };
+        CopyBasePropertiesTo(clone, preserveIds);
         clone.CopyCacheFrom(this);
         return clone;
     }

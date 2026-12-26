@@ -176,16 +176,224 @@ public class AsyncToolpathAndSnapshotTests
 
         public override ShapeItem CloneWithNewIds(bool preserveIds = false)
         {
-            return new CallbackTestShape(_onEvaluate)
-            {
-                Id = preserveIds ? Id : Guid.NewGuid(),
-                Name = Name,
-                LayerId = LayerId,
-                Transform = Transform,
-                IsVisible = IsVisible,
-                IsLocked = IsLocked
-            };
+            var clone = new CallbackTestShape(_onEvaluate);
+            CopyBasePropertiesTo(clone, preserveIds);
+            return clone;
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ShapeItem_CloneWithNewIds_CopiesAllPropertiesAndIsolatesMutations(bool preserveIds)
+    {
+        var layerId = Guid.NewGuid();
+        var transform = Matrix2D.Multiply(
+            Matrix2D.CreateTranslation(12.5, -7.25),
+            Matrix2D.CreateRotationDegrees(30, 0, 0));
+
+        var line = new LineShape
+        {
+            Id = Guid.NewGuid(),
+            Name = "CustomLine",
+            LayerId = layerId,
+            Transform = transform,
+            IsVisible = false,
+            IsLocked = true,
+            X1 = 1.5,
+            Y1 = 2.5,
+            X2 = 15.0,
+            Y2 = -4.0
+        };
+
+        var rect = new RectangleShape
+        {
+            Id = Guid.NewGuid(),
+            Name = "CustomRect",
+            LayerId = layerId,
+            Transform = transform,
+            IsVisible = false,
+            IsLocked = true,
+            LocalWidth = 73.5,
+            LocalHeight = 41.25,
+            CornerRadius = 6.5
+        };
+
+        var ellipse = new EllipseShape
+        {
+            Id = Guid.NewGuid(),
+            Name = "CustomEllipse",
+            LayerId = layerId,
+            Transform = transform,
+            IsVisible = false,
+            IsLocked = true,
+            LocalWidth = 64.0,
+            LocalHeight = 28.5
+        };
+
+        var subPath = new Polyline2D(
+            new[] { new Point2D(0, 0), new Point2D(12, 4), new Point2D(6, 15) },
+            isClosed: true);
+        var path = new PathShape
+        {
+            Id = Guid.NewGuid(),
+            Name = "CustomPath",
+            LayerId = layerId,
+            Transform = transform,
+            IsVisible = false,
+            IsLocked = true,
+            SubPaths = new List<Polyline2D> { subPath }
+        };
+
+        var text = new TextShape
+        {
+            Id = Guid.NewGuid(),
+            Name = "CustomText",
+            LayerId = layerId,
+            Transform = transform,
+            IsVisible = false,
+            IsLocked = true,
+            Text = "BeamScribe",
+            FontFamily = "Consolas",
+            FontSizeMm = 18.5,
+            IsBold = true,
+            IsItalic = true
+        };
+
+        var nestedChild = new RectangleShape
+        {
+            Id = Guid.NewGuid(),
+            Name = "NestedChild",
+            LayerId = layerId,
+            Transform = Matrix2D.CreateTranslation(3, 4),
+            IsVisible = false,
+            IsLocked = true,
+            LocalWidth = 11.0,
+            LocalHeight = 9.0,
+            CornerRadius = 1.5
+        };
+        var group = new GroupShape
+        {
+            Id = Guid.NewGuid(),
+            Name = "CustomGroup",
+            LayerId = layerId,
+            Transform = transform,
+            IsVisible = false,
+            IsLocked = true,
+            Children = new List<ShapeItem> { nestedChild }
+        };
+
+        var clonedLine = Assert.IsType<LineShape>(line.CloneWithNewIds(preserveIds));
+        var clonedRect = Assert.IsType<RectangleShape>(rect.CloneWithNewIds(preserveIds));
+        var clonedEllipse = Assert.IsType<EllipseShape>(ellipse.CloneWithNewIds(preserveIds));
+        var clonedPath = Assert.IsType<PathShape>(path.CloneWithNewIds(preserveIds));
+        var clonedText = Assert.IsType<TextShape>(text.CloneWithNewIds(preserveIds));
+        var clonedGroup = Assert.IsType<GroupShape>(group.CloneWithNewIds(preserveIds));
+
+        static void AssertBaseProperties(ShapeItem original, ShapeItem clone, bool expectedPreserveIds)
+        {
+            Assert.NotSame(original, clone);
+            Assert.NotEqual(Guid.Empty, clone.Id);
+            if (expectedPreserveIds)
+            {
+                Assert.Equal(original.Id, clone.Id);
+            }
+            else
+            {
+                Assert.NotEqual(original.Id, clone.Id);
+            }
+
+            Assert.Equal(original.Name, clone.Name);
+            Assert.Equal(original.LayerId, clone.LayerId);
+            Assert.Equal(original.Transform, clone.Transform);
+            Assert.Equal(original.IsVisible, clone.IsVisible);
+            Assert.Equal(original.IsLocked, clone.IsLocked);
+        }
+
+        AssertBaseProperties(line, clonedLine, preserveIds);
+        Assert.Equal(1.5, clonedLine.X1);
+        Assert.Equal(2.5, clonedLine.Y1);
+        Assert.Equal(15.0, clonedLine.X2);
+        Assert.Equal(-4.0, clonedLine.Y2);
+
+        AssertBaseProperties(rect, clonedRect, preserveIds);
+        Assert.Equal(73.5, clonedRect.LocalWidth);
+        Assert.Equal(41.25, clonedRect.LocalHeight);
+        Assert.Equal(6.5, clonedRect.CornerRadius);
+
+        AssertBaseProperties(ellipse, clonedEllipse, preserveIds);
+        Assert.Equal(64.0, clonedEllipse.LocalWidth);
+        Assert.Equal(28.5, clonedEllipse.LocalHeight);
+
+        AssertBaseProperties(path, clonedPath, preserveIds);
+        Assert.NotSame(path.SubPaths, clonedPath.SubPaths);
+        Assert.Single(clonedPath.SubPaths);
+        Assert.Equal(subPath.Points, clonedPath.SubPaths[0].Points);
+        Assert.Equal(subPath.IsClosed, clonedPath.SubPaths[0].IsClosed);
+
+        AssertBaseProperties(text, clonedText, preserveIds);
+        Assert.Equal("BeamScribe", clonedText.Text);
+        Assert.Equal("Consolas", clonedText.FontFamily);
+        Assert.Equal(18.5, clonedText.FontSizeMm);
+        Assert.True(clonedText.IsBold);
+        Assert.True(clonedText.IsItalic);
+
+        AssertBaseProperties(group, clonedGroup, preserveIds);
+        Assert.NotSame(group.Children, clonedGroup.Children);
+        var clonedNestedChild = Assert.IsType<RectangleShape>(Assert.Single(clonedGroup.Children));
+        AssertBaseProperties(nestedChild, clonedNestedChild, preserveIds);
+        Assert.Equal(11.0, clonedNestedChild.LocalWidth);
+        Assert.Equal(9.0, clonedNestedChild.LocalHeight);
+        Assert.Equal(1.5, clonedNestedChild.CornerRadius);
+
+        // Mutate originals and verify cloned instances remain isolated
+        line.Name = "MutatedLine";
+        line.Transform = Matrix2D.Identity;
+        line.IsVisible = true;
+        line.IsLocked = false;
+        line.X1 = 999;
+
+        rect.LocalWidth = 999;
+        rect.LocalHeight = 888;
+        rect.CornerRadius = 0;
+
+        ellipse.LocalWidth = 777;
+        ellipse.LocalHeight = 666;
+
+        path.SubPaths.Clear();
+
+        text.Text = "Changed";
+        text.FontFamily = "Arial";
+        text.FontSizeMm = 5;
+        text.IsBold = false;
+        text.IsItalic = false;
+
+        nestedChild.LocalWidth = 555;
+        group.Children.Clear();
+
+        Assert.Equal("CustomLine", clonedLine.Name);
+        Assert.Equal(transform, clonedLine.Transform);
+        Assert.False(clonedLine.IsVisible);
+        Assert.True(clonedLine.IsLocked);
+        Assert.Equal(1.5, clonedLine.X1);
+
+        Assert.Equal(73.5, clonedRect.LocalWidth);
+        Assert.Equal(41.25, clonedRect.LocalHeight);
+        Assert.Equal(6.5, clonedRect.CornerRadius);
+
+        Assert.Equal(64.0, clonedEllipse.LocalWidth);
+        Assert.Equal(28.5, clonedEllipse.LocalHeight);
+
+        Assert.Single(clonedPath.SubPaths);
+
+        Assert.Equal("BeamScribe", clonedText.Text);
+        Assert.Equal("Consolas", clonedText.FontFamily);
+        Assert.Equal(18.5, clonedText.FontSizeMm);
+        Assert.True(clonedText.IsBold);
+        Assert.True(clonedText.IsItalic);
+
+        Assert.Single(clonedGroup.Children);
+        Assert.Equal(11.0, clonedNestedChild.LocalWidth);
     }
 
     [Fact]
