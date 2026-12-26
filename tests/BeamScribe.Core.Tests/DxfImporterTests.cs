@@ -241,7 +241,146 @@ public class DxfImporterTests
         Assert.Equal(6, totalPolylines);
         Assert.DoesNotContain(res.Issues, i => i.Code == "DXF_BLOCK_CYCLE");
         Assert.DoesNotContain(res.Issues, i => i.Code == "DXF_ENTITY_LIMIT");
+        Assert.DoesNotContain(res.Issues, i => i.Code == "DXF_VERTEX_LIMIT");
         Assert.DoesNotContain(res.Issues, i => i.Code == "DXF_BLOCK_DEPTH");
+    }
+
+    [Fact]
+    public void ImportFile_NonCyclicDagBulgePolylineBomb_StopsAtVertexBudgetAndEmitsWarning()
+    {
+        var dxf = new DxfFile();
+        dxf.Header.Version = DxfAcadVersion.R2000;
+        dxf.Header.DefaultDrawingUnits = DxfUnits.Millimeters;
+
+        // 40-vertex closed bulge LWPOLYLINE (radius 2,000 mm, Bulge = 1.0) in leaf block B0
+        const int vertexCount = 40;
+        const double radius = 2000.0;
+        var vertices = Enumerable.Range(0, vertexCount)
+            .Select(i =>
+            {
+                double angle = 2.0 * Math.PI * i / vertexCount;
+                return new DxfLwPolylineVertex
+                {
+                    X = radius * Math.Cos(angle),
+                    Y = radius * Math.Sin(angle),
+                    Bulge = 1.0
+                };
+            })
+            .ToArray();
+
+        var leafBlock = new DxfBlock { Name = "B0" };
+        leafBlock.Entities.Add(new DxfLwPolyline(vertices) { IsClosed = true, Layer = "0" });
+        dxf.Blocks.Add(leafBlock);
+
+        // 4-level DAG: B1 -> 10x B0, B2 -> 10x B1, B3 -> 10x B2, modelspace -> 5x B3 (5,000 leaf expansions)
+        for (int level = 1; level <= 3; level++)
+        {
+            var block = new DxfBlock { Name = $"B{level}" };
+            for (int copy = 0; copy < 10; copy++)
+            {
+                block.Entities.Add(new DxfInsert
+                {
+                    Name = $"B{level - 1}",
+                    Location = new DxfPoint(copy * 1.0, 0, 0),
+                    Layer = "0"
+                });
+            }
+
+            dxf.Blocks.Add(block);
+        }
+
+        for (int copy = 0; copy < 5; copy++)
+        {
+            dxf.Entities.Add(new DxfInsert
+            {
+                Name = "B3",
+                Location = new DxfPoint(0, copy * 1.0, 0),
+                Layer = "0"
+            });
+        }
+
+        string tempPath = Path.Combine(Path.GetTempPath(), $"beamscribe-vertex-dag-{Guid.NewGuid():N}.dxf");
+        try
+        {
+            dxf.Save(tempPath);
+
+            var doc = LaserDocument.CreateDefault();
+            var sw = Stopwatch.StartNew();
+            var res = new DxfImporter().ImportFile(tempPath, doc, new ImportOptions
+            {
+                AutoJoinOpenPaths = false,
+                CurveToleranceMm = 0.05
+            });
+            sw.Stop();
+
+            var polylines = res.RootGroup.Children.OfType<PathShape>().SelectMany(s => s.SubPaths).ToList();
+            long totalVertices = polylines.Sum(p => (long)p.Points.Count);
+
+            Assert.True(polylines.Count > 0, "Expected partial geometry before vertex budget was reached.");
+            Assert.All(polylines, p =>
+            {
+                Assert.True(p.IsClosed);
+                Assert.True(p.Points.Count >= 3);
+            });
+            Assert.True(totalVertices <= DxfImporter.MaxTotalVertices, $"Expected <= {DxfImporter.MaxTotalVertices} vertices, got {totalVertices}.");
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), $"Expected fast completion, took {sw.Elapsed}");
+
+            var limitIssue = Assert.Single(res.Issues, i => i.Code == "DXF_VERTEX_LIMIT");
+            Assert.Equal(ImportIssueSeverity.Warning, limitIssue.Severity);
+            Assert.DoesNotContain(res.Issues, i => i.Code == "DXF_ENTITY_LIMIT");
+            Assert.DoesNotContain(res.Issues, i => i.Code == "DXF_BLOCK_CYCLE");
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+            {
+                File.Delete(tempPath);
+            }
+        }
+    }
+
+    [Fact]
+    public void ImportDxf_SingleOversizedBulgeLwPolyline_StopsDuringTessellationAndPreservesPriorGeometry()
+    {
+        var dxf = new DxfFile();
+        dxf.Header.DefaultDrawingUnits = DxfUnits.Millimeters;
+
+        // Valid prior geometry that should remain intact after the oversized polyline hits the vertex budget
+        dxf.Entities.Add(new DxfLine(new DxfPoint(0, 0, 0), new DxfPoint(25, 0, 0)) { Layer = "CUT" });
+
+        // Single LWPOLYLINE with 10,000 large-chord bulge segments (radius ~1,000 mm -> 128 steps each -> ~1,280,000 vertices)
+        const int vertexCount = 10_000;
+        var vertices = Enumerable.Range(0, vertexCount)
+            .Select(i => new DxfLwPolylineVertex
+            {
+                X = i * 50.0,
+                Y = (i % 2) * 2000.0,
+                Bulge = 1.0
+            })
+            .ToArray();
+        dxf.Entities.Add(new DxfLwPolyline(vertices) { IsClosed = false, Layer = "CUT" });
+
+        var doc = LaserDocument.CreateDefault();
+        var sw = Stopwatch.StartNew();
+        var res = new DxfImporter().ImportDxf(dxf, "OversizedBulge", doc, new ImportOptions
+        {
+            AutoJoinOpenPaths = false,
+            CurveToleranceMm = 0.05
+        });
+        sw.Stop();
+
+        var polylines = res.RootGroup.Children.OfType<PathShape>().SelectMany(s => s.SubPaths).ToList();
+        long totalVertices = polylines.Sum(p => (long)p.Points.Count);
+
+        var preservedLine = Assert.Single(polylines);
+        Assert.False(preservedLine.IsClosed);
+        Assert.Equal(2, preservedLine.Points.Count);
+        Assert.True(totalVertices <= DxfImporter.MaxTotalVertices);
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), $"Expected fast completion, took {sw.Elapsed}");
+
+        var limitIssue = Assert.Single(res.Issues, i => i.Code == "DXF_VERTEX_LIMIT");
+        Assert.Equal(ImportIssueSeverity.Warning, limitIssue.Severity);
+        Assert.DoesNotContain(res.Issues, i => i.Code == "DXF_ENTITY_LIMIT");
     }
 
     [Fact]
