@@ -310,7 +310,7 @@ public class ImportValidationAndSafetyClampsTests
             var preset = Assert.Single(presets);
 
             Assert.Equal(ToolpathLimits.MaxThicknessMm, preset.ThicknessMm);
-            Assert.Equal(ToolpathLimits.MaxSpeedMmPerMin, preset.SpeedMmPerMin);
+            Assert.Equal(ToolpathLimits.DefaultMaxSpeedMmPerMin, preset.SpeedMmPerMin);
             Assert.Equal(ToolpathLimits.MaxPowerPercent, preset.PowerPercent);
             Assert.Equal(ToolpathLimits.DefaultMaxPasses, preset.Passes);
             Assert.Equal(ToolpathLimits.MinHatchIntervalMm, preset.HatchIntervalMm);

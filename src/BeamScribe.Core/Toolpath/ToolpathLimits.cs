@@ -20,6 +20,9 @@ public sealed class ToolpathLimits
     public const int MinPasses = 1;
     public const int DefaultMaxPasses = 100;
 
+    public const double MinSpeedMmPerMin = 1.0;
+    public const double DefaultMaxSpeedMmPerMin = 100_000.0;
+
     public const double DefaultMaxCoordinateMm = 100_000.0;
     public const int DefaultMaxScanlinesPerLayer = 50_000;
     public const int DefaultMaxDashesPerPolyline = 50_000;
@@ -39,10 +42,6 @@ public sealed class ToolpathLimits
     public const double DefaultMaxOverscanMm = 1_000.0;
 
     public const double DefaultMaxKerfOffsetMm = 1_000.0;
-
-    public const double MinSpeedMmPerMin = 1.0;
-    public const double MaxSpeedMmPerMin = 60_000.0;
-    public const double DefaultSpeedMmPerMin = 600.0;
 
     public const double MinPowerPercent = 0.0;
     public const double MaxPowerPercent = 100.0;
@@ -66,6 +65,7 @@ public sealed class ToolpathLimits
     public static ToolpathLimits Default { get; } = new();
 
     public int MaxPasses { get; init; } = DefaultMaxPasses;
+    public double MaxSpeedMmPerMin { get; init; } = DefaultMaxSpeedMmPerMin;
     public double MaxCoordinateMm { get; init; } = DefaultMaxCoordinateMm;
     public int MaxScanlinesPerLayer { get; init; } = DefaultMaxScanlinesPerLayer;
     public int MaxDashesPerPolyline { get; init; } = DefaultMaxDashesPerPolyline;
@@ -172,6 +172,13 @@ public sealed class ToolpathLimits
         ValidateFinite(layer.DashLengthMm, nameof(layer.DashLengthMm));
         ValidateFinite(layer.DashGapMm, nameof(layer.DashGapMm));
 
+        if (layer.SpeedMmPerMin > MaxSpeedMmPerMin)
+        {
+            throw new ToolpathLimitExceededException(
+                nameof(MaxSpeedMmPerMin),
+                $"Layer '{layer.Name}' speed ({layer.SpeedMmPerMin:0.###} mm/min) exceeds the maximum allowed limit of {MaxSpeedMmPerMin:0.###} mm/min.");
+        }
+
         if (layer.HatchIntervalMm > MaxHatchIntervalMm)
         {
             throw new ToolpathLimitExceededException(
@@ -269,6 +276,9 @@ public sealed class ToolpathLimits
 
     public static int ClampPasses(int passes) => Math.Clamp(passes, MinPasses, DefaultMaxPasses);
 
+    public static double ClampSpeedMmPerMin(double value) =>
+        double.IsFinite(value) ? Math.Clamp(value, MinSpeedMmPerMin, DefaultMaxSpeedMmPerMin) : 600.0;
+
     public static double ClampHatchIntervalMm(double value) =>
         double.IsFinite(value) ? Math.Clamp(value, MinHatchIntervalMm, DefaultMaxHatchIntervalMm) : 0.12;
 
@@ -283,9 +293,6 @@ public sealed class ToolpathLimits
 
     public static double ClampKerfOffsetMm(double value) =>
         double.IsFinite(value) ? Math.Clamp(value, -DefaultMaxKerfOffsetMm, DefaultMaxKerfOffsetMm) : 0.0;
-
-    public static double ClampSpeedMmPerMin(double value) =>
-        double.IsFinite(value) ? Math.Clamp(value, MinSpeedMmPerMin, MaxSpeedMmPerMin) : DefaultSpeedMmPerMin;
 
     public static double ClampPowerPercent(double value) =>
         double.IsFinite(value) ? Math.Clamp(value, MinPowerPercent, MaxPowerPercent) : DefaultPowerPercent;

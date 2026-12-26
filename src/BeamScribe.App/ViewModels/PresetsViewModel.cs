@@ -208,9 +208,9 @@ public partial class CuttingPresetEditorViewModel : ObservableValidator
 
     public static ValidationResult? ValidateSpeedMmPerMin(string? value, ValidationContext _) =>
         ValidationParsing.TryParseFiniteDouble(value, out double v) &&
-        v is >= ToolpathLimits.MinSpeedMmPerMin and <= ToolpathLimits.MaxSpeedMmPerMin
+        v is >= ToolpathLimits.MinSpeedMmPerMin and <= ToolpathLimits.DefaultMaxSpeedMmPerMin
             ? ValidationResult.Success
-            : new ValidationResult($"Speed must be a number between {ToolpathLimits.MinSpeedMmPerMin.ToString(CultureInfo.InvariantCulture)} and {ToolpathLimits.MaxSpeedMmPerMin.ToString(CultureInfo.InvariantCulture)} mm/min.");
+            : new ValidationResult($"Speed must be a number between {ToolpathLimits.MinSpeedMmPerMin.ToString(CultureInfo.InvariantCulture)} and {ToolpathLimits.DefaultMaxSpeedMmPerMin.ToString(CultureInfo.InvariantCulture)} mm/min.");
 
     public static ValidationResult? ValidatePowerPercent(string? value, ValidationContext _) =>
         ValidationParsing.TryParseFiniteDouble(value, out double v) &&

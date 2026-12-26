@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
-using Clipper2Lib;
 using BeamScribe.Core.Geometry;
 using BeamScribe.Core.Models;
 
@@ -10,6 +9,12 @@ namespace BeamScribe.Core.Toolpath;
 
 public static class HatchFillGenerator
 {
+    private readonly record struct SweepEdge(
+        double YMin,
+        double YMax,
+        double XAtYMin,
+        double InvSlope);
+
     internal readonly record struct HatchSegment(
         Point2D WorldLeadStart,
         Point2D WorldBurnStart,
@@ -162,26 +167,38 @@ public static class HatchFillGenerator
 
         if (normalized.Count == 0) return PreparedHatchPlan.Empty;
 
-        var polys = Clipper2Helper.ToPolylines2D(normalized, isClosed: true);
-        if (polys.Count == 0) return PreparedHatchPlan.Empty;
-
         double angleDeg = layer.HatchAngleDeg;
         var toLocal = Matrix2D.CreateRotationDegrees(-angleDeg);
         var toWorld = Matrix2D.CreateRotationDegrees(angleDeg);
 
-        var rotatedPolys = polys.Select(p => p.Transform(toLocal)).ToList();
-        var rotatedBounds = Rect2D.Empty;
-        foreach (var rp in rotatedPolys)
+        double minXBound = double.PositiveInfinity;
+        double minYBound = double.PositiveInfinity;
+        double maxXBound = double.NegativeInfinity;
+        double maxYBound = double.NegativeInfinity;
+        int totalVertices = 0;
+
+        foreach (var path in normalized)
         {
-            rotatedBounds = rotatedBounds.Union(rp.GetBounds());
+            if (path.Count < 3) continue;
+            totalVertices += path.Count;
+            for (int i = 0; i < path.Count; i++)
+            {
+                var pt = path[i];
+                var local = toLocal.TransformPoint(new Point2D(pt.X / Clipper2Helper.Scale, pt.Y / Clipper2Helper.Scale));
+                if (local.X < minXBound) minXBound = local.X;
+                if (local.Y < minYBound) minYBound = local.Y;
+                if (local.X > maxXBound) maxXBound = local.X;
+                if (local.Y > maxYBound) maxYBound = local.Y;
+            }
         }
-        if (rotatedBounds.IsEmpty) return PreparedHatchPlan.Empty;
+
+        if (totalVertices == 0) return PreparedHatchPlan.Empty;
 
         double interval = Math.Max(ToolpathLimits.MinHatchIntervalMm, layer.HatchIntervalMm);
-        double minX = rotatedBounds.MinX - 1.0;
-        double maxX = rotatedBounds.MaxX + 1.0;
-        double startY = rotatedBounds.MinY + interval * 0.5;
-        double endY = rotatedBounds.MaxY;
+        double minX = minXBound - 1.0;
+        double maxX = maxXBound + 1.0;
+        double startY = minYBound + interval * 0.5;
+        double endY = maxYBound;
 
         activeLimits.ValidateScaledClipperCoordinate(minX, "X");
         activeLimits.ValidateScaledClipperCoordinate(maxX, "X");
@@ -194,55 +211,37 @@ public static class HatchFillGenerator
         activeLimits.ValidateScanlineCount(rawScanlineCount, layer.Name);
         int scanlineCount = (int)rawScanlineCount;
 
-        var scanlines = new Paths64(scanlineCount);
-        long minXScaled = (long)Math.Round(minX * Clipper2Helper.Scale);
-        long maxXScaled = (long)Math.Round(maxX * Clipper2Helper.Scale);
-        for (int i = 0; i < scanlineCount; i++)
+        cancellationToken.ThrowIfCancellationRequested();
+        var edges = new List<SweepEdge>(totalVertices);
+        foreach (var path in normalized)
         {
-            if ((i & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
-            double y = startY + i * interval;
-            if (y > endY)
+            int count = path.Count;
+            if (count < 3) continue;
+
+            var lastPt = path[count - 1];
+            var prev = toLocal.TransformPoint(new Point2D(lastPt.X / Clipper2Helper.Scale, lastPt.Y / Clipper2Helper.Scale));
+            for (int j = 0; j < count; j++)
             {
-                break;
+                var pt = path[j];
+                var curr = toLocal.TransformPoint(new Point2D(pt.X / Clipper2Helper.Scale, pt.Y / Clipper2Helper.Scale));
+                if (prev.Y != curr.Y)
+                {
+                    if (prev.Y < curr.Y)
+                    {
+                        edges.Add(new SweepEdge(prev.Y, curr.Y, prev.X, (curr.X - prev.X) / (curr.Y - prev.Y)));
+                    }
+                    else
+                    {
+                        edges.Add(new SweepEdge(curr.Y, prev.Y, curr.X, (prev.X - curr.X) / (prev.Y - curr.Y)));
+                    }
+                }
+                prev = curr;
             }
-            long iy = (long)Math.Round(y * Clipper2Helper.Scale);
-            scanlines.Add(new Path64
-            {
-                new Point64(minXScaled, iy),
-                new Point64(maxXScaled, iy)
-            });
         }
 
-        if (scanlines.Count == 0) return PreparedHatchPlan.Empty;
+        if (edges.Count == 0) return PreparedHatchPlan.Empty;
 
-        cancellationToken.ThrowIfCancellationRequested();
-        var clipped = Clipper2Helper.ClipOpenScanlines(Clipper2Helper.ToPaths64(rotatedPolys), scanlines);
-        if (clipped.Count == 0) return PreparedHatchPlan.Empty;
-        cancellationToken.ThrowIfCancellationRequested();
-
-        // Group clipped horizontal segments by quantized Y row
-        var rows = new SortedDictionary<long, List<(double X1, double X2)>>();
-        int totalSegments = 0;
-        foreach (var seg in clipped)
-        {
-            if (seg.Count < 2) continue;
-            long yKey = seg[0].Y;
-            double x1 = seg[0].X / Clipper2Helper.Scale;
-            double x2 = seg[^1].X / Clipper2Helper.Scale;
-            if (Math.Abs(x2 - x1) < 1e-4) continue;
-            double left = Math.Min(x1, x2);
-            double right = Math.Max(x1, x2);
-
-            if (!rows.TryGetValue(yKey, out var list))
-            {
-                list = new List<(double, double)>();
-                rows[yKey] = list;
-            }
-            list.Add((left, right));
-            totalSegments++;
-        }
-
-        if (totalSegments == 0) return PreparedHatchPlan.Empty;
+        edges.Sort((a, b) => a.YMin.CompareTo(b.YMin));
 
         int maxS = MachineProfileLimits.ClampMaxSValue(profile.MaxSValue);
         int powerS = Math.Clamp((int)Math.Round(Math.Clamp(layer.PowerPercent, 0, 100) / 100.0 * maxS), 0, maxS);
@@ -251,41 +250,132 @@ public static class HatchFillGenerator
         double overscan = Math.Max(ToolpathLimits.MinOverscanMm, layer.OverscanMm);
         bool hasOverscan = overscan > 1e-4;
 
-        var preparedSegments = new List<HatchSegment>(totalSegments);
+        var preparedSegments = new List<HatchSegment>(scanlineCount);
+        var activeEdges = new List<SweepEdge>();
+        var intersections = new List<double>();
+        int nextEdgeIndex = 0;
         bool leftToRight = true;
-        foreach (var (yKey, segments) in rows)
+        long lastQuantizedY = long.MinValue;
+
+        for (int i = 0; i < scanlineCount; i++)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            double yLocal = yKey / Clipper2Helper.Scale;
-            segments.Sort((a, b) => a.X1.CompareTo(b.X1));
-            if (!leftToRight)
+            if ((i & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
+
+            double y = startY + i * interval;
+            if (y > endY)
             {
-                segments.Reverse();
+                break;
             }
 
-            foreach (var (segLeft, segRight) in segments)
+            long iy = (long)Math.Round(y * Clipper2Helper.Scale);
+            if (iy == lastQuantizedY)
             {
-                var localBurnStart = leftToRight ? new Point2D(segLeft, yLocal) : new Point2D(segRight, yLocal);
-                var localBurnEnd = leftToRight ? new Point2D(segRight, yLocal) : new Point2D(segLeft, yLocal);
+                continue;
+            }
+            lastQuantizedY = iy;
+            double yLocal = iy / Clipper2Helper.Scale;
 
-                double dir = leftToRight ? 1.0 : -1.0;
-                var localLeadStart = hasOverscan
-                    ? new Point2D(localBurnStart.X - dir * overscan, yLocal)
-                    : localBurnStart;
-                var localLeadEnd = hasOverscan
-                    ? new Point2D(localBurnEnd.X + dir * overscan, yLocal)
-                    : localBurnEnd;
-
-                var worldLeadStart = toWorld.TransformPoint(localLeadStart);
-                var worldBurnStart = toWorld.TransformPoint(localBurnStart);
-                var worldBurnEnd = toWorld.TransformPoint(localBurnEnd);
-                var worldLeadEnd = toWorld.TransformPoint(localLeadEnd);
-
-                preparedSegments.Add(new HatchSegment(worldLeadStart, worldBurnStart, worldBurnEnd, worldLeadEnd));
+            while (nextEdgeIndex < edges.Count && edges[nextEdgeIndex].YMin <= yLocal)
+            {
+                var candidate = edges[nextEdgeIndex++];
+                if (candidate.YMax > yLocal)
+                {
+                    activeEdges.Add(candidate);
+                }
             }
 
-            leftToRight = !leftToRight;
+            intersections.Clear();
+            int writeIndex = 0;
+            for (int a = 0; a < activeEdges.Count; a++)
+            {
+                var edge = activeEdges[a];
+                if (edge.YMax <= yLocal)
+                {
+                    continue;
+                }
+
+                activeEdges[writeIndex++] = edge;
+                intersections.Add(edge.XAtYMin + (yLocal - edge.YMin) * edge.InvSlope);
+            }
+
+            if (writeIndex < activeEdges.Count)
+            {
+                activeEdges.RemoveRange(writeIndex, activeEdges.Count - writeIndex);
+            }
+
+            int pairLimit = intersections.Count & ~1;
+            if (pairLimit < 2)
+            {
+                continue;
+            }
+
+            intersections.Sort();
+
+            bool emittedOnRow = false;
+            if (leftToRight)
+            {
+                for (int k = 0; k < pairLimit; k += 2)
+                {
+                    double segLeft = intersections[k];
+                    double segRight = intersections[k + 1];
+                    if (segRight - segLeft < 1e-4)
+                    {
+                        continue;
+                    }
+
+                    var localBurnStart = new Point2D(segLeft, yLocal);
+                    var localBurnEnd = new Point2D(segRight, yLocal);
+                    var localLeadStart = hasOverscan
+                        ? new Point2D(segLeft - overscan, yLocal)
+                        : localBurnStart;
+                    var localLeadEnd = hasOverscan
+                        ? new Point2D(segRight + overscan, yLocal)
+                        : localBurnEnd;
+
+                    preparedSegments.Add(new HatchSegment(
+                        toWorld.TransformPoint(localLeadStart),
+                        toWorld.TransformPoint(localBurnStart),
+                        toWorld.TransformPoint(localBurnEnd),
+                        toWorld.TransformPoint(localLeadEnd)));
+                    emittedOnRow = true;
+                }
+            }
+            else
+            {
+                for (int k = pairLimit - 2; k >= 0; k -= 2)
+                {
+                    double segLeft = intersections[k];
+                    double segRight = intersections[k + 1];
+                    if (segRight - segLeft < 1e-4)
+                    {
+                        continue;
+                    }
+
+                    var localBurnStart = new Point2D(segRight, yLocal);
+                    var localBurnEnd = new Point2D(segLeft, yLocal);
+                    var localLeadStart = hasOverscan
+                        ? new Point2D(segRight + overscan, yLocal)
+                        : localBurnStart;
+                    var localLeadEnd = hasOverscan
+                        ? new Point2D(segLeft - overscan, yLocal)
+                        : localBurnEnd;
+
+                    preparedSegments.Add(new HatchSegment(
+                        toWorld.TransformPoint(localLeadStart),
+                        toWorld.TransformPoint(localBurnStart),
+                        toWorld.TransformPoint(localBurnEnd),
+                        toWorld.TransformPoint(localLeadEnd)));
+                    emittedOnRow = true;
+                }
+            }
+
+            if (emittedOnRow)
+            {
+                leftToRight = !leftToRight;
+            }
         }
+
+        if (preparedSegments.Count == 0) return PreparedHatchPlan.Empty;
 
         return new PreparedHatchPlan(
             preparedSegments,
