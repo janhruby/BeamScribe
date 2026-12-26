@@ -58,7 +58,6 @@ public sealed class CanvasRenderer : IDisposable
 
     private SKPathEffect? _travelDashEffect;
     private float _travelDashZoom;
-    private readonly float[] _travelDashIntervals = new float[2];
     private readonly SKPaint _travelPaint;
     private readonly SKPaint _cutOverlayPaint = new() { Color = ToolpathPalette.CutOverlayColor, StrokeWidth = 1.2f, Style = SKPaintStyle.Stroke, IsAntialias = true };
     private readonly SKPaint _overscanOverlayPaint = new() { Color = ToolpathPalette.OverscanColor, StrokeWidth = 1f, Style = SKPaintStyle.Stroke, IsAntialias = true };
@@ -496,7 +495,7 @@ public sealed class CanvasRenderer : IDisposable
         float panYF = (float)viewport.PanY;
         if (!float.IsFinite(zoomF) || zoomF <= 0f || !float.IsFinite(panXF) || !float.IsFinite(panYF)) return;
 
-        float dashWorld = 4f / zoomF;
+        float dashWorld = ToolpathPalette.TravelDashLengthPx / zoomF;
         if (!float.IsFinite(dashWorld) || dashWorld <= 0f) return;
 
         _toolpathOverlayCache.Update(state.ToolpathOverlay);
@@ -511,9 +510,7 @@ public sealed class CanvasRenderer : IDisposable
 
         if (_travelDashEffect is null || _travelDashZoom != zoomF)
         {
-            _travelDashIntervals[0] = dashWorld;
-            _travelDashIntervals[1] = dashWorld;
-            var nextEffect = SKPathEffect.CreateDash(_travelDashIntervals, 0f);
+            var nextEffect = ToolpathPalette.CreateTravelDashEffect(zoomF);
             _travelPaint.PathEffect = nextEffect;
             _travelDashEffect?.Dispose();
             _travelDashEffect = nextEffect;

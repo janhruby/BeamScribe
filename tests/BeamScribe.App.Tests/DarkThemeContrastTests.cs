@@ -135,7 +135,22 @@ public class DarkThemeContrastTests
         Assert.Contains("ToolpathPalette.BedFillColor", content, StringComparison.Ordinal);
         Assert.Contains("ToolpathPalette.TravelColor", content, StringComparison.Ordinal);
         Assert.Contains("ToolpathPalette.OverscanColor", content, StringComparison.Ordinal);
-        Assert.Contains("ToolpathPalette.CreateTravelDashEffect()", content, StringComparison.Ordinal);
+        Assert.Contains("ToolpathPalette.CreateTravelDashEffect(", content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ToolpathPalette_CreateTravelDashEffect_CreatesEffectAndValidatesScale()
+    {
+        using var defaultEffect = ToolpathPalette.CreateTravelDashEffect();
+        using var scaledEffect = ToolpathPalette.CreateTravelDashEffect(2.5f);
+
+        Assert.NotNull(defaultEffect);
+        Assert.NotNull(scaledEffect);
+        Assert.Throws<ArgumentOutOfRangeException>(() => ToolpathPalette.CreateTravelDashEffect(0f));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ToolpathPalette.CreateTravelDashEffect(-1f));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ToolpathPalette.CreateTravelDashEffect(float.NaN));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ToolpathPalette.CreateTravelDashEffect(float.PositiveInfinity));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ToolpathPalette.CreateTravelDashEffect(float.Epsilon));
     }
 
     private static void AssertTriggerSetter(
