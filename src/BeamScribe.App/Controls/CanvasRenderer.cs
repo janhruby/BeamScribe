@@ -669,24 +669,35 @@ public sealed class CanvasRenderer : IDisposable
         return new Point(topCenter.X, topCenter.Y - 22.0);
     }
 
+    public static void WriteResizeHandleScreenPositions(CanvasViewport viewport, Rect2D b, Span<Point> destination)
+    {
+        if (destination.Length < 8)
+            throw new ArgumentException("Destination span must hold at least 8 points.", nameof(destination));
+
+        var sp0 = viewport.WorldToScreen(new Point2D(b.MinX, b.MinY));
+        var sp1 = viewport.WorldToScreen(new Point2D(b.Center.X, b.MinY));
+        var sp2 = viewport.WorldToScreen(new Point2D(b.MaxX, b.MinY));
+        var sp3 = viewport.WorldToScreen(new Point2D(b.MinX, b.Center.Y));
+        var sp4 = viewport.WorldToScreen(new Point2D(b.MaxX, b.Center.Y));
+        var sp5 = viewport.WorldToScreen(new Point2D(b.MinX, b.MaxY));
+        var sp6 = viewport.WorldToScreen(new Point2D(b.Center.X, b.MaxY));
+        var sp7 = viewport.WorldToScreen(new Point2D(b.MaxX, b.MaxY));
+
+        destination[0] = new Point(sp0.X, sp0.Y);
+        destination[1] = new Point(sp1.X, sp1.Y);
+        destination[2] = new Point(sp2.X, sp2.Y);
+        destination[3] = new Point(sp3.X, sp3.Y);
+        destination[4] = new Point(sp4.X, sp4.Y);
+        destination[5] = new Point(sp5.X, sp5.Y);
+        destination[6] = new Point(sp6.X, sp6.Y);
+        destination[7] = new Point(sp7.X, sp7.Y);
+    }
+
     public static Point[] GetResizeHandleScreenPositions(CanvasViewport viewport, Rect2D b)
     {
-        Point ToPt(double x, double y)
-        {
-            var sp = viewport.WorldToScreen(new Point2D(x, y));
-            return new Point(sp.X, sp.Y);
-        }
-        return new[]
-        {
-            ToPt(b.MinX, b.MinY),
-            ToPt(b.Center.X, b.MinY),
-            ToPt(b.MaxX, b.MinY),
-            ToPt(b.MinX, b.Center.Y),
-            ToPt(b.MaxX, b.Center.Y),
-            ToPt(b.MinX, b.MaxY),
-            ToPt(b.Center.X, b.MaxY),
-            ToPt(b.MaxX, b.MaxY)
-        };
+        var result = new Point[8];
+        WriteResizeHandleScreenPositions(viewport, b, result);
+        return result;
     }
 
     private static SKColor ParseSkColor(string hex)
