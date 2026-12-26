@@ -13,6 +13,8 @@ public enum AlignMode
     Bottom
 }
 
+public readonly record struct SelectionSummary(Rect2D Bounds, bool HasUnlockedShape, int MatchedCount);
+
 public static class DocumentEditor
 {
     public const double MaxOffsetMm = 5_000.0;
@@ -24,19 +26,103 @@ public static class DocumentEditor
 
     public static List<ShapeItem> GetSelectedShapes(LaserDocument doc, IReadOnlyCollection<Guid> selectedIds)
     {
-        if (selectedIds.Count == 0) return new List<ShapeItem>();
-        return doc.Shapes.Where(s => selectedIds.Contains(s.Id)).ToList();
+        int targetCount = selectedIds.Count;
+        if (targetCount == 0) return new List<ShapeItem>();
+
+        var shapes = doc.Shapes;
+        int shapeCount = shapes.Count;
+        if (shapeCount == 0) return new List<ShapeItem>();
+
+        var result = new List<ShapeItem>(Math.Min(targetCount, shapeCount));
+        if (selectedIds is HashSet<Guid> hashSet)
+        {
+            for (int i = 0; i < shapeCount; i++)
+            {
+                var s = shapes[i];
+                if (!hashSet.Contains(s.Id)) continue;
+                result.Add(s);
+                if (result.Count == targetCount) break;
+            }
+        }
+        else if (selectedIds is IReadOnlySet<Guid> readOnlySet)
+        {
+            for (int i = 0; i < shapeCount; i++)
+            {
+                var s = shapes[i];
+                if (!readOnlySet.Contains(s.Id)) continue;
+                result.Add(s);
+                if (result.Count == targetCount) break;
+            }
+        }
+        else
+        {
+            for (int i = 0; i < shapeCount; i++)
+            {
+                var s = shapes[i];
+                if (!selectedIds.Contains(s.Id)) continue;
+                result.Add(s);
+                if (result.Count == targetCount) break;
+            }
+        }
+
+        return result;
+    }
+
+    public static SelectionSummary GetSelectionSummary(LaserDocument doc, IReadOnlyCollection<Guid> selectedIds)
+    {
+        int targetCount = selectedIds.Count;
+        if (targetCount == 0) return new SelectionSummary(Rect2D.Empty, HasUnlockedShape: false, MatchedCount: 0);
+
+        var shapes = doc.Shapes;
+        int shapeCount = shapes.Count;
+        if (shapeCount == 0) return new SelectionSummary(Rect2D.Empty, HasUnlockedShape: false, MatchedCount: 0);
+
+        var bounds = Rect2D.Empty;
+        bool hasUnlocked = false;
+        int matched = 0;
+
+        if (selectedIds is HashSet<Guid> hashSet)
+        {
+            for (int i = 0; i < shapeCount; i++)
+            {
+                var s = shapes[i];
+                if (!hashSet.Contains(s.Id)) continue;
+
+                bounds = bounds.Union(s.GetWorldBounds());
+                if (!s.IsLocked) hasUnlocked = true;
+                if (++matched == targetCount) break;
+            }
+        }
+        else if (selectedIds is IReadOnlySet<Guid> readOnlySet)
+        {
+            for (int i = 0; i < shapeCount; i++)
+            {
+                var s = shapes[i];
+                if (!readOnlySet.Contains(s.Id)) continue;
+
+                bounds = bounds.Union(s.GetWorldBounds());
+                if (!s.IsLocked) hasUnlocked = true;
+                if (++matched == targetCount) break;
+            }
+        }
+        else
+        {
+            for (int i = 0; i < shapeCount; i++)
+            {
+                var s = shapes[i];
+                if (!selectedIds.Contains(s.Id)) continue;
+
+                bounds = bounds.Union(s.GetWorldBounds());
+                if (!s.IsLocked) hasUnlocked = true;
+                if (++matched == targetCount) break;
+            }
+        }
+
+        return new SelectionSummary(bounds, hasUnlocked, matched);
     }
 
     public static Rect2D GetSelectionBounds(LaserDocument doc, IReadOnlyCollection<Guid> selectedIds)
-    {
-        var bounds = Rect2D.Empty;
-        foreach (var s in GetSelectedShapes(doc, selectedIds))
-        {
-            bounds = bounds.Union(s.GetWorldBounds());
-        }
-        return bounds;
-    }
+        => GetSelectionSummary(doc, selectedIds).Bounds;
 
     public static bool DeleteShapes(LaserDocument doc, IReadOnlyCollection<Guid> selectedIds, UndoRedoManager undo)
     {

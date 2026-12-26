@@ -52,4 +52,6 @@ public sealed class SelectionState
     public List<ShapeItem> GetSelectedShapes(LaserDocument doc) => DocumentEditor.GetSelectedShapes(doc, SelectedIds);
 
     public Rect2D GetSelectionBounds(LaserDocument doc) => DocumentEditor.GetSelectionBounds(doc, SelectedIds);
+
+    public SelectionSummary GetSelectionSummary(LaserDocument doc) => DocumentEditor.GetSelectionSummary(doc, SelectedIds);
 }

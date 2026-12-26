@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using BeamScribe.App.ViewModels;
+using BeamScribe.Core.Editing;
 using BeamScribe.Core.Geometry;
 using BeamScribe.Core.Models;
 using BeamScribe.Core.Toolpath;
@@ -23,6 +24,7 @@ public enum CanvasTool
 public partial class LaserCanvasControl : UserControl
 {
     private readonly CanvasViewport _viewport = new();
+    private readonly DocumentHitTester _hitTester = new();
     private CanvasRenderer? _renderer = new();
 
     public LaserDocument Document { get; private set; } = LaserDocument.CreateDefault();
@@ -338,15 +340,7 @@ public partial class LaserCanvasControl : UserControl
             if (box.Width > 0.5 || box.Height > 0.5)
             {
                 var hits = new List<Guid>();
-                foreach (var s in Document.Shapes)
-                {
-                    if (!s.IsVisible || !IsShapeLayerVisible(s)) continue;
-                    var sb = s.GetWorldBounds();
-                    if (!sb.IsEmpty && box.Intersects(sb))
-                    {
-                        hits.Add(s.Id);
-                    }
-                }
+                _hitTester.CollectShapesInMarquee(Document, box, hits);
                 Selection.AddRange(hits);
             }
         }
@@ -416,16 +410,22 @@ public partial class LaserCanvasControl : UserControl
     private ShapeItem? HitTestShape(Point2D world)
     {
         double hitTolMm = Math.Max(1.5, 6.0 / _viewport.Zoom);
-        for (int i = Document.Shapes.Count - 1; i >= 0; i--)
-        {
-            var s = Document.Shapes[i];
-            if (!s.IsVisible || !IsShapeLayerVisible(s)) continue;
-            if (s.HitTest(world, hitTolMm))
-            {
-                return s;
-            }
-        }
-        return null;
+        return _hitTester.HitTestShape(Document, world, hitTolMm);
+    }
+
+    internal ShapeItem? HitTestShapeForTest(Point2D world) => HitTestShape(world);
+
+    internal List<Guid> CollectMarqueeHitsForTest(Rect2D box)
+    {
+        var hits = new List<Guid>();
+        _hitTester.CollectShapesInMarquee(Document, box, hits);
+        return hits;
+    }
+
+    internal Cursor UpdateHoverCursorForTest(Point px, Point2D world)
+    {
+        UpdateHoverCursor(px, world);
+        return SkCanvas.Cursor;
     }
 
     private static Cursor GetResizeHandleCursor(int handleIndex) => handleIndex switch
@@ -474,7 +474,8 @@ public partial class LaserCanvasControl : UserControl
             return;
         }
 
-        var selBounds = Selection.GetSelectionBounds(Document);
+        var selectionSummary = Selection.GetSelectionSummary(Document);
+        var selBounds = selectionSummary.Bounds;
         if (!selBounds.IsEmpty)
         {
             var rotHandlePx = CanvasRenderer.GetRotateHandleScreenPos(_viewport, selBounds);
@@ -499,16 +500,10 @@ public partial class LaserCanvasControl : UserControl
             return;
         }
 
-        if (!selBounds.IsEmpty && selBounds.Contains(world))
+        if (selectionSummary.HasUnlockedShape && !selBounds.IsEmpty && selBounds.Contains(world))
         {
-            foreach (var selected in Selection.GetSelectedShapes(Document))
-            {
-                if (!selected.IsLocked)
-                {
-                    SkCanvas.Cursor = Cursors.SizeAll;
-                    return;
-                }
-            }
+            SkCanvas.Cursor = Cursors.SizeAll;
+            return;
         }
 
         SkCanvas.Cursor = Cursors.Arrow;
@@ -831,19 +826,10 @@ public partial class LaserCanvasControl : UserControl
             state);
     }
 
-    private bool IsShapeLayerVisible(ShapeItem shape)
-    {
-        foreach (var (leaf, _) in shape.EnumerateLeafShapesWithTransform())
-        {
-            var layer = Document.GetLayer(leaf.LayerId);
-            if (layer == null || layer.IsVisible) return true;
-        }
-        return false;
-    }
-
     private int HitTestResizeHandle(Point px, Rect2D bounds)
     {
-        var handles = CanvasRenderer.GetResizeHandleScreenPositions(_viewport, bounds);
+        Span<Point> handles = stackalloc Point[8];
+        CanvasRenderer.WriteResizeHandleScreenPositions(_viewport, bounds, handles);
         for (int i = 0; i < handles.Length; i++)
         {
             if (Distance(px, handles[i]) <= 8.0) return i;
