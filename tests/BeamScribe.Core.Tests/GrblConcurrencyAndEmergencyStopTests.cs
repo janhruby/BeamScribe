@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.IO;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using BeamScribe.Core.Grbl;
@@ -170,6 +173,188 @@ public class GrblConcurrencyAndEmergencyStopTests
         Assert.True(errorThreadId > 0);
     }
 
+    [Fact]
+    public async Task SerialGrblTransport_SendLineAsync_WritesAsynchronouslyWithoutBlockingCallerThread()
+    {
+        using var stream = new ControlledAsyncWriteStream(stallNextWrite: true);
+        using var transport = new SerialGrblTransport(
+            streamProvider: () => stream,
+            discardOutBuffer: stream.AbortActiveWrite);
+
+        Task sendTask = transport.SendLineAsync("G0 X10 Y20");
+        Assert.False(sendTask.IsCompleted);
+
+        await stream.WaitForWriteStartAsync(TimeSpan.FromSeconds(3));
+        Assert.False(sendTask.IsCompleted);
+
+        stream.CompleteActiveWrite();
+        await sendTask;
+
+        Assert.Equal("G0 X10 Y20\n", Encoding.ASCII.GetString(stream.WrittenBytes));
+    }
+
+    [Fact]
+    public async Task SerialGrblTransport_SendLineAsync_MidFlightCancelPendingWrites_AbortsViaDiscardOutBufferAndReleasesLock()
+    {
+        using var stream = new ControlledAsyncWriteStream(stallNextWrite: true, ignoreCancellationToken: true);
+        int discardCalls = 0;
+        using var transport = new SerialGrblTransport(
+            streamProvider: () => stream,
+            discardOutBuffer: () =>
+            {
+                Interlocked.Increment(ref discardCalls);
+                stream.AbortActiveWrite();
+            });
+
+        Task sendTask = transport.SendLineAsync("G1 X50 F500");
+        await stream.WaitForWriteStartAsync(TimeSpan.FromSeconds(3));
+
+        transport.CancelPendingWrites();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sendTask);
+        Assert.True(Volatile.Read(ref discardCalls) >= 1, "Expected DiscardOutBuffer to be called to abort stalled write.");
+
+        // Confirm _writeLock was released and subsequent writes succeed.
+        stream.StallNextWrite = false;
+        await transport.SendLineAsync("G0 X0");
+        Assert.Equal("G0 X0\n", Encoding.ASCII.GetString(stream.WrittenBytes));
+    }
+
+    [Fact]
+    public async Task SerialGrblTransport_SendEmergencyStopAsync_AbortsStalledLineWriteAndDelivers0x18Under100Ms()
+    {
+        using var stream = new ControlledAsyncWriteStream(stallNextWrite: true, ignoreCancellationToken: true);
+        int discardCalls = 0;
+        var errors = new ConcurrentQueue<string>();
+
+        using var transport = new SerialGrblTransport(
+            streamProvider: () => stream,
+            discardOutBuffer: () =>
+            {
+                Interlocked.Increment(ref discardCalls);
+                stream.StallNextWrite = false;
+                stream.AbortActiveWrite();
+            });
+        transport.ErrorOccurred += errors.Enqueue;
+
+        Task stalledLineTask = transport.SendLineAsync("G1 X100 Y100 F1000");
+        await stream.WaitForWriteStartAsync(TimeSpan.FromSeconds(3));
+
+        var sw = Stopwatch.StartNew();
+        await transport.SendEmergencyStopAsync();
+        sw.Stop();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => stalledLineTask);
+
+        Assert.True(Volatile.Read(ref discardCalls) >= 1, "Expected DiscardOutBuffer to abort in-flight line write.");
+        Assert.Empty(errors);
+        Assert.Contains((byte)0x18, stream.WrittenBytes);
+        Assert.True(
+            sw.Elapsed < TimeSpan.FromMilliseconds(100),
+            $"Expected SendEmergencyStopAsync to acquire _writeLock and deliver 0x18 in under 100 ms, took {sw.ElapsedMilliseconds} ms.");
+    }
+
+    [Fact]
+    public async Task SerialGrblTransport_SendLineAsync_WhenWriteTimesOut_TranslatesToTimeoutExceptionAndReleasesLock()
+    {
+        using var stream = new ControlledAsyncWriteStream(stallNextWrite: true, ignoreCancellationToken: true);
+        int discardCalls = 0;
+
+        using var transport = new SerialGrblTransport(
+            streamProvider: () => stream,
+            discardOutBuffer: () =>
+            {
+                Interlocked.Increment(ref discardCalls);
+                stream.AbortActiveWrite();
+            },
+            writeTimeoutMs: 120);
+
+        await Assert.ThrowsAsync<TimeoutException>(() => transport.SendLineAsync("G1 X25"));
+        Assert.True(Volatile.Read(ref discardCalls) >= 1, "Expected DiscardOutBuffer to be called on write timeout.");
+
+        // Confirm _writeLock was released and subsequent writes succeed.
+        stream.StallNextWrite = false;
+        await transport.SendLineAsync("G0 X0");
+        Assert.Equal("G0 X0\n", Encoding.ASCII.GetString(stream.WrittenBytes));
+    }
+
+    [Fact]
+    public async Task SerialGrblTransport_SendLineAsync_WhenCallerCancelsMidFlight_ThrowsOperationCanceledExceptionWithCallerToken()
+    {
+        using var stream = new ControlledAsyncWriteStream(stallNextWrite: true, ignoreCancellationToken: true);
+        int discardCalls = 0;
+        using var transport = new SerialGrblTransport(
+            streamProvider: () => stream,
+            discardOutBuffer: () =>
+            {
+                Interlocked.Increment(ref discardCalls);
+                stream.AbortActiveWrite();
+            });
+        using var cts = new CancellationTokenSource();
+
+        Task sendTask = transport.SendLineAsync("G1 X10", cts.Token);
+        await stream.WaitForWriteStartAsync(TimeSpan.FromSeconds(3));
+
+        cts.Cancel();
+
+        OperationCanceledException ex = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sendTask);
+        Assert.Equal(cts.Token, ex.CancellationToken);
+        Assert.True(Volatile.Read(ref discardCalls) >= 1);
+    }
+
+    [Fact]
+    public async Task SerialGrblTransport_SendLineAsync_WhenStreamThrowsIOExceptionWithoutCancellation_PropagatesIOException()
+    {
+        using var stream = new ControlledAsyncWriteStream(stallNextWrite: false)
+        {
+            NextWriteException = new IOException("Simulated USB serial disconnect.")
+        };
+        using var transport = new SerialGrblTransport(
+            streamProvider: () => stream,
+            discardOutBuffer: stream.AbortActiveWrite);
+
+        IOException ex = await Assert.ThrowsAsync<IOException>(() => transport.SendLineAsync("G0 X5"));
+        Assert.Contains("Simulated USB serial disconnect", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SerialGrblTransport_ConcurrentDisconnectAndDisposeDuringStalledWrite_CancelCleanlyWithoutObjectDisposedLeak()
+    {
+        // Case 1: DisconnectAsync while write is stalled and DiscardOutBuffer encounters close race.
+        using (var disconnectStream = new ControlledAsyncWriteStream(stallNextWrite: true, ignoreCancellationToken: true))
+        {
+            using var disconnectTransport = new SerialGrblTransport(
+                streamProvider: () => disconnectStream,
+                discardOutBuffer: () =>
+                {
+                    disconnectStream.AbortActiveWrite();
+                    throw new InvalidOperationException("Port closed concurrently.");
+                });
+
+            Task sendTask = disconnectTransport.SendLineAsync("G1 X30");
+            await disconnectStream.WaitForWriteStartAsync(TimeSpan.FromSeconds(3));
+
+            await disconnectTransport.DisconnectAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sendTask);
+        }
+
+        // Case 2: Dispose while write is stalled and _writeLock is disposed concurrently.
+        using var disposeStream = new ControlledAsyncWriteStream(stallNextWrite: true, ignoreCancellationToken: true);
+        var disposeTransport = new SerialGrblTransport(
+            streamProvider: () => disposeStream,
+            discardOutBuffer: () =>
+            {
+                disposeStream.AbortActiveWrite();
+                throw new ObjectDisposedException("SerialPort");
+            });
+
+        Task disposedSendTask = disposeTransport.SendLineAsync("G1 X40");
+        await disposeStream.WaitForWriteStartAsync(TimeSpan.FromSeconds(3));
+
+        disposeTransport.Dispose();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => disposedSendTask);
+    }
+
     private sealed class MockGrblTransport : IGrblTransport
     {
         public bool IsConnected { get; private set; }
@@ -245,5 +430,149 @@ public class GrblConcurrencyAndEmergencyStopTests
         }
 
         public void Dispose() => IsConnected = false;
+    }
+
+    private sealed class ControlledAsyncWriteStream : Stream
+    {
+        private readonly object _gate = new();
+        private readonly MemoryStream _written = new();
+        private readonly bool _ignoreCancellationToken;
+        private TaskCompletionSource<bool> _writeStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private TaskCompletionSource<bool>? _activeWriteTcs;
+
+        public ControlledAsyncWriteStream(bool stallNextWrite, bool ignoreCancellationToken = false)
+        {
+            StallNextWrite = stallNextWrite;
+            _ignoreCancellationToken = ignoreCancellationToken;
+        }
+
+        public bool StallNextWrite { get; set; }
+        public Exception? NextWriteException { get; set; }
+
+        public byte[] WrittenBytes
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _written.ToArray();
+                }
+            }
+        }
+
+        public async Task WaitForWriteStartAsync(TimeSpan timeout)
+        {
+            Task startTask;
+            lock (_gate)
+            {
+                startTask = _writeStarted.Task;
+            }
+
+            Task completed = await Task.WhenAny(startTask, Task.Delay(timeout)).ConfigureAwait(false);
+            if (!ReferenceEquals(completed, startTask))
+            {
+                throw new TimeoutException("Timed out waiting for async stream write to begin.");
+            }
+        }
+
+        public void CompleteActiveWrite()
+        {
+            TaskCompletionSource<bool>? tcs;
+            lock (_gate)
+            {
+                tcs = _activeWriteTcs;
+            }
+
+            tcs?.TrySetResult(true);
+        }
+
+        public void AbortActiveWrite()
+        {
+            TaskCompletionSource<bool>? tcs;
+            lock (_gate)
+            {
+                tcs = _activeWriteTcs;
+            }
+
+            tcs?.TrySetException(new IOException("The I/O operation has been aborted because of either a thread exit or an application request."));
+        }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Exception? exceptionToThrow = NextWriteException;
+            if (exceptionToThrow != null)
+            {
+                NextWriteException = null;
+                return ValueTask.FromException(exceptionToThrow);
+            }
+
+            if (!StallNextWrite)
+            {
+                lock (_gate)
+                {
+                    _written.Write(buffer.Span);
+                    _writeStarted.TrySetResult(true);
+                }
+
+                return ValueTask.CompletedTask;
+            }
+
+            return new ValueTask(WriteStalledAsync(buffer.ToArray(), cancellationToken));
+        }
+
+        private async Task WriteStalledAsync(byte[] payload, CancellationToken cancellationToken)
+        {
+            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (_gate)
+            {
+                _activeWriteTcs = tcs;
+                _writeStarted.TrySetResult(true);
+            }
+
+            CancellationTokenRegistration reg = default;
+            if (!_ignoreCancellationToken)
+            {
+                reg = cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken));
+            }
+
+            try
+            {
+                await tcs.Task.ConfigureAwait(false);
+                lock (_gate)
+                {
+                    _written.Write(payload, 0, payload.Length);
+                }
+            }
+            finally
+            {
+                reg.Dispose();
+                lock (_gate)
+                {
+                    if (ReferenceEquals(_activeWriteTcs, tcs))
+                    {
+                        _activeWriteTcs = null;
+                    }
+                    _writeStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                }
+            }
+        }
+
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => 0;
+        public override long Position { get => 0; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            lock (_gate)
+            {
+                _written.Write(buffer, offset, count);
+            }
+        }
     }
 }
