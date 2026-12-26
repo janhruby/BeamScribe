@@ -261,19 +261,32 @@ public class GrblProtocolAndStreamerTests
     {
         var fake = new FakeGrblTransport();
         int pollsDuringJob = 0;
-        bool inJob = false;
+        int inJob = 0;
+        int linesSent = 0;
+        var jobLines = new[] { "G21", "G90", "G0 X10 Y10", "G1 X20 Y20 F1000 S500", "M5" };
         fake.OnRealtimeByte = b =>
         {
-            if (b == (byte)'?' && inJob)
+            if (b == (byte)'?' && Volatile.Read(ref inJob) == 1)
             {
                 Interlocked.Increment(ref pollsDuringJob);
             }
         };
         fake.OnSendLine = _ =>
         {
+            int sent = Interlocked.Increment(ref linesSent);
+            if (sent == 1)
+            {
+                Volatile.Write(ref inJob, 1);
+            }
+
             Task.Run(async () =>
             {
-                await Task.Delay(30);
+                await Task.Delay(50);
+                if (sent == jobLines.Length)
+                {
+                    Volatile.Write(ref inJob, 0);
+                }
+
                 fake.EmitLine("ok");
             });
         };
@@ -287,11 +300,9 @@ public class GrblProtocolAndStreamerTests
                 StatusPollIntervalMs: 100,
                 PollStatusDuringJob: false));
 
-        inJob = true;
-        await grbl.StreamJobAsync(new[] { "G21", "G90", "G0 X10 Y10", "G1 X20 Y20 F1000 S500", "M5" });
-        inJob = false;
+        await grbl.StreamJobAsync(jobLines);
 
-        Assert.Equal(0, pollsDuringJob);
+        Assert.Equal(0, Volatile.Read(ref pollsDuringJob));
         await grbl.DisconnectAsync();
     }
 
