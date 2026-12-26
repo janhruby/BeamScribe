@@ -95,6 +95,27 @@ Both checks are bound to GitHub Actions (`integration_id: 15368`) with non-stric
 - Do **not** rename the `Build and Test` or `Verify dotnet format` job display names without updating ruleset `Main` (`id 30359000`) and [`.github/rulesets/main.json`](.github/rulesets/main.json) in the same change.
 - Keep both required checks bound to `integration_id: 15368` (GitHub Actions) so untrusted third-party apps cannot spoof a passing status check.
 - Do **not** enable legacy branch protection on `main` alongside ruleset `Main` (`id 30359000`).
+- Do **not** add `.github/workflows/ruleset-drift.yml` (`Check Ruleset Drift`) as a required status check in `.github/rulesets/main.json`, because an intentional PR that updates `.github/rulesets/main.json` will report drift until a repository administrator applies the change.
+
+### Ruleset Drift Detection (`.github/workflows/ruleset-drift.yml`)
+
+A read-only GitHub Actions workflow ([`.github/workflows/ruleset-drift.yml`](.github/workflows/ruleset-drift.yml)) runs on `pull_request` to `main`, a daily `schedule`, and `workflow_dispatch` using only `GITHUB_TOKEN` with `permissions: contents: read` (no admin secrets or PATs). It invokes [`scripts/check-ruleset-drift.sh`](scripts/check-ruleset-drift.sh) to:
+
+1. Query `GET /repos/janhruby/BeamScribe/rules/branches/main`, filter effective rules to `ruleset_id == 30359000`, normalize rule objects, and compare them against `.rules` in [`.github/rulesets/main.json`](.github/rulesets/main.json).
+2. Verify that [`.github/workflows/ci.yml`](.github/workflows/ci.yml) and [`.github/workflows/format.yml`](.github/workflows/format.yml) define the exact job display names listed in `.github/rulesets/main.json` (`Build and Test` and `Verify dotnet format`) on `pull_request` with no `paths` or `paths-ignore` filters.
+3. Fail on any mismatch, write a unified diff and any workflow guardrail violations to the GitHub Actions job summary, and print the admin `gh api --method PUT` apply command below.
+
+To run the same drift comparison check locally (requires `bash`, `curl`, `jq`, `ruby`, and `diff`; optionally set `GITHUB_TOKEN` or `GH_TOKEN` to avoid unauthenticated API rate limits):
+
+```sh
+./scripts/check-ruleset-drift.sh
+```
+
+To test the comparison logic offline against a saved branch rules JSON response:
+
+```sh
+./scripts/check-ruleset-drift.sh --live-rules-file path/to/branch-rules.json
+```
 
 ### Ruleset Payload (`.github/rulesets/main.json`)
 
