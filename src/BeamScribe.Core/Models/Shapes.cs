@@ -757,12 +757,12 @@ public sealed class GroupShape : ShapeItem
             if (ReferenceEquals(_children, next)) return;
             foreach (var child in _children)
             {
-                if (ReferenceEquals(child.Parent, this)) child.Parent = null;
+                if (child != null && ReferenceEquals(child.Parent, this)) child.Parent = null;
             }
             _children = next;
             foreach (var child in _children)
             {
-                child.Parent = this;
+                if (child != null) child.Parent = this;
             }
             InvalidateCache();
         }
@@ -792,7 +792,8 @@ public sealed class GroupShape : ShapeItem
             hash = (hash * 397) ^ count;
             for (int i = 0; i < count; i++)
             {
-                hash = (hash * 397) ^ _children[i].GetGeometryStamp();
+                var child = _children[i];
+                hash = (hash * 397) ^ (child != null ? child.GetGeometryStamp() : 0);
             }
             _cachedGeometryStamp = hash;
             _geometryStampValid = true;
@@ -861,6 +862,7 @@ public sealed class GroupShape : ShapeItem
         for (int i = 0; i < totalCount; i++)
         {
             var child = _children[i];
+            if (child == null) continue;
             child.Parent = this;
             allChildren[i] = child;
             if (child.IsVisible) visibleCount++;
@@ -879,7 +881,7 @@ public sealed class GroupShape : ShapeItem
         for (int i = 0; i < totalCount; i++)
         {
             var child = _children[i];
-            if (!child.IsVisible) continue;
+            if (child == null || !child.IsVisible) continue;
             var childWorld = CombineTransforms(worldTransform, child.Transform);
             var cb = child.GetWorldBounds(childWorld, toleranceMm);
             visibleChildren[vi] = child;
@@ -926,6 +928,10 @@ public sealed class GroupShape : ShapeItem
             {
                 entry.SpatialBuckets[bucket.Key] = bucket.Value.ToArray();
             }
+        }
+        else
+        {
+            entry.SpatialBuckets.Clear();
         }
 
         entry.WorldTransform = worldTransform;
@@ -1065,11 +1071,17 @@ public sealed class GroupShape : ShapeItem
     internal List<ShapeItem> DetachChildrenWithBakedTransform()
     {
         var detached = _children;
-        if (Transform != Matrix2D.Identity)
+        bool hasTransform = Transform != Matrix2D.Identity;
+        for (int i = 0; i < detached.Count; i++)
         {
-            for (int i = 0; i < detached.Count; i++)
+            var child = detached[i];
+            if (child == null) continue;
+            if (ReferenceEquals(child.Parent, this))
             {
-                var child = detached[i];
+                child.Parent = null;
+            }
+            if (hasTransform)
+            {
                 child.Transform = Matrix2D.Multiply(Transform, child.Transform);
             }
         }
