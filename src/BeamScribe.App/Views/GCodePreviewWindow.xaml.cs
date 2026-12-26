@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Threading;
+using BeamScribe.App.Controls;
 using BeamScribe.App.Theme;
 using BeamScribe.App.ViewModels;
 using BeamScribe.Core.Toolpath;
@@ -214,53 +215,9 @@ internal sealed class ToolpathPreviewPathCache : IDisposable
 {
     private const double Margin = 24.0;
 
-    private sealed class PathBucket : IDisposable
-    {
-        private readonly SKPathBuilder _builder = new();
-        private SKPath? _snapshot;
-        private bool _hasSegments;
-        private bool _dirty;
-
-        public SKPath? GetPath()
-        {
-            if (!_hasSegments) return null;
-            if (_dirty || _snapshot is null)
-            {
-                _snapshot?.Dispose();
-                _snapshot = _builder.Snapshot();
-                _dirty = false;
-            }
-            return _snapshot;
-        }
-
-        public void AddSegment(SKPoint a, SKPoint b)
-        {
-            _builder.MoveTo(a);
-            _builder.LineTo(b);
-            _hasSegments = true;
-            _dirty = true;
-        }
-
-        public void Reset()
-        {
-            _builder.Reset();
-            _snapshot?.Dispose();
-            _snapshot = null;
-            _hasSegments = false;
-            _dirty = false;
-        }
-
-        public void Dispose()
-        {
-            _snapshot?.Dispose();
-            _snapshot = null;
-            _builder.Dispose();
-        }
-    }
-
-    private readonly PathBucket _travelBucket = new();
-    private readonly PathBucket _overscanBucket = new();
-    private readonly Dictionary<SKColor, PathBucket> _cutBucketsByColor = new();
+    private readonly SkiaSegmentPathBucket _travelBucket = new();
+    private readonly SkiaSegmentPathBucket _overscanBucket = new();
+    private readonly Dictionary<SKColor, SkiaSegmentPathBucket> _cutBucketsByColor = new();
     private readonly Dictionary<SKColor, SKPath?> _cutPathsView = new();
     private float _cachedWidth;
     private float _cachedHeight;
@@ -356,7 +313,7 @@ internal sealed class ToolpathPreviewPathCache : IDisposable
                     : GCodePreviewWindow.DefaultCutColor;
                 if (!_cutBucketsByColor.TryGetValue(col, out var cutBucket))
                 {
-                    cutBucket = new PathBucket();
+                    cutBucket = new SkiaSegmentPathBucket();
                     _cutBucketsByColor[col] = cutBucket;
                 }
                 cutBucket.AddSegment(a, b);

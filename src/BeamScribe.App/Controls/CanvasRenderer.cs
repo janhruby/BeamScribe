@@ -738,58 +738,9 @@ public sealed class CanvasRenderer : IDisposable
 
 internal sealed class ToolpathOverlayPathCache : IDisposable
 {
-    private sealed class PathBucket : IDisposable
-    {
-        private readonly SKPathBuilder _builder = new();
-        private SKPath? _snapshot;
-        private bool _hasSegments;
-        private bool _dirty;
-
-        public bool HasSegments => _hasSegments;
-
-        public SKPath? GetPath()
-        {
-            if (!_hasSegments) return null;
-            if (_dirty || _snapshot is null)
-            {
-                _snapshot?.Dispose();
-                _snapshot = _builder.Snapshot();
-                _dirty = false;
-            }
-            return _snapshot;
-        }
-
-        public void AddSegment(SKPoint a, SKPoint b)
-        {
-            _builder.MoveTo(a);
-            _builder.LineTo(b);
-            _hasSegments = true;
-            _dirty = true;
-        }
-
-        public void Reset()
-        {
-            if (!_hasSegments && _snapshot is null) return;
-            _builder.Reset();
-            _snapshot?.Dispose();
-            _snapshot = null;
-            _hasSegments = false;
-            _dirty = false;
-        }
-
-        public void Dispose()
-        {
-            _snapshot?.Dispose();
-            _snapshot = null;
-            _builder.Dispose();
-            _hasSegments = false;
-            _dirty = false;
-        }
-    }
-
-    private readonly PathBucket _travelBucket = new();
-    private readonly PathBucket _overscanBucket = new();
-    private readonly PathBucket _cutBucket = new();
+    private readonly SkiaSegmentPathBucket _travelBucket = new();
+    private readonly SkiaSegmentPathBucket _overscanBucket = new();
+    private readonly SkiaSegmentPathBucket _cutBucket = new();
     private ToolpathJob? _cachedJob;
     private int _cachedMoveCount;
     private bool _disposed;
