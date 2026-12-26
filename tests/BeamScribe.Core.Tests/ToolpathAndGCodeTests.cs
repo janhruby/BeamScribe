@@ -767,7 +767,7 @@ public class ToolpathAndGCodeTests
         var absLines = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
         string expectedHuge = huge.ToString("0.###", CultureInfo.InvariantCulture);
         string expectedHuge2 = (huge * 2).ToString("0.###", CultureInfo.InvariantCulture);
-        string expectedFeed = Math.Round(huge, 0).ToString(CultureInfo.InvariantCulture);
+        string expectedFeed = Math.Round(ToolpathLimits.ClampSpeedMmPerMin(huge), 0).ToString(CultureInfo.InvariantCulture);
 
         Assert.Contains($"G0 X{expectedHuge} Y-{expectedHuge}", absLines);
         Assert.Contains($"G1 X{expectedHuge2} Y-{expectedHuge2} F{expectedFeed} S900", absLines);

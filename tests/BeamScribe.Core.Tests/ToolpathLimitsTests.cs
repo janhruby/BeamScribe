@@ -169,6 +169,7 @@ public class ToolpathLimitsTests
     {
         var preset = new CuttingPreset
         {
+            SpeedMmPerMin = 1e308,
             Passes = 50_000,
             HatchIntervalMm = 0.001,
             DashLengthMm = 0.01,
@@ -180,6 +181,7 @@ public class ToolpathLimitsTests
         var layer = new LaserLayer();
         preset.ApplyTo(layer);
 
+        Assert.Equal(ToolpathLimits.DefaultMaxSpeedMmPerMin, layer.SpeedMmPerMin);
         Assert.Equal(ToolpathLimits.DefaultMaxPasses, layer.Passes);
         Assert.Equal(ToolpathLimits.MinHatchIntervalMm, layer.HatchIntervalMm);
         Assert.Equal(ToolpathLimits.MinDashLengthMm, layer.DashLengthMm);
@@ -191,15 +193,126 @@ public class ToolpathLimitsTests
     [Fact]
     public void LaserDocument_DeserializeFromJson_PreservesLowerBoundClampsForValidProjects()
     {
-        const string json = """{"Layers":[{"Id":"44444444-4444-4444-4444-444444444444","Mode":"Dashed","Passes":0,"HatchIntervalMm":0.001,"DashLengthMm":0.01,"DashGapMm":-1,"OverscanMm":-2,"IsVisible":true,"IsOutputEnabled":true}],"Shapes":[]}""";
+        const string json = """{"Layers":[{"Id":"44444444-4444-4444-4444-444444444444","Mode":"Dashed","SpeedMmPerMin":0,"Passes":0,"HatchIntervalMm":0.001,"DashLengthMm":0.01,"DashGapMm":-1,"OverscanMm":-2,"IsVisible":true,"IsOutputEnabled":true}],"Shapes":[]}""";
 
         var doc = LaserDocument.DeserializeFromJson(json);
 
         Assert.Single(doc.Layers);
+        Assert.Equal(ToolpathLimits.MinSpeedMmPerMin, doc.Layers[0].SpeedMmPerMin);
         Assert.Equal(ToolpathLimits.MinPasses, doc.Layers[0].Passes);
         Assert.Equal(ToolpathLimits.MinHatchIntervalMm, doc.Layers[0].HatchIntervalMm);
         Assert.Equal(ToolpathLimits.MinDashLengthMm, doc.Layers[0].DashLengthMm);
         Assert.Equal(ToolpathLimits.MinDashGapMm, doc.Layers[0].DashGapMm);
         Assert.Equal(ToolpathLimits.MinOverscanMm, doc.Layers[0].OverscanMm);
+    }
+
+    [Theory]
+    [InlineData("""{"SchemaVersion":1,"Layers":[{"Name":"Cut"}],"Shapes":[null]}""")]
+    [InlineData("""{"SchemaVersion":1,"Layers":[{"Name":"Cut"}],"Shapes":null}""")]
+    [InlineData("""{"SchemaVersion":1,"Layers":[{"Name":"Cut"}],"Shapes":[{"$type":"group","Children":[null]}]}""")]
+    [InlineData("""{"SchemaVersion":1,"Layers":[{"Name":"Cut"}],"Shapes":[{"$type":"path","SubPaths":[null]}]}""")]
+    [InlineData("""{"SchemaVersion":1,"Layers":[{"Name":"Cut"}],"Shapes":[{"$type":"path","SubPaths":[{"Points":null}]}]}""")]
+    [InlineData("""{"SchemaVersion":1,"Layers":null,"Shapes":[]}""")]
+    [InlineData("""{"SchemaVersion":1,"Layers":[{"Name":"Cut","SpeedMmPerMin":1e308}],"Shapes":[]}""")]
+    public void LaserDocument_DeserializeFromJson_RejectsNullCollectionsShapesAndExcessiveSpeed(string json)
+    {
+        Assert.Throws<InvalidDataException>(() => LaserDocument.DeserializeFromJson(json));
+    }
+
+    [Theory]
+    [InlineData(1e308)]
+    [InlineData(100_000.1)]
+    public void ToolpathLimits_ValidateLayerForToolpath_RejectsExcessiveSpeed(double speed)
+    {
+        var layer = new LaserLayer
+        {
+            Name = "Fast",
+            SpeedMmPerMin = speed
+        };
+
+        var ex = Assert.Throws<ToolpathLimitExceededException>(() => ToolpathLimits.Default.ValidateLayerForToolpath(layer));
+        Assert.Equal(nameof(ToolpathLimits.MaxSpeedMmPerMin), ex.LimitName);
+    }
+
+    [Fact]
+    public void ToolpathGenerator_Generate_RejectsExcessiveLayerSpeed()
+    {
+        var doc = LaserDocument.CreateDefault();
+        doc.Layers[0].SpeedMmPerMin = 1e308;
+        doc.Shapes.Add(new LineShape
+        {
+            LayerId = doc.Layers[0].Id,
+            X1 = 0,
+            Y1 = 0,
+            X2 = 10,
+            Y2 = 0
+        });
+
+        var ex = Assert.Throws<ToolpathLimitExceededException>(() => new ToolpathGenerator().Generate(doc, new MachineProfile()));
+        Assert.Equal(nameof(ToolpathLimits.MaxSpeedMmPerMin), ex.LimitName);
+    }
+
+    [Fact]
+    public void LaserDocument_DeserializeFromJson_AllowsHighSpeedUpToLimitEmptyCollectionsAndNestedGroups()
+    {
+        const string emptyJson = """{"SchemaVersion":1,"Layers":[],"Shapes":[]}""";
+        var emptyDoc = LaserDocument.DeserializeFromJson(emptyJson);
+        Assert.Single(emptyDoc.Layers);
+        Assert.Empty(emptyDoc.Shapes);
+
+        const string highSpeedJson = """{"SchemaVersion":1,"Layers":[{"Id":"55555555-5555-5555-5555-555555555555","Name":"FastEngrave","SpeedMmPerMin":100000}],"Shapes":[{"$type":"group","Children":[{"$type":"group","Children":[{"$type":"line","LayerId":"55555555-5555-5555-5555-555555555555","X1":0,"Y1":0,"X2":10,"Y2":0}]}]}]}""";
+        var doc = LaserDocument.DeserializeFromJson(highSpeedJson);
+        Assert.Equal(100_000, doc.Layers[0].SpeedMmPerMin);
+        var job = new ToolpathGenerator().Generate(doc, new MachineProfile());
+        Assert.NotEmpty(job.Moves);
+    }
+
+    [Fact]
+    public void LaserDocument_ValidateShapes_RejectsExcessiveGroupNestingDepth()
+    {
+        GroupShape root = new();
+        GroupShape current = root;
+        for (int i = 0; i <= LaserDocument.MaxShapeNestingDepth; i++)
+        {
+            var next = new GroupShape();
+            current.Children.Add(next);
+            current = next;
+        }
+
+        Assert.Throws<InvalidDataException>(() => LaserDocument.ValidateShapes(new() { root }));
+    }
+
+    [Fact]
+    public void GCodeEmitter_Emit_ClampsExtremeFeedRateAndNeverEmitsScientificNotation()
+    {
+        var job = new ToolpathJob
+        {
+            Bounds = new Rect2D(0, 0, 10, 0)
+        };
+        job.Moves.Add(new ToolpathMove(
+            new Point2D(0, 0),
+            new Point2D(10, 0),
+            IsTravel: false,
+            IsOverscan: false,
+            FeedRate: 1e308,
+            PowerS: 500,
+            LayerId: Guid.NewGuid()));
+
+        var lines = GCodeEmitter.Emit(job, new MachineProfile(), OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+
+        Assert.Contains(lines, l => l.Contains("F100000", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, l => l.Contains("E+", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Theory]
+    [InlineData(500.0, 500.0)]
+    [InlineData(0.0, ToolpathLimits.MinSpeedMmPerMin)]
+    [InlineData(-100.0, ToolpathLimits.MinSpeedMmPerMin)]
+    [InlineData(1e308, ToolpathLimits.DefaultMaxSpeedMmPerMin)]
+    [InlineData(double.NaN, 600.0)]
+    [InlineData(double.PositiveInfinity, 600.0)]
+    public void ToolpathLimits_ClampSpeedMmPerMin_BoundsAndHandlesNonFiniteValues(double input, double expected)
+    {
+        Assert.Equal(expected, ToolpathLimits.ClampSpeedMmPerMin(input));
     }
 }

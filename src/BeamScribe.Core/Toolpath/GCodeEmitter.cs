@@ -328,12 +328,13 @@ public static class GCodeEmitter
             }
 
             bool emitG1 = !_compactMode || _lastMotionCode != "G1";
-            bool emitFeed = alwaysEmitFeed || _currentFeed == null || Math.Abs(_currentFeed.Value - feedRate) > 0.5;
+            double clampedFeed = ToolpathLimits.ClampSpeedMmPerMin(feedRate);
+            bool emitFeed = alwaysEmitFeed || _currentFeed == null || Math.Abs(_currentFeed.Value - clampedFeed) > 0.5;
             bool emitPower = emitPowerWord && _currentS != powerS;
 
             if (emitFeed)
             {
-                _currentFeed = feedRate;
+                _currentFeed = clampedFeed;
             }
             if (emitPower)
             {
@@ -356,7 +357,7 @@ public static class GCodeEmitter
             if (ok && emitFeed)
             {
                 ok = TryAppend(lineBuf, ref pos, " F") &&
-                     TryAppendDouble(lineBuf, ref pos, Math.Round(feedRate, 0));
+                     TryAppendDouble(lineBuf, ref pos, Math.Round(clampedFeed, 0));
             }
             if (ok && emitPower)
             {
@@ -378,7 +379,7 @@ public static class GCodeEmitter
                 sb.Append(xWord).Append(' ').Append(yWord);
                 if (emitFeed)
                 {
-                    sb.Append(" F").Append(Math.Round(feedRate, 0).ToString(CultureInfo.InvariantCulture));
+                    sb.Append(" F").Append(Math.Round(clampedFeed, 0).ToString(CultureInfo.InvariantCulture));
                 }
                 if (emitPower)
                 {
