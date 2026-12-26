@@ -23,9 +23,17 @@ public class DialogViewModelFileCommandsTests
         public string? LastSaveFileName { get; private set; }
         public int OpenFileCallCount { get; private set; }
         public int SaveFileCallCount { get; private set; }
+        public int ShowErrorCallCount { get; private set; }
+        public string? LastErrorMessage { get; private set; }
+        public string? LastErrorTitle { get; private set; }
 
         public void ShowInfo(string message, string title) { }
-        public void ShowError(string message, string title) { }
+        public void ShowError(string message, string title)
+        {
+            ShowErrorCallCount++;
+            LastErrorMessage = message;
+            LastErrorTitle = title;
+        }
         public bool ConfirmInfo(string message, string title) => true;
         public bool ConfirmWarning(string message, string title) => true;
 
@@ -275,6 +283,92 @@ public class DialogViewModelFileCommandsTests
 
             Assert.Equal(1, dialogs.SaveFileCallCount);
             Assert.False(File.Exists(exportPath));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void MachineSettings_ImportJsonCommand_WhenMalformedOrMissingOrNullList_HandlesSafelyWithoutCrashing()
+    {
+        string tempDir = CreateTempDirectory();
+        try
+        {
+            var store = new JsonStore(tempDir);
+
+            // Malformed JSON -> shows error dialog
+            string badPath = Path.Combine(tempDir, "bad.json");
+            File.WriteAllText(badPath, "{ invalid json !!!");
+            var dialogs = new FakeDialogService { OpenFileResult = badPath };
+            var vm = new MachineSettingsViewModel(store, null, dialogs);
+            int initialCount = vm.Profiles.Count;
+
+            vm.ImportJsonCommand.Execute(null);
+
+            Assert.Equal(1, dialogs.ShowErrorCallCount);
+            Assert.Equal("Import Error", dialogs.LastErrorTitle);
+            Assert.Equal(initialCount, vm.Profiles.Count);
+
+            // Missing file -> catches IOException and shows error dialog
+            dialogs.OpenFileResult = Path.Combine(tempDir, "does_not_exist.json");
+            vm.ImportJsonCommand.Execute(null);
+
+            Assert.Equal(2, dialogs.ShowErrorCallCount);
+            Assert.Equal(initialCount, vm.Profiles.Count);
+
+            // [null] JSON -> safely drops null entries without crashing or erroring
+            string nullPath = Path.Combine(tempDir, "null_profiles.json");
+            File.WriteAllText(nullPath, "[null]");
+            dialogs.OpenFileResult = nullPath;
+            vm.ImportJsonCommand.Execute(null);
+
+            Assert.Equal(2, dialogs.ShowErrorCallCount);
+            Assert.Equal(initialCount, vm.Profiles.Count);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Presets_ImportJsonCommand_WhenMalformedOrMissingOrNullList_HandlesSafelyWithoutCrashing()
+    {
+        string tempDir = CreateTempDirectory();
+        try
+        {
+            var store = new JsonStore(tempDir);
+
+            // Malformed JSON -> shows error dialog
+            string badPath = Path.Combine(tempDir, "bad_presets.json");
+            File.WriteAllText(badPath, "{ invalid json !!!");
+            var dialogs = new FakeDialogService { OpenFileResult = badPath };
+            var vm = new PresetsViewModel(store, targetLayer: null, onLayerUpdated: null, dialogs);
+            int initialCount = vm.Presets.Count;
+
+            vm.ImportJsonCommand.Execute(null);
+
+            Assert.Equal(1, dialogs.ShowErrorCallCount);
+            Assert.Equal("Import Error", dialogs.LastErrorTitle);
+            Assert.Equal(initialCount, vm.Presets.Count);
+
+            // Missing file -> catches IOException and shows error dialog
+            dialogs.OpenFileResult = Path.Combine(tempDir, "missing_presets.json");
+            vm.ImportJsonCommand.Execute(null);
+
+            Assert.Equal(2, dialogs.ShowErrorCallCount);
+            Assert.Equal(initialCount, vm.Presets.Count);
+
+            // [null] JSON -> safely drops null entries without crashing
+            string nullPath = Path.Combine(tempDir, "null_presets.json");
+            File.WriteAllText(nullPath, "[null]");
+            dialogs.OpenFileResult = nullPath;
+            vm.ImportJsonCommand.Execute(null);
+
+            Assert.Equal(2, dialogs.ShowErrorCallCount);
+            Assert.Equal(initialCount, vm.Presets.Count);
         }
         finally
         {

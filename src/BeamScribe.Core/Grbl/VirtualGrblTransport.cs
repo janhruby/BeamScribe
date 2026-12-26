@@ -409,7 +409,7 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
                 }
                 else
                 {
-                    _activeS = _laserMode > 0 ? _modalS : 0;
+                    _activeS = _laserMode == 3 ? _modalS : 0;
                 }
             }
 

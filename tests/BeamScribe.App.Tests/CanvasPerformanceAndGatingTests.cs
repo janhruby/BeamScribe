@@ -468,6 +468,41 @@ public class CanvasPerformanceAndGatingTests
     }
 
     [Fact]
+    public void CanvasRenderer_Render_ExtremeWorkAreaDimensions_BoundsGridLineIterations()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var machine = new MachineProfile
+        {
+            WorkAreaWidthMm = 1e12,
+            WorkAreaHeightMm = 1e12
+        };
+        var viewport = new CanvasViewport { ShowGrid = true, GridSpacingMm = 1.0 };
+        viewport.ZoomToFit(824, 624, 400, 400);
+
+        var state = new CanvasRenderState(
+            doc,
+            machine,
+            new HashSet<Guid>(),
+            Rect2D.Empty,
+            ShowToolpathOverlay: false,
+            ToolpathOverlay: null,
+            LaserHeadPosMm: null,
+            LaserIsFiring: false,
+            IsMarquee: false,
+            IsDrawPreview: false,
+            ActiveTool: CanvasTool.Select,
+            DragStartWorld: Point2D.Zero,
+            DragCurrentWorld: Point2D.Zero,
+            ShiftPressed: false);
+
+        using var surface = SKSurface.Create(new SKImageInfo(824, 624));
+        using var renderer = new CanvasRenderer();
+        renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, state);
+
+        Assert.InRange(renderer.LastDrawnGridLineCount, 1, CanvasRenderer.MaxGridLinesPerAxis * 2);
+    }
+
+    [Fact]
     public void MachineControlViewModel_ApplyGrblStatus_GatesRepeatedIdenticalPolls()
     {
         string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeAppTest_" + Guid.NewGuid().ToString("N"));

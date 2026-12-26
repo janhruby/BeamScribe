@@ -26,12 +26,12 @@ public sealed class CuttingPreset
     {
         ArgumentNullException.ThrowIfNull(layer);
 
-        layer.Mode = Mode;
-        layer.SpeedMmPerMin = double.IsFinite(SpeedMmPerMin) ? Math.Max(1.0, SpeedMmPerMin) : 600;
-        layer.PowerPercent = double.IsFinite(PowerPercent) ? Math.Clamp(PowerPercent, 0, 100) : 80;
+        layer.Mode = Enum.IsDefined(Mode) ? Mode : LaserOperationMode.Line;
+        layer.SpeedMmPerMin = ToolpathLimits.ClampSpeedMmPerMin(SpeedMmPerMin);
+        layer.PowerPercent = ToolpathLimits.ClampPowerPercent(PowerPercent);
         layer.Passes = ToolpathLimits.ClampPasses(Passes);
         layer.HatchIntervalMm = ToolpathLimits.ClampHatchIntervalMm(HatchIntervalMm);
-        layer.HatchAngleDeg = double.IsFinite(HatchAngleDeg) ? HatchAngleDeg : 0;
+        layer.HatchAngleDeg = ToolpathLimits.ClampHatchAngleDeg(HatchAngleDeg);
         layer.OverscanMm = ToolpathLimits.ClampOverscanMm(OverscanMm);
         layer.KerfOffsetMm = ToolpathLimits.ClampKerfOffsetMm(KerfOffsetMm);
         layer.DashLengthMm = ToolpathLimits.ClampDashLengthMm(DashLengthMm);

@@ -11,6 +11,7 @@ public sealed class DxfImporter
 {
     public const long MaxDxfFileBytes = 100L * 1024 * 1024;
     public const int MaxExpandedEntities = 100_000;
+    public const int MaxTotalVertices = 1_000_000;
     private const string FileFormat = "DXF";
     private const string DefaultGroupName = "DXF Import";
     private const string ParseErrorCode = "DXF_PARSE_ERROR";
@@ -108,7 +109,7 @@ public sealed class DxfImporter
 
         foreach (var entity in dxf.Entities)
         {
-            if (counters.EntityLimitReached)
+            if (counters.EntityLimitReached || counters.VertexLimitReached)
             {
                 break;
             }
@@ -289,6 +290,19 @@ public sealed class DxfImporter
                 "Simplify or split the DXF drawing into smaller files, or reduce deeply nested repeated block instances before exporting."));
         }
 
+        if (counters.VertexLimitReached)
+        {
+            result.AddIssue(new ImportIssue(
+                ImportIssueSeverity.Warning,
+                "DXF_VERTEX_LIMIT",
+                "DXF vertex expansion limit reached",
+                string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Stopped expanding DXF geometry after reaching the maximum limit of {0:N0} vertices; remaining geometry was omitted.",
+                    MaxTotalVertices),
+                "Simplify curves or polylines, increase curve tolerance, or split the DXF drawing into smaller files before exporting."));
+        }
+
         if (counters.SplineFallbackCount > 0)
         {
             result.AddIssue(new ImportIssue(
@@ -328,6 +342,11 @@ public sealed class DxfImporter
         HashSet<string> activeBlocks,
         int depth)
     {
+        if (counters.VertexLimitReached)
+        {
+            return;
+        }
+
         if (counters.ExpandedEntityCount >= MaxExpandedEntities)
         {
             counters.EntityLimitReached = true;
@@ -373,7 +392,7 @@ public sealed class DxfImporter
                 var combined = Matrix2D.Multiply(transform, blockStep);
                 foreach (var sub in block.Entities)
                 {
-                    if (counters.EntityLimitReached)
+                    if (counters.EntityLimitReached || counters.VertexLimitReached)
                     {
                         break;
                     }
@@ -389,7 +408,8 @@ public sealed class DxfImporter
             return;
         }
 
-        var localPolys = ConvertEntityToPolylines(entity, options.CurveToleranceMm, unitScaleMm, counters);
+        int remainingVertexBudget = Math.Max(0, MaxTotalVertices - counters.ExpandedVertexCount);
+        var localPolys = ConvertEntityToPolylines(entity, options.CurveToleranceMm, unitScaleMm, remainingVertexBudget, counters);
         if (localPolys.Count == 0) return;
 
         string? colorHex = null;
@@ -407,6 +427,13 @@ public sealed class DxfImporter
 
         foreach (var p in localPolys)
         {
+            if (p.Points.Count > MaxTotalVertices - counters.ExpandedVertexCount)
+            {
+                counters.VertexLimitReached = true;
+                break;
+            }
+
+            counters.ExpandedVertexCount += p.Points.Count;
             list.Add(p.Transform(transform));
         }
     }
@@ -415,6 +442,7 @@ public sealed class DxfImporter
         DxfEntity entity,
         double tolMm,
         double unitScaleMm,
+        int remainingVertexBudget,
         DxfValidationCounters counters)
     {
         var list = new List<Polyline2D>();
@@ -429,6 +457,11 @@ public sealed class DxfImporter
                 if (!IsFinite(p1) || !IsFinite(p2) || p1.DistanceSquaredTo(p2) < 1e-12)
                 {
                     counters.DegenerateCount++;
+                    break;
+                }
+                if (remainingVertexBudget < 2)
+                {
+                    counters.VertexLimitReached = true;
                     break;
                 }
                 list.Add(new Polyline2D(new[] { p1, p2 }, isClosed: false));
@@ -447,7 +480,8 @@ public sealed class DxfImporter
                     counters.DegenerateCount++;
                     break;
                 }
-                list.Add(TessellateBulgeVertices(lwVerts, lw.IsClosed, tolMm));
+                var lwPoly = TessellateBulgeVertices(lwVerts, lw.IsClosed, tolMm, remainingVertexBudget, counters);
+                if (lwPoly != null) list.Add(lwPoly);
                 break;
 
             case DxfPolyline pl:
@@ -463,7 +497,8 @@ public sealed class DxfImporter
                     counters.DegenerateCount++;
                     break;
                 }
-                list.Add(TessellateBulgeVertices(plVerts, pl.IsClosed, tolMm));
+                var plPoly = TessellateBulgeVertices(plVerts, pl.IsClosed, tolMm, remainingVertexBudget, counters);
+                if (plPoly != null) list.Add(plPoly);
                 break;
 
             case DxfArc arc:
@@ -474,13 +509,16 @@ public sealed class DxfImporter
                     counters.DegenerateCount++;
                     break;
                 }
-                list.Add(TessellateArc(
+                var arcPoly = TessellateArc(
                     arcCenter,
                     arc.Radius,
                     arc.StartAngle,
                     arc.EndAngle,
                     isClosed: false,
-                    tolMm));
+                    tolMm,
+                    remainingVertexBudget,
+                    counters);
+                if (arcPoly != null) list.Add(arcPoly);
                 break;
 
             case DxfCircle circle:
@@ -491,12 +529,15 @@ public sealed class DxfImporter
                     counters.DegenerateCount++;
                     break;
                 }
-                list.Add(TessellateArc(
+                var circlePoly = TessellateArc(
                     circleCenter,
                     circle.Radius,
                     0, 360,
                     isClosed: true,
-                    tolMm));
+                    tolMm,
+                    remainingVertexBudget,
+                    counters);
+                if (circlePoly != null) list.Add(circlePoly);
                 break;
 
             case DxfEllipse ellipse:
@@ -508,13 +549,14 @@ public sealed class DxfImporter
                     counters.DegenerateCount++;
                     break;
                 }
-                list.Add(TessellateEllipse(ellipse, tolMm));
+                var ellipsePoly = TessellateEllipse(ellipse, tolMm, remainingVertexBudget, counters);
+                if (ellipsePoly != null) list.Add(ellipsePoly);
                 break;
 
             case DxfSpline spline:
                 foreach (var cp in spline.ControlPoints) counters.RecordZ(cp.Point.Z * unitScaleMm);
                 foreach (var fp in spline.FitPoints) counters.RecordZ(fp.Z * unitScaleMm);
-                var splinePoly = TessellateSpline(spline, tolMm, counters);
+                var splinePoly = TessellateSpline(spline, tolMm, remainingVertexBudget, counters);
                 if (splinePoly != null) list.Add(splinePoly);
                 break;
 
@@ -528,7 +570,12 @@ public sealed class DxfImporter
 
     private static bool IsFinite(Point2D pt) => double.IsFinite(pt.X) && double.IsFinite(pt.Y);
 
-    private static Polyline2D TessellateBulgeVertices(List<(Point2D Pt, double Bulge)> verts, bool isClosed, double tolMm)
+    private static Polyline2D? TessellateBulgeVertices(
+        List<(Point2D Pt, double Bulge)> verts,
+        bool isClosed,
+        double tolMm,
+        int maxVertices,
+        DxfValidationCounters counters)
     {
         var pts = new List<Point2D>();
         int segCount = isClosed ? verts.Count : verts.Count - 1;
@@ -539,6 +586,12 @@ public sealed class DxfImporter
             var p2 = verts[(i + 1) % verts.Count].Pt;
             if (pts.Count == 0 || pts[^1].DistanceSquaredTo(p1) > 1e-10)
             {
+                if (pts.Count >= maxVertices)
+                {
+                    counters.VertexLimitReached = true;
+                    return null;
+                }
+
                 pts.Add(p1);
             }
 
@@ -550,6 +603,12 @@ public sealed class DxfImporter
                 double sagitta = r * (1.0 - Math.Cos(theta * 0.5));
                 int steps = Math.Clamp((int)Math.Ceiling(Math.Abs(theta) / (2.0 * Math.Acos(Math.Clamp(1.0 - Math.Min(tolMm, 0.05) / Math.Max(r, 0.1), -1, 1)))), 4, 128);
                 if (sagitta < tolMm * 0.25) steps = Math.Min(steps, 4);
+
+                if (steps - 1 > maxVertices - pts.Count)
+                {
+                    counters.VertexLimitReached = true;
+                    return null;
+                }
 
                 var mid = new Point2D((p1.X + p2.X) * 0.5, (p1.Y + p2.Y) * 0.5);
                 double dx = p2.X - p1.X;
@@ -572,13 +631,27 @@ public sealed class DxfImporter
 
         if (!isClosed)
         {
+            if (pts.Count >= maxVertices)
+            {
+                counters.VertexLimitReached = true;
+                return null;
+            }
+
             pts.Add(verts[^1].Pt);
         }
 
         return new Polyline2D(pts, isClosed);
     }
 
-    private static Polyline2D TessellateArc(Point2D center, double radius, double startDeg, double endDeg, bool isClosed, double tolMm)
+    private static Polyline2D? TessellateArc(
+        Point2D center,
+        double radius,
+        double startDeg,
+        double endDeg,
+        bool isClosed,
+        double tolMm,
+        int maxVertices,
+        DxfValidationCounters counters)
     {
         double sweep = isClosed ? 360.0 : endDeg - startDeg;
         if (!isClosed && sweep <= 0) sweep += 360.0;
@@ -587,8 +660,14 @@ public sealed class DxfImporter
         double stepRad = 2.0 * Math.Acos(Math.Clamp(1.0 - Math.Min(tolMm, 0.05) / r, -1, 1));
         int steps = Math.Clamp((int)Math.Ceiling((sweep * Math.PI / 180.0) / Math.Max(stepRad, 0.01)), isClosed ? 16 : 6, 360);
 
-        var pts = new List<Point2D>(steps + 1);
         int limit = isClosed ? steps : steps + 1;
+        if (limit > maxVertices)
+        {
+            counters.VertexLimitReached = true;
+            return null;
+        }
+
+        var pts = new List<Point2D>(limit);
         for (int i = 0; i < limit; i++)
         {
             double deg = startDeg + sweep * (i / (double)steps);
@@ -599,7 +678,11 @@ public sealed class DxfImporter
         return new Polyline2D(pts, isClosed);
     }
 
-    private static Polyline2D TessellateEllipse(DxfEllipse el, double tolMm)
+    private static Polyline2D? TessellateEllipse(
+        DxfEllipse el,
+        double tolMm,
+        int maxVertices,
+        DxfValidationCounters counters)
     {
         double a = Math.Sqrt(el.MajorAxis.X * el.MajorAxis.X + el.MajorAxis.Y * el.MajorAxis.Y);
         double b = a * el.MinorAxisRatio;
@@ -613,9 +696,14 @@ public sealed class DxfImporter
         bool isClosed = Math.Abs((end - start) - 2.0 * Math.PI) < 1e-4;
 
         int steps = Math.Clamp((int)Math.Ceiling((end - start) * Math.Max(a, b) / Math.Max(tolMm, 0.05) * 0.25), 24, 360);
-        var pts = new List<Point2D>(steps + 1);
         int limit = isClosed ? steps : steps + 1;
+        if (limit > maxVertices)
+        {
+            counters.VertexLimitReached = true;
+            return null;
+        }
 
+        var pts = new List<Point2D>(limit);
         for (int i = 0; i < limit; i++)
         {
             double t = start + (end - start) * (i / (double)steps);
@@ -629,7 +717,11 @@ public sealed class DxfImporter
         return new Polyline2D(pts, isClosed);
     }
 
-    private static Polyline2D? TessellateSpline(DxfSpline spline, double tolMm, DxfValidationCounters counters)
+    private static Polyline2D? TessellateSpline(
+        DxfSpline spline,
+        double tolMm,
+        int maxVertices,
+        DxfValidationCounters counters)
     {
         var ctrl = spline.ControlPoints.Select(p => new Point2D(p.Point.X, p.Point.Y)).Where(IsFinite).ToList();
         if (ctrl.Count < 2)
@@ -637,6 +729,12 @@ public sealed class DxfImporter
             var fit = spline.FitPoints.Select(p => new Point2D(p.X, p.Y)).Where(IsFinite).ToList();
             if (fit.Count >= 2)
             {
+                if (fit.Count > maxVertices)
+                {
+                    counters.VertexLimitReached = true;
+                    return null;
+                }
+
                 counters.SplineFallbackCount++;
                 return new Polyline2D(fit, spline.IsClosed);
             }
@@ -661,11 +759,23 @@ public sealed class DxfImporter
         double uMax = knots[ctrl.Count];
         if (uMax <= uMin)
         {
+            if (ctrl.Count > maxVertices)
+            {
+                counters.VertexLimitReached = true;
+                return null;
+            }
+
             counters.SplineFallbackCount++;
             return new Polyline2D(ctrl, spline.IsClosed);
         }
 
         int samples = Math.Clamp(ctrl.Count * 12, 24, 512);
+        if (samples + 1 > maxVertices)
+        {
+            counters.VertexLimitReached = true;
+            return null;
+        }
+
         var pts = new List<Point2D>(samples + 1);
         for (int i = 0; i <= samples; i++)
         {
@@ -752,6 +862,8 @@ public sealed class DxfImporter
         public int CyclicBlockCount { get; set; }
         public int ExpandedEntityCount { get; set; }
         public bool EntityLimitReached { get; set; }
+        public int ExpandedVertexCount { get; set; }
+        public bool VertexLimitReached { get; set; }
         public int SplineFallbackCount { get; set; }
         public int DegenerateCount { get; set; }
         public Dictionary<string, int> OtherUnsupportedCounts { get; } = new(StringComparer.OrdinalIgnoreCase);

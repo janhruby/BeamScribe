@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using BeamScribe.Core.Geometry;
 using BeamScribe.Core.Models;
+using BeamScribe.Core.Toolpath;
+using SkiaSharp;
 using Xunit;
 
 namespace BeamScribe.Core.Tests;
@@ -243,5 +245,44 @@ public class GeometryTests
         Assert.Single(joined);
         Assert.True(joined[0].IsClosed);
         Assert.Equal(4, joined[0].Points.Count);
+    }
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    [InlineData(-10.0)]
+    [InlineData(1_000_000.0)]
+    public void TextShape_GetLocalPolylines_HandlesOutOfRangeAndNonFiniteFontSizeSafely(double fontSizeMm)
+    {
+        var text = new TextShape
+        {
+            Text = "A",
+            FontFamily = "Arial",
+            FontSizeMm = fontSizeMm
+        };
+
+        var polys = text.GetLocalPolylines(0.05);
+        Assert.NotEmpty(polys);
+        foreach (var poly in polys)
+        {
+            foreach (var pt in poly.Points)
+            {
+                Assert.True(double.IsFinite(pt.X));
+                Assert.True(double.IsFinite(pt.Y));
+            }
+        }
+    }
+
+    [Fact]
+    public void PathFlattener_FlattenSKPath_EnforcesVertexBudget()
+    {
+        var builder = new SKPathBuilder();
+        builder.AddCircle(0, 0, 500);
+        using var path = builder.Detach();
+
+        var ex = Assert.Throws<ToolpathLimitExceededException>(() =>
+            PathFlattener.FlattenSKPath(path, toleranceMm: 0.01, maxVertices: 25));
+        Assert.Equal(nameof(ToolpathLimits.MaxFlattenedVertices), ex.LimitName);
     }
 }
