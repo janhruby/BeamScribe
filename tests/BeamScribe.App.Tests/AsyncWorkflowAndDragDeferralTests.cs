@@ -30,6 +30,7 @@ public class AsyncWorkflowAndDragDeferralTests
         public int LastErrorThreadId { get; private set; } = -1;
         public int LastValidationDialogThreadId { get; private set; } = -1;
         public string? LastErrorMessage { get; private set; }
+        public string? LastErrorTitle { get; private set; }
         public string? OpenPathToReturn { get; set; }
         public string? SavePathToReturn { get; set; }
         public bool ValidationDialogResult { get; set; } = true;
@@ -39,6 +40,7 @@ public class AsyncWorkflowAndDragDeferralTests
         {
             ErrorCalls++;
             LastErrorMessage = message;
+            LastErrorTitle = title;
             LastErrorThreadId = Environment.CurrentManagedThreadId;
         }
         public bool ConfirmInfo(string message, string title) => true;
@@ -342,6 +344,176 @@ public class AsyncWorkflowAndDragDeferralTests
                 Assert.False(vm.IsJobRunning);
                 Assert.False(vm.IsJobPaused);
                 Assert.Equal("E-STOP", vm.JobProgressText);
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+        });
+    }
+
+    [Fact]
+    public Task MachineControlViewModel_RunFrameAsync_EmergencyStopCancelsToolpathGenerationAndResetsState()
+    {
+        return RunOnStaThreadAsync(async () =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeMachineFrameAsyncTest_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var doc = LaserDocument.CreateDefault();
+                doc.Shapes.Add(new RectangleShape
+                {
+                    LayerId = doc.Layers[0].Id,
+                    LocalWidth = 20,
+                    LocalHeight = 20,
+                    Transform = Matrix2D.CreateTranslation(10, 10)
+                });
+                var machine = new MachineProfile { HomeBeforeStart = false };
+                var store = new JsonStore(tempDir);
+                var settings = store.LoadSettings();
+                var dialogs = new RecordingDialogService();
+
+                var generationStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var generationCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                int generationThreadId = -1;
+                bool generationWasThreadPoolThread = false;
+
+                using var vm = new MachineControlViewModel(
+                    () => doc,
+                    () => machine,
+                    settings,
+                    store,
+                    dialogs,
+                    generateToolpath: (_, _, ct) =>
+                    {
+                        Volatile.Write(ref generationThreadId, Environment.CurrentManagedThreadId);
+                        Volatile.Write(ref generationWasThreadPoolThread, Thread.CurrentThread.IsThreadPoolThread);
+                        generationStarted.TrySetResult();
+                        try
+                        {
+                            Task.Delay(TimeSpan.FromSeconds(10), ct).GetAwaiter().GetResult();
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            generationCancelled.TrySetResult();
+                            throw;
+                        }
+                        return new ToolpathJob();
+                    });
+
+                await vm.ToggleConnectCommand.ExecuteAsync(null);
+                Assert.True(vm.IsConnected);
+
+                int callerThreadId = Environment.CurrentManagedThreadId;
+                Assert.False(Thread.CurrentThread.IsThreadPoolThread);
+
+                var frameTask = vm.RunFrameCommand.ExecuteAsync(null);
+                await generationStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                Assert.Equal(callerThreadId, Environment.CurrentManagedThreadId);
+                Assert.True(vm.IsJobRunning);
+                Assert.NotEqual(callerThreadId, Volatile.Read(ref generationThreadId));
+                Assert.True(Volatile.Read(ref generationWasThreadPoolThread));
+
+                await vm.EmergencyStopCommand.ExecuteAsync(null);
+                await generationCancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                await frameTask;
+
+                Assert.False(vm.IsJobRunning);
+                Assert.Equal("E-STOP", vm.JobProgressText);
+                Assert.Equal(0, dialogs.ErrorCalls);
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+        });
+    }
+
+    [Fact]
+    public Task MachineControlViewModel_RunFrameAsync_ToolpathLimitExceededLogsWarningResetsStateAndShowsError()
+    {
+        return RunOnStaThreadAsync(async () =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeFrameLimitTest_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var doc = LaserDocument.CreateDefault();
+                var machine = new MachineProfile { HomeBeforeStart = false };
+                var store = new JsonStore(tempDir);
+                var settings = store.LoadSettings();
+                var dialogs = new RecordingDialogService();
+                const string limitMessage = "Toolpath exceeded maximum move count.";
+
+                using var vm = new MachineControlViewModel(
+                    () => doc,
+                    () => machine,
+                    settings,
+                    store,
+                    dialogs,
+                    generateToolpath: (_, _, _) => throw new ToolpathLimitExceededException("MaxTotalMovesPerJob", limitMessage));
+
+                await vm.ToggleConnectCommand.ExecuteAsync(null);
+                Assert.True(vm.IsConnected);
+
+                await vm.RunFrameCommand.ExecuteAsync(null);
+
+                Assert.False(vm.IsJobRunning);
+                Assert.Equal("Ready", vm.JobProgressText);
+                Assert.Equal(1, dialogs.ErrorCalls);
+                Assert.Equal("Toolpath Limit Exceeded", dialogs.LastErrorTitle);
+                Assert.Equal(limitMessage, dialogs.LastErrorMessage);
+                Assert.Contains($"[WARN] Frame blocked: {limitMessage}", vm.ConsoleLines);
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+        });
+    }
+
+    [Fact]
+    public Task MachineControlViewModel_StartJobAsync_ToolpathLimitExceededLogsWarningResetsStateAndShowsError()
+    {
+        return RunOnStaThreadAsync(async () =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeJobLimitTest_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var doc = LaserDocument.CreateDefault();
+                var machine = new MachineProfile { HomeBeforeStart = false };
+                var store = new JsonStore(tempDir);
+                var settings = store.LoadSettings();
+                var dialogs = new RecordingDialogService();
+                const string limitMessage = "Toolpath exceeded maximum move count.";
+
+                using var vm = new MachineControlViewModel(
+                    () => doc,
+                    () => machine,
+                    settings,
+                    store,
+                    dialogs,
+                    generateToolpath: (_, _, _) => throw new ToolpathLimitExceededException("MaxTotalMovesPerJob", limitMessage));
+
+                await vm.ToggleConnectCommand.ExecuteAsync(null);
+                Assert.True(vm.IsConnected);
+
+                vm.IsJobPaused = true;
+                vm.JobProgressPercent = 42;
+
+                await vm.StartJobCommand.ExecuteAsync(null);
+
+                Assert.False(vm.IsJobRunning);
+                Assert.False(vm.IsJobPaused);
+                Assert.Equal(0, vm.JobProgressPercent);
+                Assert.Equal("Ready", vm.JobProgressText);
+                Assert.Equal(1, dialogs.ErrorCalls);
+                Assert.Equal("Toolpath Limit Exceeded", dialogs.LastErrorTitle);
+                Assert.Equal(limitMessage, dialogs.LastErrorMessage);
+                Assert.Contains($"[WARN] Job blocked: {limitMessage}", vm.ConsoleLines);
             }
             finally
             {
