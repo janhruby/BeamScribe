@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
+using System.IO;
+using System.Text.Json;
 using BeamScribe.App.Services;
 using BeamScribe.Core.Models;
 using BeamScribe.Core.Storage;
@@ -229,54 +231,64 @@ public partial class MachineProfileEditorViewModel : ObservableValidator
             : new ValidationResult("Profile Name is required.");
 
     public static ValidationResult? ValidateWorkAreaWidth(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double v) && v is >= 1 and <= 10000
+        ValidationParsing.TryParseFiniteDouble(value, out double v) &&
+        v is >= MachineProfileLimits.MinWorkAreaMm and <= MachineProfileLimits.MaxWorkAreaMm
             ? ValidationResult.Success
-            : new ValidationResult("Work Area Width must be a number between 1 and 10000 mm.");
+            : new ValidationResult($"Work Area Width must be a number between {MachineProfileLimits.MinWorkAreaMm.ToString(CultureInfo.InvariantCulture)} and {MachineProfileLimits.MaxWorkAreaMm.ToString(CultureInfo.InvariantCulture)} mm.");
 
     public static ValidationResult? ValidateWorkAreaHeight(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double v) && v is >= 1 and <= 10000
+        ValidationParsing.TryParseFiniteDouble(value, out double v) &&
+        v is >= MachineProfileLimits.MinWorkAreaMm and <= MachineProfileLimits.MaxWorkAreaMm
             ? ValidationResult.Success
-            : new ValidationResult("Work Area Height must be a number between 1 and 10000 mm.");
+            : new ValidationResult($"Work Area Height must be a number between {MachineProfileLimits.MinWorkAreaMm.ToString(CultureInfo.InvariantCulture)} and {MachineProfileLimits.MaxWorkAreaMm.ToString(CultureInfo.InvariantCulture)} mm.");
 
     public static ValidationResult? ValidateMaxSValue(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseInt(value, out int v) && v is >= 1 and <= 100000
+        ValidationParsing.TryParseInt(value, out int v) &&
+        v is >= MachineProfileLimits.MinMaxSValue and <= MachineProfileLimits.MaxMaxSValue
             ? ValidationResult.Success
-            : new ValidationResult("Max Spindle S ($30) must be an integer between 1 and 100000.");
+            : new ValidationResult($"Max Spindle S ($30) must be an integer between {MachineProfileLimits.MinMaxSValue} and {MachineProfileLimits.MaxMaxSValue}.");
 
     public static ValidationResult? ValidateFramePowerPercent(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double v) && v is >= 0 and <= 100
+        ValidationParsing.TryParseFiniteDouble(value, out double v) &&
+        v is >= MachineProfileLimits.MinSafetyPowerPercent and <= MachineProfileLimits.MaxSafetyPowerPercent
             ? ValidationResult.Success
-            : new ValidationResult("Frame Power (%) must be a number between 0 and 100.");
+            : new ValidationResult($"Frame Power (%) must be a number between {MachineProfileLimits.MinSafetyPowerPercent.ToString(CultureInfo.InvariantCulture)} and {MachineProfileLimits.MaxSafetyPowerPercent.ToString(CultureInfo.InvariantCulture)}.");
 
     public static ValidationResult? ValidateFrameSpeedMmPerMin(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double v) && v is >= 1 and <= 100000
+        ValidationParsing.TryParseFiniteDouble(value, out double v) &&
+        v is >= MachineProfileLimits.MinFrameSpeedMmPerMin and <= MachineProfileLimits.MaxFrameSpeedMmPerMin
             ? ValidationResult.Success
-            : new ValidationResult("Frame Speed must be a number between 1 and 100000 mm/min.");
+            : new ValidationResult($"Frame Speed must be a number between {MachineProfileLimits.MinFrameSpeedMmPerMin.ToString(CultureInfo.InvariantCulture)} and {MachineProfileLimits.MaxFrameSpeedMmPerMin.ToString(CultureInfo.InvariantCulture)} mm/min.");
 
     public static ValidationResult? ValidateFirePowerPercent(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double v) && v is >= 0 and <= 100
+        ValidationParsing.TryParseFiniteDouble(value, out double v) &&
+        v is >= MachineProfileLimits.MinSafetyPowerPercent and <= MachineProfileLimits.MaxSafetyPowerPercent
             ? ValidationResult.Success
-            : new ValidationResult("Fire Focus Power (%) must be a number between 0 and 100.");
+            : new ValidationResult($"Fire Focus Power (%) must be a number between {MachineProfileLimits.MinSafetyPowerPercent.ToString(CultureInfo.InvariantCulture)} and {MachineProfileLimits.MaxSafetyPowerPercent.ToString(CultureInfo.InvariantCulture)}.");
 
     public static ValidationResult? ValidateCurveToleranceMm(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double v) && v is >= 0.001 and <= 10
+        ValidationParsing.TryParseFiniteDouble(value, out double v) &&
+        v is >= MachineProfileLimits.MinCurveToleranceMm and <= MachineProfileLimits.MaxCurveToleranceMm
             ? ValidationResult.Success
-            : new ValidationResult("Curve Tolerance must be a number between 0.001 and 10 mm.");
+            : new ValidationResult($"Curve Tolerance must be a number between {MachineProfileLimits.MinCurveToleranceMm.ToString(CultureInfo.InvariantCulture)} and {MachineProfileLimits.MaxCurveToleranceMm.ToString(CultureInfo.InvariantCulture)} mm.");
 
     public static ValidationResult? ValidateRxBufferSizeBytes(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseInt(value, out int v) && v is >= 32 and <= 127
+        ValidationParsing.TryParseInt(value, out int v) &&
+        v is >= MachineProfileLimits.MinRxBufferSizeBytes and <= MachineProfileLimits.MaxRxBufferSizeBytes
             ? ValidationResult.Success
-            : new ValidationResult("RX Buffer Size must be an integer between 32 and 127 bytes.");
+            : new ValidationResult($"RX Buffer Size must be an integer between {MachineProfileLimits.MinRxBufferSizeBytes} and {MachineProfileLimits.MaxRxBufferSizeBytes} bytes.");
 
     public static ValidationResult? ValidateStatusPollIntervalMs(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseInt(value, out int v) && (v == 0 || v is >= 100 and <= 5000)
+        ValidationParsing.TryParseInt(value, out int v) &&
+        (v == 0 || v is >= MachineProfileLimits.MinStatusPollIntervalMs and <= MachineProfileLimits.MaxStatusPollIntervalMs)
             ? ValidationResult.Success
-            : new ValidationResult("Status Poll Interval must be 0 (disabled) or an integer between 100 and 5000 ms.");
+            : new ValidationResult($"Status Poll Interval must be 0 (disabled) or an integer between {MachineProfileLimits.MinStatusPollIntervalMs} and {MachineProfileLimits.MaxStatusPollIntervalMs} ms.");
 
     public static ValidationResult? ValidateCommandAckTimeoutSeconds(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseInt(value, out int v) && (v == 0 || v is >= 5 and <= 600)
+        ValidationParsing.TryParseInt(value, out int v) &&
+        (v == 0 || v is >= MachineProfileLimits.MinCommandAckTimeoutSeconds and <= MachineProfileLimits.MaxCommandAckTimeoutSeconds)
             ? ValidationResult.Success
-            : new ValidationResult("Command ACK Timeout must be 0 (disabled) or an integer between 5 and 600 s.");
+            : new ValidationResult($"Command ACK Timeout must be 0 (disabled) or an integer between {MachineProfileLimits.MinCommandAckTimeoutSeconds} and {MachineProfileLimits.MaxCommandAckTimeoutSeconds} s.");
 
     private void RevalidateIfInvalid(string value, string propertyName)
     {
@@ -385,11 +397,19 @@ public partial class MachineSettingsViewModel : ObservableObject
     {
         string? path = _dialogs.OpenFile("JSON Files (*.json)|*.json");
         if (string.IsNullOrEmpty(path)) return;
-        var list = JsonStore.ImportMachineProfiles(path);
-        foreach (var p in list)
+        try
         {
-            p.Id = Guid.NewGuid();
-            Profiles.Add(p);
+            var list = JsonStore.ImportMachineProfiles(path);
+            foreach (var p in list)
+            {
+                if (p is null) continue;
+                p.Id = Guid.NewGuid();
+                Profiles.Add(p);
+            }
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            _dialogs.ShowError($"Failed to import machine profiles: {ex.Message}", "Import Error");
         }
     }
 

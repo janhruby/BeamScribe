@@ -244,8 +244,10 @@ public static class HatchFillGenerator
 
         if (totalSegments == 0) return PreparedHatchPlan.Empty;
 
-        int powerS = (int)Math.Round(Math.Clamp(layer.PowerPercent, 0, 100) / 100.0 * profile.MaxSValue);
-        double feed = Math.Max(1.0, layer.SpeedMmPerMin);
+        int maxS = MachineProfileLimits.ClampMaxSValue(profile.MaxSValue);
+        int powerS = Math.Clamp((int)Math.Round(Math.Clamp(layer.PowerPercent, 0, 100) / 100.0 * maxS), 0, maxS);
+        double feed = ToolpathLimits.ClampSpeedMmPerMin(layer.SpeedMmPerMin);
+        double travelSpeed = MachineProfileLimits.ClampTravelSpeedMmPerMin(profile.TravelSpeedEstimateMmPerMin);
         double overscan = Math.Max(ToolpathLimits.MinOverscanMm, layer.OverscanMm);
         bool hasOverscan = overscan > 1e-4;
 
@@ -291,7 +293,7 @@ public static class HatchFillGenerator
             feed,
             powerS,
             hasOverscan,
-            profile.TravelSpeedEstimateMmPerMin);
+            travelSpeed);
     }
 
     private static void AddMove(List<ToolpathMove> moves, ToolpathMove move, ToolpathLimits limits, int moveBudget)

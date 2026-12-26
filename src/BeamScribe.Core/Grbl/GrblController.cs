@@ -118,9 +118,9 @@ public sealed class GrblController : IDisposable
 
     private static GrblConnectionOptions NormalizeOptions(GrblConnectionOptions options) => options with
     {
-        RxBufferSizeBytes = Math.Clamp(options.RxBufferSizeBytes, 32, MaxRxBufferBytes),
-        StatusPollIntervalMs = options.StatusPollIntervalMs <= 0 ? 0 : Math.Clamp(options.StatusPollIntervalMs, 100, 5000),
-        CommandAckTimeoutSeconds = options.CommandAckTimeoutSeconds <= 0 ? 0 : Math.Clamp(options.CommandAckTimeoutSeconds, 5, 600)
+        RxBufferSizeBytes = MachineProfileLimits.ClampRxBufferSizeBytes(options.RxBufferSizeBytes),
+        StatusPollIntervalMs = MachineProfileLimits.ClampStatusPollIntervalMs(options.StatusPollIntervalMs),
+        CommandAckTimeoutSeconds = MachineProfileLimits.ClampCommandAckTimeoutSeconds(options.CommandAckTimeoutSeconds)
     };
 
     public async Task DisconnectAsync()
@@ -208,7 +208,10 @@ public sealed class GrblController : IDisposable
             return;
         }
 
-        int s = Math.Max(1, (int)Math.Round(Math.Clamp(powerPercent, 0.1, 20.0) / 100.0 * profile.MaxSValue));
+        ArgumentNullException.ThrowIfNull(profile);
+        int maxS = MachineProfileLimits.ClampMaxSValue(profile.MaxSValue);
+        double clampedPower = MachineProfileLimits.ClampFirePowerPercent(powerPercent);
+        int s = Math.Clamp((int)Math.Round(clampedPower / 100.0 * maxS), 1, maxS);
         await SendRawCommandAsync($"M3 S{s}", ct).ConfigureAwait(false);
     }
 

@@ -38,6 +38,21 @@ public sealed class ToolpathLimits
 
     public const double DefaultMaxKerfOffsetMm = 1_000.0;
 
+    public const double MinSpeedMmPerMin = 1.0;
+    public const double MaxSpeedMmPerMin = 60_000.0;
+    public const double DefaultSpeedMmPerMin = 600.0;
+
+    public const double MinPowerPercent = 0.0;
+    public const double MaxPowerPercent = 100.0;
+    public const double DefaultPowerPercent = 80.0;
+
+    public const double MinThicknessMm = 0.0;
+    public const double MaxThicknessMm = 1_000.0;
+    public const double DefaultThicknessMm = 3.0;
+
+    public const double MinHatchAngleDeg = -360.0;
+    public const double MaxHatchAngleDeg = 360.0;
+
     // Conservative ceiling so value * Clipper2Helper.Scale (1000.0) never overflows Int64 or Clipper2's internal bounds.
     private const double MaxSafeClipperCoordMm = 1_000_000_000.0;
 
@@ -225,4 +240,16 @@ public sealed class ToolpathLimits
 
     public static double ClampKerfOffsetMm(double value) =>
         double.IsFinite(value) ? Math.Clamp(value, -DefaultMaxKerfOffsetMm, DefaultMaxKerfOffsetMm) : 0.0;
+
+    public static double ClampSpeedMmPerMin(double value) =>
+        double.IsFinite(value) ? Math.Clamp(value, MinSpeedMmPerMin, MaxSpeedMmPerMin) : DefaultSpeedMmPerMin;
+
+    public static double ClampPowerPercent(double value) =>
+        double.IsFinite(value) ? Math.Clamp(value, MinPowerPercent, MaxPowerPercent) : DefaultPowerPercent;
+
+    public static double ClampThicknessMm(double value) =>
+        double.IsFinite(value) ? Math.Clamp(value, MinThicknessMm, MaxThicknessMm) : DefaultThicknessMm;
+
+    public static double ClampHatchAngleDeg(double value) =>
+        double.IsFinite(value) ? Math.Clamp(value, MinHatchAngleDeg, MaxHatchAngleDeg) : 0.0;
 }

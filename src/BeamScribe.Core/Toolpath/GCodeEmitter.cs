@@ -69,11 +69,14 @@ public static class GCodeEmitter
         OriginMode originMode,
         AnchorPoint jobAnchor)
     {
+        ArgumentNullException.ThrowIfNull(profile);
         var lines = new List<string> { "G21", "M5" };
         if (bounds.IsEmpty) return lines;
 
-        int frameS = Math.Max(1, (int)Math.Round(Math.Clamp(profile.FramePowerPercent, 0.1, 20) / 100.0 * profile.MaxSValue));
-        double feed = Math.Max(100, profile.FrameSpeedMmPerMin);
+        int maxS = MachineProfileLimits.ClampMaxSValue(profile.MaxSValue);
+        double framePower = MachineProfileLimits.ClampFramePowerPercent(profile.FramePowerPercent);
+        int frameS = Math.Clamp((int)Math.Round(framePower / 100.0 * maxS), 1, maxS);
+        double feed = MachineProfileLimits.ClampFrameSpeedMmPerMin(profile.FrameSpeedMmPerMin);
         var anchorPt = bounds.GetAnchorPoint(jobAnchor);
 
         var corners = new[]
@@ -263,15 +266,17 @@ public static class GCodeEmitter
             }
             parts.Add(xWord);
             parts.Add(yWord);
-            if (alwaysEmitFeed || _currentFeed == null || Math.Abs(_currentFeed.Value - feedRate) > 0.5)
+            double safeFeed = ToolpathLimits.ClampSpeedMmPerMin(feedRate);
+            int safePowerS = Math.Max(0, powerS);
+            if (alwaysEmitFeed || _currentFeed == null || Math.Abs(_currentFeed.Value - safeFeed) > 0.5)
             {
-                parts.Add($"F{Math.Round(feedRate, 0).ToString(CultureInfo.InvariantCulture)}");
-                _currentFeed = feedRate;
+                parts.Add($"F{Math.Round(safeFeed, 0).ToString(CultureInfo.InvariantCulture)}");
+                _currentFeed = safeFeed;
             }
-            if (emitPowerWord && _currentS != powerS)
+            if (emitPowerWord && _currentS != safePowerS)
             {
-                parts.Add($"S{powerS}");
-                _currentS = powerS;
+                parts.Add($"S{safePowerS}");
+                _currentS = safePowerS;
             }
             _lines.Add(string.Join(' ', parts));
             _lastMotionCode = "G1";
