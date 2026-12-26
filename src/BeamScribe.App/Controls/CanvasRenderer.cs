@@ -56,10 +56,11 @@ public sealed class CanvasRenderer : IDisposable
     private readonly SKPaint _shapeFill = new() { Style = SKPaintStyle.Fill, IsAntialias = true };
     private readonly SKPaint _shapeStroke = new() { Style = SKPaintStyle.Stroke, IsAntialias = true };
 
-    private readonly SKPathEffect _travelDashEffect = ToolpathPalette.CreateTravelDashEffect();
+    private SKPathEffect? _travelDashEffect;
+    private float _travelDashZoom;
     private readonly SKPaint _travelPaint;
-    private readonly SKPaint _cutOverlayPaint = new() { Color = ToolpathPalette.CutOverlayColor, StrokeWidth = 1.2f, IsAntialias = true };
-    private readonly SKPaint _overscanOverlayPaint = new() { Color = ToolpathPalette.OverscanColor, StrokeWidth = 1f, IsAntialias = true };
+    private readonly SKPaint _cutOverlayPaint = new() { Color = ToolpathPalette.CutOverlayColor, StrokeWidth = 1.2f, Style = SKPaintStyle.Stroke, IsAntialias = true };
+    private readonly SKPaint _overscanOverlayPaint = new() { Color = ToolpathPalette.OverscanColor, StrokeWidth = 1f, Style = SKPaintStyle.Stroke, IsAntialias = true };
 
     private readonly SKPathEffect _selectionDashEffect = SKPathEffect.CreateDash(new[] { 5f, 3f }, 0);
     private readonly SKPaint _selectionDashPaint;
@@ -84,6 +85,7 @@ public sealed class CanvasRenderer : IDisposable
     private readonly List<ShapeItem> _evictScratch = new();
     private readonly Dictionary<(float DashWorld, float GapWorld), SKPathEffect> _dashEffectCache = new();
     private readonly float[] _dashIntervalsScratch = new float[2];
+    private readonly ToolpathOverlayPathCache _toolpathOverlayCache = new();
     private LaserDocument? _cachedDocument;
     private long _frameNumber;
     private bool _disposed;
@@ -96,6 +98,8 @@ public sealed class CanvasRenderer : IDisposable
     internal int CachedLeafPathCount => _leafPathCache.Count;
     internal int CachedDashEffectCount => _dashEffectCache.Count;
     internal int LastDrawnGridLineCount { get; private set; }
+    internal int ToolpathOverlayRebuildCount => _toolpathOverlayCache.RebuildCount;
+    internal bool HasCachedToolpathOverlay => _toolpathOverlayCache.HasCachedPaths;
 
     public CanvasRenderer()
     {
@@ -103,7 +107,7 @@ public sealed class CanvasRenderer : IDisposable
         {
             Color = ToolpathPalette.TravelColor,
             StrokeWidth = 1f,
-            PathEffect = _travelDashEffect,
+            Style = SKPaintStyle.Stroke,
             IsAntialias = true
         };
         _selectionDashPaint = new SKPaint
@@ -478,14 +482,68 @@ public sealed class CanvasRenderer : IDisposable
 
     private void DrawToolpathOverlay(SKCanvas canvas, CanvasViewport viewport, CanvasRenderState state)
     {
-        if (!state.ShowToolpathOverlay || state.ToolpathOverlay == null) return;
-
-        foreach (var move in state.ToolpathOverlay.Moves)
+        if (!state.ShowToolpathOverlay || state.ToolpathOverlay is null)
         {
-            var a = viewport.WorldToScreen(move.Start);
-            var b = viewport.WorldToScreen(move.End);
-            var p = move.IsTravel ? _travelPaint : move.IsOverscan ? _overscanOverlayPaint : _cutOverlayPaint;
-            canvas.DrawLine(a, b, p);
+            _toolpathOverlayCache.Reset();
+            return;
+        }
+
+        double zoom = viewport.Zoom;
+        if (!double.IsFinite(zoom) || zoom <= 0.0) return;
+        float zoomF = (float)zoom;
+        float panXF = (float)viewport.PanX;
+        float panYF = (float)viewport.PanY;
+        if (!float.IsFinite(zoomF) || zoomF <= 0f || !float.IsFinite(panXF) || !float.IsFinite(panYF)) return;
+
+        float dashWorld = ToolpathPalette.TravelDashLengthPx / zoomF;
+        if (!float.IsFinite(dashWorld) || dashWorld <= 0f) return;
+
+        _toolpathOverlayCache.Update(state.ToolpathOverlay);
+
+        var travelPath = _toolpathOverlayCache.TravelPath;
+        var overscanPath = _toolpathOverlayCache.OverscanPath;
+        var cutPath = _toolpathOverlayCache.CutPath;
+        if (travelPath is null && overscanPath is null && cutPath is null)
+        {
+            return;
+        }
+
+        if (_travelDashEffect is null || _travelDashZoom != zoomF)
+        {
+            var nextEffect = ToolpathPalette.CreateTravelDashEffect(zoomF);
+            _travelPaint.PathEffect = nextEffect;
+            _travelDashEffect?.Dispose();
+            _travelDashEffect = nextEffect;
+            _travelDashZoom = zoomF;
+        }
+
+        _travelPaint.StrokeWidth = 1f / zoomF;
+        _overscanOverlayPaint.StrokeWidth = 1f / zoomF;
+        _cutOverlayPaint.StrokeWidth = 1.2f / zoomF;
+
+        canvas.Save();
+        canvas.Translate(panXF, panYF);
+        canvas.Scale(zoomF, -zoomF);
+        try
+        {
+            if (travelPath is { IsEmpty: false })
+            {
+                canvas.DrawPath(travelPath, _travelPaint);
+            }
+
+            if (overscanPath is { IsEmpty: false })
+            {
+                canvas.DrawPath(overscanPath, _overscanOverlayPaint);
+            }
+
+            if (cutPath is { IsEmpty: false })
+            {
+                canvas.DrawPath(cutPath, _cutOverlayPaint);
+            }
+        }
+        finally
+        {
+            canvas.Restore();
         }
     }
 
@@ -643,6 +701,7 @@ public sealed class CanvasRenderer : IDisposable
 
         ClearLeafPathCache();
         ClearDashEffectCache();
+        _toolpathOverlayCache.Dispose();
         _cachedDocument = null;
         _pathBuilder.Dispose();
 
@@ -654,7 +713,9 @@ public sealed class CanvasRenderer : IDisposable
         _yAxis.Dispose();
         _shapeFill.Dispose();
         _shapeStroke.Dispose();
-        _travelDashEffect.Dispose();
+        _travelPaint.PathEffect = null;
+        _travelDashEffect?.Dispose();
+        _travelDashEffect = null;
         _travelPaint.Dispose();
         _cutOverlayPaint.Dispose();
         _overscanOverlayPaint.Dispose();
@@ -672,5 +733,137 @@ public sealed class CanvasRenderer : IDisposable
         _rulerLine.Dispose();
         _rulerText.Dispose();
         _rulerFont.Dispose();
+    }
+}
+
+internal sealed class ToolpathOverlayPathCache : IDisposable
+{
+    private sealed class PathBucket : IDisposable
+    {
+        private readonly SKPathBuilder _builder = new();
+        private SKPath? _snapshot;
+        private bool _hasSegments;
+        private bool _dirty;
+
+        public bool HasSegments => _hasSegments;
+
+        public SKPath? GetPath()
+        {
+            if (!_hasSegments) return null;
+            if (_dirty || _snapshot is null)
+            {
+                _snapshot?.Dispose();
+                _snapshot = _builder.Snapshot();
+                _dirty = false;
+            }
+            return _snapshot;
+        }
+
+        public void AddSegment(SKPoint a, SKPoint b)
+        {
+            _builder.MoveTo(a);
+            _builder.LineTo(b);
+            _hasSegments = true;
+            _dirty = true;
+        }
+
+        public void Reset()
+        {
+            if (!_hasSegments && _snapshot is null) return;
+            _builder.Reset();
+            _snapshot?.Dispose();
+            _snapshot = null;
+            _hasSegments = false;
+            _dirty = false;
+        }
+
+        public void Dispose()
+        {
+            _snapshot?.Dispose();
+            _snapshot = null;
+            _builder.Dispose();
+            _hasSegments = false;
+            _dirty = false;
+        }
+    }
+
+    private readonly PathBucket _travelBucket = new();
+    private readonly PathBucket _overscanBucket = new();
+    private readonly PathBucket _cutBucket = new();
+    private ToolpathJob? _cachedJob;
+    private int _cachedMoveCount;
+    private bool _disposed;
+
+    public SKPath? TravelPath => _travelBucket.GetPath();
+    public SKPath? OverscanPath => _overscanBucket.GetPath();
+    public SKPath? CutPath => _cutBucket.GetPath();
+    public int CachedMoveCount => _cachedMoveCount;
+    public int RebuildCount { get; private set; }
+    public bool HasCachedPaths => _travelBucket.HasSegments || _overscanBucket.HasSegments || _cutBucket.HasSegments;
+
+    public void Update(ToolpathJob job)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(job);
+
+        int moveCount = job.Moves.Count;
+        if (ReferenceEquals(_cachedJob, job) && _cachedMoveCount == moveCount)
+        {
+            return;
+        }
+
+        Reset();
+        _cachedJob = job;
+        _cachedMoveCount = moveCount;
+
+        if (moveCount == 0)
+        {
+            return;
+        }
+
+        RebuildCount++;
+        var moves = job.Moves;
+        for (int i = 0; i < moveCount; i++)
+        {
+            var move = moves[i];
+            var a = new SKPoint((float)move.Start.X, (float)move.Start.Y);
+            var b = new SKPoint((float)move.End.X, (float)move.End.Y);
+            if (move.IsTravel)
+            {
+                _travelBucket.AddSegment(a, b);
+            }
+            else if (move.IsOverscan)
+            {
+                _overscanBucket.AddSegment(a, b);
+            }
+            else
+            {
+                _cutBucket.AddSegment(a, b);
+            }
+        }
+    }
+
+    public void Reset()
+    {
+        if (_disposed) return;
+        if (_cachedJob is null && _cachedMoveCount == 0 && !HasCachedPaths) return;
+
+        _travelBucket.Reset();
+        _overscanBucket.Reset();
+        _cutBucket.Reset();
+        _cachedJob = null;
+        _cachedMoveCount = 0;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        _travelBucket.Dispose();
+        _overscanBucket.Dispose();
+        _cutBucket.Dispose();
+        _cachedJob = null;
+        _cachedMoveCount = 0;
     }
 }

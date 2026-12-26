@@ -130,15 +130,17 @@ public class CanvasPerformanceAndGatingTests
         MachineProfile machine,
         IReadOnlySet<Guid>? selectedIds = null,
         Point2D? laserHeadPosMm = null,
-        bool laserIsFiring = false)
+        bool laserIsFiring = false,
+        bool showToolpathOverlay = false,
+        ToolpathJob? toolpathOverlay = null)
     {
         return new CanvasRenderState(
             doc,
             machine,
             selectedIds ?? new HashSet<Guid>(),
             Rect2D.Empty,
-            ShowToolpathOverlay: false,
-            ToolpathOverlay: null,
+            ShowToolpathOverlay: showToolpathOverlay,
+            ToolpathOverlay: toolpathOverlay,
             LaserHeadPosMm: laserHeadPosMm,
             LaserIsFiring: laserIsFiring,
             IsMarquee: false,
@@ -500,6 +502,267 @@ public class CanvasPerformanceAndGatingTests
         renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, state);
 
         Assert.InRange(renderer.LastDrawnGridLineCount, 1, CanvasRenderer.MaxGridLinesPerAxis * 2);
+    }
+
+    [Fact]
+    public void ToolpathOverlayPathCache_EmptyJobAndDispose_BehaveSafely()
+    {
+        var cache = new ToolpathOverlayPathCache();
+        var emptyJob = new ToolpathJob();
+
+        cache.Update(emptyJob);
+        Assert.Null(cache.TravelPath);
+        Assert.Null(cache.OverscanPath);
+        Assert.Null(cache.CutPath);
+        Assert.False(cache.HasCachedPaths);
+        Assert.Equal(0, cache.CachedMoveCount);
+        Assert.Equal(0, cache.RebuildCount);
+
+        cache.Dispose();
+        cache.Dispose();
+
+        Assert.Throws<ObjectDisposedException>(() => cache.Update(emptyJob));
+    }
+
+    [Fact]
+    public void ToolpathOverlayPathCache_ReusesPathsForSameJob_AndInvalidatesOnChangeOrReset()
+    {
+        var layerId = Guid.NewGuid();
+        var job1 = new ToolpathJob();
+        job1.Moves.Add(new ToolpathMove(new Point2D(10, 10), new Point2D(50, 10), IsTravel: true, IsOverscan: false, 3000, 0, layerId));
+        job1.Moves.Add(new ToolpathMove(new Point2D(50, 10), new Point2D(60, 10), IsTravel: false, IsOverscan: true, 1200, 0, layerId));
+        job1.Moves.Add(new ToolpathMove(new Point2D(60, 10), new Point2D(120, 10), IsTravel: false, IsOverscan: false, 600, 800, layerId));
+
+        using var cache = new ToolpathOverlayPathCache();
+
+        cache.Update(job1);
+        Assert.Equal(1, cache.RebuildCount);
+        Assert.Equal(3, cache.CachedMoveCount);
+        Assert.True(cache.HasCachedPaths);
+        var travel1 = cache.TravelPath;
+        var overscan1 = cache.OverscanPath;
+        var cut1 = cache.CutPath;
+        Assert.NotNull(travel1);
+        Assert.NotNull(overscan1);
+        Assert.NotNull(cut1);
+
+        // Same job reference and move count reuses cached SKPath snapshots
+        cache.Update(job1);
+        Assert.Equal(1, cache.RebuildCount);
+        Assert.Same(travel1, cache.TravelPath);
+        Assert.Same(overscan1, cache.OverscanPath);
+        Assert.Same(cut1, cache.CutPath);
+
+        // Mutating Moves.Count invalidates and rebuilds
+        job1.Moves.Add(new ToolpathMove(new Point2D(120, 10), new Point2D(120, 40), IsTravel: false, IsOverscan: false, 600, 800, layerId));
+        cache.Update(job1);
+        Assert.Equal(2, cache.RebuildCount);
+        Assert.Equal(4, cache.CachedMoveCount);
+
+        // Replacing with a different ToolpathJob instance invalidates and rebuilds
+        var job2 = new ToolpathJob();
+        job2.Moves.Add(new ToolpathMove(new Point2D(20, 20), new Point2D(80, 20), IsTravel: false, IsOverscan: false, 600, 800, layerId));
+        cache.Update(job2);
+        Assert.Equal(3, cache.RebuildCount);
+        Assert.Equal(1, cache.CachedMoveCount);
+        Assert.Null(cache.TravelPath);
+        Assert.Null(cache.OverscanPath);
+        Assert.NotNull(cache.CutPath);
+
+        // Reset releases native snapshots immediately
+        cache.Reset();
+        Assert.False(cache.HasCachedPaths);
+        Assert.Equal(0, cache.CachedMoveCount);
+        Assert.Null(cache.TravelPath);
+        Assert.Null(cache.OverscanPath);
+        Assert.Null(cache.CutPath);
+
+        // Re-updating after Reset rebuilds cleanly
+        cache.Update(job2);
+        Assert.Equal(4, cache.RebuildCount);
+        Assert.NotNull(cache.CutPath);
+    }
+
+    [Fact]
+    public void CanvasRenderer_ToolpathOverlay_ReusesCacheAcrossPanZoomAndLaserUpdates_AndResetsWhenHidden()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var layerId = doc.Layers[0].Id;
+        var machine = new MachineProfile { WorkAreaWidthMm = 400, WorkAreaHeightMm = 400 };
+        var viewport = new CanvasViewport();
+        viewport.ZoomToFit(824, 624, 400, 400);
+
+        var job1 = new ToolpathJob();
+        job1.Moves.Add(new ToolpathMove(new Point2D(20, 40), new Point2D(100, 40), IsTravel: true, IsOverscan: false, 3000, 0, layerId));
+        job1.Moves.Add(new ToolpathMove(new Point2D(100, 40), new Point2D(120, 40), IsTravel: false, IsOverscan: true, 1200, 0, layerId));
+        job1.Moves.Add(new ToolpathMove(new Point2D(120, 40), new Point2D(220, 40), IsTravel: false, IsOverscan: false, 600, 800, layerId));
+
+        using var surface = SKSurface.Create(new SKImageInfo(824, 624));
+        var renderer = new CanvasRenderer();
+        try
+        {
+            var overlayState = CreateRenderState(doc, machine, showToolpathOverlay: true, toolpathOverlay: job1);
+            renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, overlayState);
+            Assert.Equal(1, renderer.ToolpathOverlayRebuildCount);
+            Assert.True(renderer.HasCachedToolpathOverlay);
+
+            // Pan repaint reuses cached toolpath paths
+            viewport.PanBy(15, -10);
+            renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, overlayState);
+            Assert.Equal(1, renderer.ToolpathOverlayRebuildCount);
+
+            // Zoom repaint reuses cached toolpath paths
+            viewport.ZoomAtPoint(new Point(400, 300), 120);
+            renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, overlayState);
+            Assert.Equal(1, renderer.ToolpathOverlayRebuildCount);
+
+            // Live laser head update reuses cached toolpath paths
+            var laserState = CreateRenderState(
+                doc,
+                machine,
+                laserHeadPosMm: new Point2D(150, 40),
+                laserIsFiring: true,
+                showToolpathOverlay: true,
+                toolpathOverlay: job1);
+            renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, laserState);
+            Assert.Equal(1, renderer.ToolpathOverlayRebuildCount);
+
+            // Replacing ToolpathOverlay invalidates and rebuilds
+            var job2 = new ToolpathJob();
+            job2.Moves.Add(new ToolpathMove(new Point2D(30, 80), new Point2D(250, 80), IsTravel: false, IsOverscan: false, 600, 800, layerId));
+            var job2State = CreateRenderState(doc, machine, showToolpathOverlay: true, toolpathOverlay: job2);
+            renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, job2State);
+            Assert.Equal(2, renderer.ToolpathOverlayRebuildCount);
+            Assert.True(renderer.HasCachedToolpathOverlay);
+
+            // Hiding overlay releases cached paths immediately
+            var hiddenState = CreateRenderState(doc, machine, showToolpathOverlay: false, toolpathOverlay: job2);
+            renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, hiddenState);
+            Assert.False(renderer.HasCachedToolpathOverlay);
+            Assert.Equal(2, renderer.ToolpathOverlayRebuildCount);
+
+            // Re-enabling overlay rebuilds
+            renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, job2State);
+            Assert.True(renderer.HasCachedToolpathOverlay);
+            Assert.Equal(3, renderer.ToolpathOverlayRebuildCount);
+
+            // Clearing ToolpathOverlay releases cached paths
+            var nullOverlayState = CreateRenderState(doc, machine, showToolpathOverlay: true, toolpathOverlay: null);
+            renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, nullOverlayState);
+            Assert.False(renderer.HasCachedToolpathOverlay);
+        }
+        finally
+        {
+            renderer.Dispose();
+            renderer.Dispose();
+        }
+
+        Assert.False(renderer.HasCachedToolpathOverlay);
+    }
+
+    [Fact]
+    public void CanvasRenderer_ToolpathOverlay_DrawsVisiblePixelsForTravelOverscanAndCutMoves()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var layerId = doc.Layers[0].Id;
+        var machine = new MachineProfile { WorkAreaWidthMm = 400, WorkAreaHeightMm = 400 };
+        var viewport = new CanvasViewport { ShowGrid = false };
+        viewport.ZoomToFit(824, 624, 400, 400);
+
+        var job = new ToolpathJob();
+        job.Moves.Add(new ToolpathMove(new Point2D(50, 100), new Point2D(350, 100), IsTravel: true, IsOverscan: false, 3000, 0, layerId));
+        job.Moves.Add(new ToolpathMove(new Point2D(50, 200), new Point2D(350, 200), IsTravel: false, IsOverscan: true, 1200, 0, layerId));
+        job.Moves.Add(new ToolpathMove(new Point2D(50, 300), new Point2D(350, 300), IsTravel: false, IsOverscan: false, 600, 800, layerId));
+
+        using var baselineSurface = SKSurface.Create(new SKImageInfo(824, 624));
+        using var overlaySurface = SKSurface.Create(new SKImageInfo(824, 624));
+        using var renderer = new CanvasRenderer();
+
+        renderer.Render(baselineSurface.Canvas, 824, 824f, 624f, viewport, CreateRenderState(doc, machine, showToolpathOverlay: false, toolpathOverlay: job));
+        renderer.Render(overlaySurface.Canvas, 824, 824f, 624f, viewport, CreateRenderState(doc, machine, showToolpathOverlay: true, toolpathOverlay: job));
+
+        using var baselineImage = baselineSurface.Snapshot();
+        using var overlayImage = overlaySurface.Snapshot();
+        using var baselineBitmap = SKBitmap.FromImage(baselineImage);
+        using var overlayBitmap = SKBitmap.FromImage(overlayImage);
+
+        int CountChangedPixelsAlongRow(double worldY)
+        {
+            var start = viewport.WorldToScreen(new Point2D(60, worldY));
+            var end = viewport.WorldToScreen(new Point2D(340, worldY));
+            int minX = Math.Clamp((int)Math.Floor(Math.Min(start.X, end.X)), 0, 823);
+            int maxX = Math.Clamp((int)Math.Ceiling(Math.Max(start.X, end.X)), 0, 823);
+            int centerY = Math.Clamp((int)Math.Round(start.Y), 1, 622);
+
+            int changed = 0;
+            for (int x = minX; x <= maxX; x++)
+            {
+                bool columnChanged = false;
+                for (int dy = -1; dy <= 1; dy++)
+                {
+                    if (baselineBitmap.GetPixel(x, centerY + dy) != overlayBitmap.GetPixel(x, centerY + dy))
+                    {
+                        columnChanged = true;
+                        break;
+                    }
+                }
+                if (columnChanged) changed++;
+            }
+            return changed;
+        }
+
+        Assert.True(CountChangedPixelsAlongRow(100) > 20, "Expected visible travel overlay pixels.");
+        Assert.True(CountChangedPixelsAlongRow(200) > 50, "Expected visible overscan overlay pixels.");
+        Assert.True(CountChangedPixelsAlongRow(300) > 50, "Expected visible cut overlay pixels.");
+    }
+
+    [Fact]
+    public void CanvasRenderer_ToolpathOverlay_40000Moves_MaintainsZeroWarmRebuildsAcrossPanAndZoom()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var layerId = doc.Layers[0].Id;
+        var machine = new MachineProfile { WorkAreaWidthMm = 400, WorkAreaHeightMm = 400 };
+        var viewport = new CanvasViewport();
+        viewport.ZoomToFit(1200, 900, 400, 400);
+
+        var job = new ToolpathJob();
+        for (int i = 0; i < 40_000; i++)
+        {
+            double x0 = 10 + (i % 200) * 1.8;
+            double y0 = 10 + (i / 200) * 1.8;
+            double x1 = x0 + 1.5;
+            double y1 = y0 + 0.5;
+            bool isTravel = (i % 10) == 0;
+            bool isOverscan = !isTravel && (i % 10) == 1;
+            job.Moves.Add(new ToolpathMove(
+                new Point2D(x0, y0),
+                new Point2D(x1, y1),
+                isTravel,
+                isOverscan,
+                isTravel ? 3000 : 1200,
+                isTravel || isOverscan ? 0 : 800,
+                layerId));
+        }
+
+        using var surface = SKSurface.Create(new SKImageInfo(1200, 900));
+        using var renderer = new CanvasRenderer();
+        var state = CreateRenderState(doc, machine, showToolpathOverlay: true, toolpathOverlay: job);
+
+        renderer.Render(surface.Canvas, 1200, 1200f, 900f, viewport, state);
+        Assert.Equal(1, renderer.ToolpathOverlayRebuildCount);
+        Assert.True(renderer.HasCachedToolpathOverlay);
+
+        var sw = Stopwatch.StartNew();
+        for (int frame = 0; frame < 10; frame++)
+        {
+            viewport.PanBy(3.0, -2.0);
+            viewport.ZoomAtPoint(new Point(600, 450), (frame & 1) == 0 ? 120 : -120);
+            renderer.Render(surface.Canvas, 1200, 1200f, 900f, viewport, state);
+            Assert.Equal(1, renderer.ToolpathOverlayRebuildCount);
+        }
+        sw.Stop();
+
+        Assert.True(sw.ElapsedMilliseconds >= 0);
     }
 
     [Fact]

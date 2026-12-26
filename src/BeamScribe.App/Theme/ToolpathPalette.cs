@@ -10,5 +10,23 @@ public static class ToolpathPalette
     public static readonly SKColor CutOverlayColor = new(0x0F, 0x76, 0x6E, 180);
     public static readonly SKColor DefaultCutColor = new(0x25, 0x63, 0xEB);
 
-    public static SKPathEffect CreateTravelDashEffect() => SKPathEffect.CreateDash(new[] { 4f, 4f }, 0f);
+    public const float TravelDashLengthPx = 4f;
+
+    public static SKPathEffect CreateTravelDashEffect() => CreateTravelDashEffect(1f);
+
+    public static SKPathEffect CreateTravelDashEffect(float scale)
+    {
+        if (!float.IsFinite(scale) || scale <= 0f)
+        {
+            throw new ArgumentOutOfRangeException(nameof(scale), scale, "Scale must be finite and positive.");
+        }
+
+        float interval = TravelDashLengthPx / scale;
+        if (!float.IsFinite(interval) || interval <= 0f)
+        {
+            throw new ArgumentOutOfRangeException(nameof(scale), scale, "Scaled dash interval must be finite and positive.");
+        }
+
+        return SKPathEffect.CreateDash(new[] { interval, interval }, 0f);
+    }
 }
