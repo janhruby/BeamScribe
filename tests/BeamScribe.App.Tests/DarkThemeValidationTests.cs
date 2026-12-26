@@ -81,6 +81,7 @@ public class DarkThemeValidationTests
     [Theory]
     [InlineData("src/BeamScribe.App/MainWindow.xaml", "TransformValidationSummaryText")]
     [InlineData("src/BeamScribe.App/Views/GridArrayDialog.xaml", "ErrorSummaryText")]
+    [InlineData("src/BeamScribe.App/Views/OffsetDialog.xaml", "ErrorSummaryText")]
     [InlineData("src/BeamScribe.App/Views/TextDialog.xaml", "ErrorSummaryText")]
     [InlineData("src/BeamScribe.App/Views/MachineSettingsDialog.xaml", "ErrorSummaryText")]
     [InlineData("src/BeamScribe.App/Views/PresetsDialog.xaml", "ErrorSummaryText")]
@@ -96,6 +97,7 @@ public class DarkThemeValidationTests
 
     [Theory]
     [InlineData("src/BeamScribe.App/Views/GridArrayDialog.xaml.cs")]
+    [InlineData("src/BeamScribe.App/Views/OffsetDialog.xaml.cs")]
     [InlineData("src/BeamScribe.App/Views/TextDialog.xaml.cs")]
     public void ModalDialogs_DoNotUseMessageBoxShowForValidation(string relativePath)
     {

@@ -15,6 +15,8 @@ public enum AlignMode
 
 public static class DocumentEditor
 {
+    public const double MaxOffsetMm = 5_000.0;
+
     private static readonly string[] LayerPalette =
     {
         "#DC2626", "#2563EB", "#059669", "#D97706", "#7C3AED", "#DB2777", "#0891B2", "#111827"
@@ -80,6 +82,93 @@ public static class DocumentEditor
             result.AddRange(children);
         }
         return result;
+    }
+
+    public static bool HasClosedGeometry(ShapeItem shape)
+    {
+        ArgumentNullException.ThrowIfNull(shape);
+        if (!shape.IsVisible) return false;
+
+        return shape switch
+        {
+            LineShape => false,
+            RectangleShape => true,
+            EllipseShape => true,
+            PathShape path => path.SubPaths.Any(p => p.IsClosed && p.Points.Count >= 3),
+            TextShape text => text.GetLocalPolylines().Any(p => p.IsClosed && p.Points.Count >= 3),
+            GroupShape group => group.Children.Any(HasClosedGeometry),
+            _ => shape.GetLocalPolylines().Any(p => p.IsClosed && p.Points.Count >= 3)
+        };
+    }
+
+    public static bool HasClosedGeometry(LaserDocument doc, IReadOnlyCollection<Guid> selectedIds)
+        => GetSelectedShapes(doc, selectedIds).Any(HasClosedGeometry);
+
+    public static List<ShapeItem> OffsetShapes(
+        LaserDocument doc,
+        IReadOnlyCollection<Guid> selectedIds,
+        double offsetMm,
+        UndoRedoManager undo,
+        OffsetCornerStyle cornerStyle = OffsetCornerStyle.Round,
+        double curveToleranceMm = MachineProfileLimits.DefaultCurveToleranceMm)
+    {
+        var created = new List<ShapeItem>();
+        if (!double.IsFinite(offsetMm) || Math.Abs(offsetMm) < 1e-4 || Math.Abs(offsetMm) > MaxOffsetMm)
+        {
+            return created;
+        }
+
+        var selected = GetSelectedShapes(doc, selectedIds);
+        if (selected.Count == 0) return created;
+
+        double tol = MachineProfileLimits.ClampCurveToleranceMm(curveToleranceMm);
+
+        foreach (var shape in selected)
+        {
+            if (!shape.IsVisible) continue;
+
+            var closedPolys = shape.GetCachedWorldPolylines(shape.Transform, tol)
+                .Where(p => p.IsClosed && p.Points.Count >= 3)
+                .ToList();
+            if (closedPolys.Count == 0) continue;
+
+            var offsetPolys = Clipper2Helper.OffsetClosedPolylines(closedPolys, offsetMm, cornerStyle, tol);
+            if (offsetPolys.Count == 0) continue;
+
+            Guid layerId = ResolveOffsetLayerId(doc, shape);
+            string baseName = string.IsNullOrWhiteSpace(shape.Name) ? "Shape" : shape.Name;
+            created.Add(new PathShape
+            {
+                Name = $"{baseName} (Offset)",
+                LayerId = layerId,
+                Transform = Matrix2D.Identity,
+                SubPaths = offsetPolys
+            });
+        }
+
+        if (created.Count == 0) return created;
+
+        undo.PushCheckpoint("Offset", doc);
+        doc.Shapes.AddRange(created);
+        return created;
+    }
+
+    private static Guid ResolveOffsetLayerId(LaserDocument doc, ShapeItem shape)
+    {
+        if (shape.LayerId != Guid.Empty && doc.GetLayer(shape.LayerId) != null)
+        {
+            return shape.LayerId;
+        }
+
+        foreach (var leaf in shape.EnumerateLeafShapes())
+        {
+            if (leaf.LayerId != Guid.Empty && doc.GetLayer(leaf.LayerId) != null)
+            {
+                return leaf.LayerId;
+            }
+        }
+
+        return doc.EnsureDefaultLayer().Id;
     }
 
     public static List<ShapeItem> CreateGridArray(

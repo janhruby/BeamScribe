@@ -178,6 +178,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         Selection.Changed += () =>
         {
             TransformBar.SyncFromSelection();
+            OffsetSelectedCommand.NotifyCanExecuteChanged();
             _canvas?.InvalidateCanvas();
         };
         UndoRedo.HistoryChanged += RefreshCanExecute;
@@ -277,6 +278,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _canvas?.Bind(Document, ActiveMachine, Layers.SelectedLayer?.Id ?? Document.EnsureDefaultLayer().Id, Selection);
         RebuildToolpathOverlayIfShown();
         TransformBar.SyncFromSelection();
+        OffsetSelectedCommand.NotifyCanExecuteChanged();
     }
 
     internal Task? LastOverlayBuildTask => _overlayCoordinator.LastBuildTask;
@@ -732,6 +734,34 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    private bool CanOffsetSelected() => DocumentEditor.HasClosedGeometry(Document, Selection.SelectedIds);
+
+    [RelayCommand(CanExecute = nameof(CanOffsetSelected))]
+    private void OffsetSelected()
+    {
+        if (!CanOffsetSelected()) return;
+        var dlg = _dialogs.ShowOffsetDialog();
+        if (dlg == null) return;
+
+        var created = DocumentEditor.OffsetShapes(
+            Document,
+            Selection.SelectedIds,
+            dlg.OffsetMm,
+            UndoRedo,
+            dlg.CornerStyle,
+            ActiveMachine.CurveToleranceMm);
+        if (created.Count == 0)
+        {
+            _dialogs.ShowInfo(
+                "The offset distance collapsed the selected geometry completely; no new shape was created.",
+                "Offset Geometry");
+            return;
+        }
+
+        Selection.SetSelection(created.Select(s => s.Id));
+        RefreshCanvas();
+    }
+
     [RelayCommand] private void AlignLeft() => Align(AlignMode.Left);
     [RelayCommand] private void AlignRight() => Align(AlignMode.Right);
     [RelayCommand] private void AlignCenterX() => Align(AlignMode.CenterX);
@@ -1026,6 +1056,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         UndoCommand.NotifyCanExecuteChanged();
         RedoCommand.NotifyCanExecuteChanged();
+        OffsetSelectedCommand.NotifyCanExecuteChanged();
     }
 
     public void Dispose()

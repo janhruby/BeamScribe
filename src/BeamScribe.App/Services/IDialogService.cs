@@ -1,3 +1,4 @@
+using BeamScribe.Core.Geometry;
 using BeamScribe.Core.Import;
 using BeamScribe.Core.Models;
 using BeamScribe.Core.Storage;
@@ -8,6 +9,8 @@ namespace BeamScribe.App.Services;
 public sealed record TextDialogResult(string Text, string FontFamily, double FontSizeMm, bool IsBold, bool IsItalic);
 
 public sealed record GridArrayDialogResult(int Rows, int Columns, double XGapMm, double YGapMm);
+
+public sealed record OffsetDialogResult(double OffsetMm, OffsetCornerStyle CornerStyle = OffsetCornerStyle.Round);
 
 public sealed record AboutDialogInfo(
     string Version,
@@ -24,6 +27,7 @@ public interface IDialogService
     string? SaveFile(string filter, string defaultExt, string fileName);
     TextDialogResult? ShowTextDialog();
     GridArrayDialogResult? ShowGridArrayDialog();
+    OffsetDialogResult? ShowOffsetDialog();
     void ShowPresetsDialog(JsonStore store, LaserLayer? targetLayer, Action onApplied, Action? onBeforeApply = null);
     MachineProfile? ShowMachineSettingsDialog(JsonStore store, Guid? activeProfileId);
     void ShowGCodePreview(ToolpathJob job, MachineProfile machine, IEnumerable<LaserLayer> layers, IReadOnlyList<string> gcode);

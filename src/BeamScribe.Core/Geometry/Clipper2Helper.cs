@@ -2,6 +2,13 @@ using Clipper2Lib;
 
 namespace BeamScribe.Core.Geometry;
 
+public enum OffsetCornerStyle
+{
+    Round,
+    Miter,
+    Bevel
+}
+
 public static class Clipper2Helper
 {
     /// <summary>
@@ -82,6 +89,49 @@ public static class Clipper2Helper
         }
 
         return Clipper.InflatePaths(normalizedPolygons, kerfMm * Scale, JoinType.Round, EndType.Polygon);
+    }
+
+    public static List<Polyline2D> OffsetClosedPolylines(
+        IEnumerable<Polyline2D> closedPolylines,
+        double offsetMm,
+        OffsetCornerStyle cornerStyle = OffsetCornerStyle.Round,
+        double arcToleranceMm = 0.05)
+    {
+        if (!double.IsFinite(offsetMm) || Math.Abs(offsetMm) < 1e-5)
+        {
+            return new List<Polyline2D>();
+        }
+
+        var closedOnly = closedPolylines.Where(p => p.IsClosed && p.Points.Count >= 3).ToList();
+        if (closedOnly.Count == 0)
+        {
+            return new List<Polyline2D>();
+        }
+
+        var input = ToPaths64(closedOnly);
+        if (input.Count == 0)
+        {
+            return new List<Polyline2D>();
+        }
+
+        // Normalize winding via EvenOdd union so outer rings are positive and holes are negative
+        // regardless of original orientation or flipped transforms.
+        var normalized = Clipper.Union(input, FillRule.EvenOdd);
+        if (normalized.Count == 0)
+        {
+            return new List<Polyline2D>();
+        }
+
+        JoinType joinType = cornerStyle switch
+        {
+            OffsetCornerStyle.Miter => JoinType.Miter,
+            OffsetCornerStyle.Bevel => JoinType.Bevel,
+            _ => JoinType.Round
+        };
+
+        double arcTol = Math.Max(0.005, double.IsFinite(arcToleranceMm) ? arcToleranceMm : 0.05) * Scale;
+        var inflated = Clipper.InflatePaths(normalized, offsetMm * Scale, joinType, EndType.Polygon, miterLimit: 2.0, arcTolerance: arcTol);
+        return ToPolylines2D(inflated, isClosed: true);
     }
 
     public static PolyTree64 BuildContainmentTree(Paths64 closedPolygons)

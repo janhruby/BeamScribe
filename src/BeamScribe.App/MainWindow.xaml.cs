@@ -244,18 +244,26 @@ public partial class MainWindow : Window
         var selected = ViewModel.Selection.GetSelectedShapes(ViewModel.Document);
         if (selected.Count == 0) return;
 
+        var menu = BuildShapeContextMenu(ViewModel, canvas);
+        canvas.ContextMenu = menu;
+        menu.IsOpen = true;
+    }
+
+    internal static ContextMenu BuildShapeContextMenu(MainViewModel viewModel, LaserCanvasControl canvas)
+    {
+        var selected = viewModel.Selection.GetSelectedShapes(viewModel.Document);
         var menu = new ContextMenu { PlacementTarget = canvas };
 
         if (selected.Count >= 2)
         {
             var alignMenu = new MenuItem { Header = "Align" };
-            alignMenu.Items.Add(new MenuItem { Header = "Align Left", Command = ViewModel.AlignLeftCommand });
-            alignMenu.Items.Add(new MenuItem { Header = "Align Center X", Command = ViewModel.AlignCenterXCommand });
-            alignMenu.Items.Add(new MenuItem { Header = "Align Right", Command = ViewModel.AlignRightCommand });
+            alignMenu.Items.Add(new MenuItem { Header = "Align Left", Command = viewModel.AlignLeftCommand });
+            alignMenu.Items.Add(new MenuItem { Header = "Align Center X", Command = viewModel.AlignCenterXCommand });
+            alignMenu.Items.Add(new MenuItem { Header = "Align Right", Command = viewModel.AlignRightCommand });
             alignMenu.Items.Add(new Separator());
-            alignMenu.Items.Add(new MenuItem { Header = "Align Top", Command = ViewModel.AlignTopCommand });
-            alignMenu.Items.Add(new MenuItem { Header = "Align Center Y", Command = ViewModel.AlignCenterYCommand });
-            alignMenu.Items.Add(new MenuItem { Header = "Align Bottom", Command = ViewModel.AlignBottomCommand });
+            alignMenu.Items.Add(new MenuItem { Header = "Align Top", Command = viewModel.AlignTopCommand });
+            alignMenu.Items.Add(new MenuItem { Header = "Align Center Y", Command = viewModel.AlignCenterYCommand });
+            alignMenu.Items.Add(new MenuItem { Header = "Align Bottom", Command = viewModel.AlignBottomCommand });
             menu.Items.Add(alignMenu);
             menu.Items.Add(new Separator());
         }
@@ -264,15 +272,21 @@ public partial class MainWindow : Window
         {
             Header = "Group",
             InputGestureText = "Ctrl+G",
-            Command = ViewModel.GroupSelectedCommand,
+            Command = viewModel.GroupSelectedCommand,
             IsEnabled = selected.Count >= 2
         });
         menu.Items.Add(new MenuItem
         {
             Header = "Ungroup",
             InputGestureText = "Ctrl+Shift+G",
-            Command = ViewModel.UngroupSelectedCommand,
+            Command = viewModel.UngroupSelectedCommand,
             IsEnabled = selected.OfType<GroupShape>().Any()
+        });
+        menu.Items.Add(new Separator());
+        menu.Items.Add(new MenuItem
+        {
+            Header = "Offset...",
+            Command = viewModel.OffsetSelectedCommand
         });
         menu.Items.Add(new Separator());
 
@@ -283,7 +297,7 @@ public partial class MainWindow : Window
             .ToList();
 
         var layerMenu = new MenuItem { Header = "Assign to Layer" };
-        foreach (var layer in ViewModel.Layers.Layers)
+        foreach (var layer in viewModel.Layers.Layers)
         {
             var headerPanel = new StackPanel { Orientation = Orientation.Horizontal };
             headerPanel.Children.Add(new Border
@@ -307,19 +321,17 @@ public partial class MainWindow : Window
                 Header = headerPanel,
                 IsChecked = distinctLayerIds.Count == 1 && distinctLayerIds[0] == layerId
             };
-            layerItem.Click += (_, _) => ViewModel.Layers.AssignSelectedToLayer(layerId);
+            layerItem.Click += (_, _) => viewModel.Layers.AssignSelectedToLayer(layerId);
             layerMenu.Items.Add(layerItem);
         }
 
         layerMenu.Items.Add(new Separator());
         var newLayerItem = new MenuItem { Header = "+ New Layer & Assign" };
-        newLayerItem.Click += (_, _) => ViewModel.Layers.AddLayerAndAssignSelected();
+        newLayerItem.Click += (_, _) => viewModel.Layers.AddLayerAndAssignSelected();
         layerMenu.Items.Add(newLayerItem);
 
         menu.Items.Add(layerMenu);
-
-        canvas.ContextMenu = menu;
-        menu.IsOpen = true;
+        return menu;
     }
 
     private static SolidColorBrush ParseLayerBrush(string hex)
