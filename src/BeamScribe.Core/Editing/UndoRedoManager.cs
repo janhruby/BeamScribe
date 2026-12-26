@@ -4,11 +4,11 @@ namespace BeamScribe.Core.Editing;
 
 public sealed class UndoRedoManager
 {
-    private readonly Stack<DocumentSnapshot> _undoStack = new();
-    private readonly Stack<DocumentSnapshot> _redoStack = new();
     private const int MaxHistory = 100;
+    private readonly BoundedRingBuffer<DocumentSnapshot> _undoHistory = new(MaxHistory);
+    private readonly Stack<DocumentSnapshot> _redoStack = new();
 
-    public bool CanUndo => _undoStack.Count > 0;
+    public bool CanUndo => _undoHistory.Count > 0;
     public bool CanRedo => _redoStack.Count > 0;
 
     public event Action? HistoryChanged;
@@ -18,29 +18,66 @@ public sealed class UndoRedoManager
         List<ShapeItem> Shapes,
         List<LaserLayer> Layers);
 
+    private sealed class BoundedRingBuffer<T>(int capacity) where T : class
+    {
+        private readonly T?[] _items = new T?[capacity];
+        private int _head;
+        private int _count;
+
+        public int Count => _count;
+
+        public void Push(T item)
+        {
+            if (_count == _items.Length)
+            {
+                _items[_head] = item;
+                _head = (_head + 1) % _items.Length;
+            }
+            else
+            {
+                int tail = (_head + _count) % _items.Length;
+                _items[tail] = item;
+                _count++;
+            }
+        }
+
+        public T Pop()
+        {
+            if (_count == 0)
+            {
+                throw new InvalidOperationException("History buffer is empty.");
+            }
+
+            _count--;
+            int tail = (_head + _count) % _items.Length;
+            var item = _items[tail]!;
+            _items[tail] = null;
+            return item;
+        }
+
+        public void Clear()
+        {
+            Array.Clear(_items);
+            _head = 0;
+            _count = 0;
+        }
+    }
+
     public void PushCheckpoint(string description, LaserDocument doc)
     {
         var snap = Capture(description, doc);
-        _undoStack.Push(snap);
-        if (_undoStack.Count > MaxHistory)
-        {
-            var items = _undoStack.ToArray();
-            _undoStack.Clear();
-            for (int i = Math.Min(items.Length - 1, MaxHistory - 1); i >= 0; i--)
-            {
-                _undoStack.Push(items[i]);
-            }
-        }
+        _undoHistory.Push(snap);
         _redoStack.Clear();
         HistoryChanged?.Invoke();
     }
 
     public bool Undo(LaserDocument doc)
     {
-        if (_undoStack.Count == 0) return false;
-        var prev = _undoStack.Pop();
-        _redoStack.Push(Capture(prev.Description, doc));
-        Restore(prev, doc);
+        if (_undoHistory.Count == 0) return false;
+        var prev = _undoHistory.Pop();
+        _redoStack.Push(new DocumentSnapshot(prev.Description, doc.Shapes, doc.Layers));
+        doc.Shapes = prev.Shapes;
+        doc.Layers = prev.Layers;
         HistoryChanged?.Invoke();
         return true;
     }
@@ -49,15 +86,16 @@ public sealed class UndoRedoManager
     {
         if (_redoStack.Count == 0) return false;
         var next = _redoStack.Pop();
-        _undoStack.Push(Capture(next.Description, doc));
-        Restore(next, doc);
+        _undoHistory.Push(new DocumentSnapshot(next.Description, doc.Shapes, doc.Layers));
+        doc.Shapes = next.Shapes;
+        doc.Layers = next.Layers;
         HistoryChanged?.Invoke();
         return true;
     }
 
     public void Clear()
     {
-        _undoStack.Clear();
+        _undoHistory.Clear();
         _redoStack.Clear();
         HistoryChanged?.Invoke();
     }
@@ -66,10 +104,4 @@ public sealed class UndoRedoManager
         desc,
         doc.Shapes.Select(s => s.CloneWithNewIds(preserveIds: true)).ToList(),
         doc.Layers.Select(l => l.Clone()).ToList());
-
-    private static void Restore(DocumentSnapshot snap, LaserDocument doc)
-    {
-        doc.Shapes = snap.Shapes.Select(s => s.CloneWithNewIds(preserveIds: true)).ToList();
-        doc.Layers = snap.Layers.Select(l => l.Clone()).ToList();
-    }
 }

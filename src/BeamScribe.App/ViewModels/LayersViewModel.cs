@@ -130,11 +130,7 @@ public partial class LayersViewModel : ObservableObject
     public void AddLayerAndAssignSelected()
     {
         var doc = _getDocument();
-        var layer = DocumentEditor.AddLayer(doc, _undoRedo);
-        if (_selection.SelectedIds.Count > 0)
-        {
-            DocumentEditor.AssignLayer(doc, _selection.SelectedIds, layer.Id, _undoRedo);
-        }
+        var layer = DocumentEditor.AddLayerAndAssignShapes(doc, _selection.SelectedIds, _undoRedo);
         SyncFromDocument();
         SelectedLayer = layer;
         _onLayersOrCanvasChanged();

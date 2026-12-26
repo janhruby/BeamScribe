@@ -48,7 +48,7 @@ public static class PathOptimizer
 
             if (p.Points.Count >= 2)
             {
-                remainingOpen.Add(p.Clone());
+                remainingOpen.Add(p);
             }
         }
 
@@ -95,7 +95,7 @@ public static class PathOptimizer
                     var chosen = remainingOpen[bestIdx];
                     if (reverse)
                     {
-                        chosen.Points.Reverse();
+                        chosen = chosen.Reverse();
                     }
                     ordered.Add(chosen);
                     head = chosen.Points[^1];
@@ -130,7 +130,8 @@ public static class PathOptimizer
                     var pts = chosen.Points;
                     if (head.DistanceSquaredTo(pts[^1]) < head.DistanceSquaredTo(pts[0]))
                     {
-                        pts.Reverse();
+                        chosen = chosen.Reverse();
+                        pts = chosen.Points;
                     }
                     ordered.Add(chosen);
                     head = pts[^1];
@@ -229,8 +230,7 @@ public static class PathOptimizer
 
         if (node.Polygon is { Count: >= 3 })
         {
-            var poly = Clipper2Helper.ToPolyline2D(node.Polygon, isClosed: true);
-            RotateStartVertexNearest(poly.Points, head, cancellationToken);
+            var poly = CreateRotatedClosedPolyline(node.Polygon, head, cancellationToken);
             output.Add(poly);
             head = poly.Points[0]; // closed loop ends back at its start vertex
         }
@@ -321,19 +321,23 @@ public static class PathOptimizer
         return Point2D.Zero;
     }
 
-    private static void RotateStartVertexNearest(List<Point2D> pts, Point2D head, CancellationToken cancellationToken)
+    private static Polyline2D CreateRotatedClosedPolyline(Path64 polygon, Point2D head, CancellationToken cancellationToken)
     {
-        if (pts.Count < 3) return;
+        int count = polygon.Count;
         int bestIdx = 0;
-        double bestDistSq = head.DistanceSquaredTo(pts[0]);
-        for (int i = 1; i < pts.Count; i++)
+        double invScale = 1.0 / Clipper2Helper.Scale;
+        var first = new Point2D(polygon[0].X * invScale, polygon[0].Y * invScale);
+        double bestDistSq = head.DistanceSquaredTo(first);
+
+        for (int i = 1; i < count; i++)
         {
             if ((i & 1023) == 0)
             {
                 cancellationToken.ThrowIfCancellationRequested();
             }
 
-            double d = head.DistanceSquaredTo(pts[i]);
+            var pt = new Point2D(polygon[i].X * invScale, polygon[i].Y * invScale);
+            double d = head.DistanceSquaredTo(pt);
             if (d < bestDistSq)
             {
                 bestDistSq = d;
@@ -341,13 +345,14 @@ public static class PathOptimizer
             }
         }
 
-        if (bestIdx > 0)
+        var rotated = new Point2D[count];
+        for (int i = 0; i < count; i++)
         {
-            var rotated = new List<Point2D>(pts.Count);
-            rotated.AddRange(pts.Skip(bestIdx));
-            rotated.AddRange(pts.Take(bestIdx));
-            pts.Clear();
-            pts.AddRange(rotated);
+            int srcIdx = (bestIdx + i) % count;
+            var p = polygon[srcIdx];
+            rotated[i] = new Point2D(p.X * invScale, p.Y * invScale);
         }
+
+        return new Polyline2D(rotated, isClosed: true, takeOwnership: true);
     }
 }
