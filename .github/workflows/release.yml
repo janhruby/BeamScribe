@@ -130,69 +130,6 @@ jobs:
             --icon "src/BeamScribe.App/Assets/BeamScribe.ico" `
             --outputDir "Releases"
 
-      - name: Generate SHA-256 checksum manifest
-        shell: pwsh
-        run: |
-          Set-StrictMode -Version Latest
-          $ErrorActionPreference = "Stop"
-
-          $releasesDir = (Resolve-Path "Releases").Path
-          $manifestPath = Join-Path $releasesDir "SHA256SUMS.txt"
-          if (Test-Path $manifestPath) {
-            Remove-Item -Path $manifestPath -Force
-          }
-
-          if ([string]::IsNullOrWhiteSpace($env:VERSION)) {
-            throw "VERSION environment variable is not set."
-          }
-
-          $fullPackageName = "BeamScribe-$($env:VERSION)-full.nupkg"
-          $deltaPackageName = "BeamScribe-$($env:VERSION)-delta.nupkg"
-          $hasFullPackage = $false
-
-          $files = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
-          foreach ($item in Get-ChildItem -Path $releasesDir -File) {
-            if (
-              $item.Name -ne "SHA256SUMS.txt" -and (
-                $item.Name -eq "BeamScribe-win-Setup.exe" -or
-                $item.Name -eq $fullPackageName -or
-                $item.Name -eq $deltaPackageName -or
-                $item.Name -eq "RELEASES" -or
-                $item.Name -eq "releases.win.json"
-              )
-            ) {
-              if ($item.Name -eq $fullPackageName) {
-                $hasFullPackage = $true
-              }
-              $files.Add($item)
-            }
-          }
-
-          if (-not $hasFullPackage) {
-            throw "Expected current full package '$fullPackageName' was not found in '$releasesDir'."
-          }
-
-          if ($files.Count -eq 0) {
-            throw "No release assets found in '$releasesDir' for SHA256SUMS.txt generation."
-          }
-
-          $files.Sort([System.Comparison[System.IO.FileInfo]]{
-            param($a, $b)
-            [string]::CompareOrdinal($a.Name, $b.Name)
-          })
-
-          $lines = foreach ($file in $files) {
-            $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$hash  $($file.Name)"
-          }
-
-          $content = ($lines -join "`n") + "`n"
-          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
-          [System.IO.File]::WriteAllText($manifestPath, $content, $utf8NoBom)
-
-          Write-Host "Generated ${manifestPath}:"
-          Get-Content -Path $manifestPath
-
       - name: Upload workflow release artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -252,6 +189,107 @@ jobs:
           & dotnet @uploadArgs
           if ($LASTEXITCODE -ne 0) {
             throw "vpk upload github failed with exit code $LASTEXITCODE."
+          }
+
+      - name: Generate SHA-256 checksum manifest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.build-and-pack.outputs.tag }}
+          VERSION: ${{ needs.build-and-pack.outputs.version }}
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = "Stop"
+
+          $releasesDir = (Resolve-Path "Releases").Path
+          $manifestPath = Join-Path $releasesDir "SHA256SUMS.txt"
+          if (Test-Path -LiteralPath $manifestPath) {
+            Remove-Item -LiteralPath $manifestPath -Force
+          }
+
+          if ([string]::IsNullOrWhiteSpace($env:VERSION)) {
+            throw "VERSION environment variable is not set."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:TAG)) {
+            throw "TAG environment variable is not set."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:REPO)) {
+            throw "REPO environment variable is not set."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
+            throw "GH_TOKEN environment variable is not set."
+          }
+
+          $stagingRoot = if (-not [string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) {
+            $env:RUNNER_TEMP
+          } else {
+            [System.IO.Path]::GetTempPath()
+          }
+          $metadataDir = Join-Path $stagingRoot "release-metadata"
+          if (Test-Path -LiteralPath $metadataDir) {
+            Remove-Item -LiteralPath $metadataDir -Recurse -Force
+          }
+          New-Item -ItemType Directory -Path $metadataDir -Force | Out-Null
+
+          try {
+            gh release download $env:TAG --repo $env:REPO --dir $metadataDir --pattern "releases.win.json" --pattern "RELEASES" --clobber
+            if ($LASTEXITCODE -ne 0) {
+              throw "gh release download failed with exit code $LASTEXITCODE."
+            }
+
+            $files = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
+
+            $setupPath = Join-Path $releasesDir "BeamScribe-win-Setup.exe"
+            if (-not (Test-Path -LiteralPath $setupPath -PathType Leaf)) {
+              throw "Expected installer 'BeamScribe-win-Setup.exe' was not found in '$releasesDir'."
+            }
+            $files.Add((Get-Item -LiteralPath $setupPath))
+
+            $fullPackageName = "BeamScribe-$($env:VERSION)-full.nupkg"
+            $fullPackagePath = Join-Path $releasesDir $fullPackageName
+            if (-not (Test-Path -LiteralPath $fullPackagePath -PathType Leaf)) {
+              throw "Expected current full package '$fullPackageName' was not found in '$releasesDir'."
+            }
+            $files.Add((Get-Item -LiteralPath $fullPackagePath))
+
+            $deltaPackageName = "BeamScribe-$($env:VERSION)-delta.nupkg"
+            $deltaPackagePath = Join-Path $releasesDir $deltaPackageName
+            if (Test-Path -LiteralPath $deltaPackagePath -PathType Leaf) {
+              $files.Add((Get-Item -LiteralPath $deltaPackagePath))
+            }
+
+            $releasesJsonPath = Join-Path $metadataDir "releases.win.json"
+            if (-not (Test-Path -LiteralPath $releasesJsonPath -PathType Leaf)) {
+              throw "Expected published metadata 'releases.win.json' was not downloaded into '$metadataDir'."
+            }
+            $files.Add((Get-Item -LiteralPath $releasesJsonPath))
+
+            $legacyReleasesPath = Join-Path $metadataDir "RELEASES"
+            if (Test-Path -LiteralPath $legacyReleasesPath -PathType Leaf) {
+              $files.Add((Get-Item -LiteralPath $legacyReleasesPath))
+            }
+
+            $files.Sort([System.Comparison[System.IO.FileInfo]]{
+              param($a, $b)
+              [string]::CompareOrdinal($a.Name, $b.Name)
+            })
+
+            $lines = foreach ($file in $files) {
+              $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$hash  $($file.Name)"
+            }
+
+            $content = ($lines -join "`n") + "`n"
+            $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+            [System.IO.File]::WriteAllText($manifestPath, $content, $utf8NoBom)
+
+            Write-Host "Generated ${manifestPath}:"
+            Get-Content -LiteralPath $manifestPath
+          } finally {
+            if (Test-Path -LiteralPath $metadataDir) {
+              Remove-Item -LiteralPath $metadataDir -Recurse -Force
+            }
           }
 
       - name: Upload SHA-256 manifest to GitHub Release
