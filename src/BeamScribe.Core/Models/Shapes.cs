@@ -32,6 +32,7 @@ public abstract class ShapeItem
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = string.Empty;
     public Guid LayerId { get; set; }
+    internal ShapeItem? Parent { get; set; }
 
     public Matrix2D Transform
     {
@@ -68,6 +69,7 @@ public abstract class ShapeItem
         _primaryCacheEntry = null;
         _worldCache?.Clear();
         OnCacheInvalidated();
+        Parent?.InvalidateCache();
     }
 
     protected virtual void OnCacheInvalidated() { }
@@ -729,12 +731,21 @@ public sealed class GroupShape : ShapeItem
         public ShapeItem[] VisibleChildren = Array.Empty<ShapeItem>();
         public Matrix2D[] ChildWorldTransforms = Array.Empty<Matrix2D>();
         public Rect2D[] ChildBounds = Array.Empty<Rect2D>();
+        public Dictionary<(int X, int Y), int[]> SpatialBuckets = new();
+        public double SpatialOriginX;
+        public double SpatialOriginY;
+        public double SpatialCellWidth;
+        public double SpatialCellHeight;
+        public int SpatialRadiusX;
+        public int SpatialRadiusY;
         public bool Valid;
     }
 
     private List<ShapeItem> _children = new();
     private double _primaryGroupTol = double.NaN;
     private CachedGroupBounds? _primaryGroupEntry;
+    private long _cachedGeometryStamp;
+    private bool _geometryStampValid;
     private Dictionary<double, CachedGroupBounds>? _groupBoundsCache;
 
     public List<ShapeItem> Children
@@ -744,7 +755,15 @@ public sealed class GroupShape : ShapeItem
         {
             var next = value ?? new List<ShapeItem>();
             if (ReferenceEquals(_children, next)) return;
+            foreach (var child in _children)
+            {
+                if (ReferenceEquals(child.Parent, this)) child.Parent = null;
+            }
             _children = next;
+            foreach (var child in _children)
+            {
+                child.Parent = this;
+            }
             InvalidateCache();
         }
     }
@@ -756,10 +775,16 @@ public sealed class GroupShape : ShapeItem
         _primaryGroupTol = double.NaN;
         _primaryGroupEntry = null;
         _groupBoundsCache?.Clear();
+        _geometryStampValid = false;
     }
 
     internal override long GetGeometryStamp()
     {
+        if (_geometryStampValid)
+        {
+            return _cachedGeometryStamp;
+        }
+
         unchecked
         {
             long hash = base.GetGeometryStamp();
@@ -769,6 +794,8 @@ public sealed class GroupShape : ShapeItem
             {
                 hash = (hash * 397) ^ _children[i].GetGeometryStamp();
             }
+            _cachedGeometryStamp = hash;
+            _geometryStampValid = true;
             return hash;
         }
     }
@@ -799,6 +826,11 @@ public sealed class GroupShape : ShapeItem
     private CachedGroupBounds GetValidatedGroupBoundsEntry(Matrix2D worldTransform, double toleranceMm)
     {
         var entry = GetOrCreateGroupEntry(toleranceMm);
+        int childCount = _children.Count;
+        if (entry.AllChildren.Length != childCount)
+        {
+            _geometryStampValid = false;
+        }
         long stamp = GetGeometryStamp();
 
         if (entry.Valid &&
@@ -819,6 +851,8 @@ public sealed class GroupShape : ShapeItem
             {
                 return entry;
             }
+            _geometryStampValid = false;
+            stamp = GetGeometryStamp();
         }
 
         int totalCount = _children.Count;
@@ -827,6 +861,7 @@ public sealed class GroupShape : ShapeItem
         for (int i = 0; i < totalCount; i++)
         {
             var child = _children[i];
+            child.Parent = this;
             allChildren[i] = child;
             if (child.IsVisible) visibleCount++;
         }
@@ -836,6 +871,10 @@ public sealed class GroupShape : ShapeItem
         var childBounds = visibleCount == 0 ? Array.Empty<Rect2D>() : new Rect2D[visibleCount];
 
         var bounds = Rect2D.Empty;
+        double widthSum = 0;
+        double heightSum = 0;
+        double maxWidth = 0;
+        double maxHeight = 0;
         int vi = 0;
         for (int i = 0; i < totalCount; i++)
         {
@@ -847,7 +886,46 @@ public sealed class GroupShape : ShapeItem
             childTransforms[vi] = childWorld;
             childBounds[vi] = cb;
             bounds = bounds.Union(cb);
+            if (!cb.IsEmpty)
+            {
+                widthSum += cb.Width;
+                heightSum += cb.Height;
+                maxWidth = Math.Max(maxWidth, cb.Width);
+                maxHeight = Math.Max(maxHeight, cb.Height);
+            }
             vi++;
+        }
+
+        if (visibleCount > 0)
+        {
+            entry.SpatialOriginX = bounds.X;
+            entry.SpatialOriginY = bounds.Y;
+            entry.SpatialCellWidth = Math.Max(1.0, widthSum / visibleCount);
+            entry.SpatialCellHeight = Math.Max(1.0, heightSum / visibleCount);
+            entry.SpatialRadiusX = (int)Math.Ceiling(maxWidth / (2.0 * entry.SpatialCellWidth)) + 1;
+            entry.SpatialRadiusY = (int)Math.Ceiling(maxHeight / (2.0 * entry.SpatialCellHeight)) + 1;
+
+            var bucketLists = new Dictionary<(int X, int Y), List<int>>();
+            for (int i = 0; i < childBounds.Length; i++)
+            {
+                var cb = childBounds[i];
+                if (cb.IsEmpty) continue;
+                int cx = (int)Math.Floor(((cb.X + cb.Width * 0.5) - entry.SpatialOriginX) / entry.SpatialCellWidth);
+                int cy = (int)Math.Floor(((cb.Y + cb.Height * 0.5) - entry.SpatialOriginY) / entry.SpatialCellHeight);
+                var key = (cx, cy);
+                if (!bucketLists.TryGetValue(key, out var bucket))
+                {
+                    bucket = new List<int>();
+                    bucketLists[key] = bucket;
+                }
+                bucket.Add(i);
+            }
+
+            entry.SpatialBuckets.Clear();
+            foreach (var bucket in bucketLists)
+            {
+                entry.SpatialBuckets[bucket.Key] = bucket.Value.ToArray();
+            }
         }
 
         entry.WorldTransform = worldTransform;
@@ -912,19 +990,32 @@ public sealed class GroupShape : ShapeItem
         var visibleChildren = entry.VisibleChildren;
         var childTransforms = entry.ChildWorldTransforms;
 
-        for (int i = 0; i < childBounds.Length; i++)
-        {
-            var cb = childBounds[i];
-            if (cb.IsEmpty ||
-                px < cb.X - toleranceMm || px > cb.X + cb.Width + toleranceMm ||
-                py < cb.Y - toleranceMm || py > cb.Y + cb.Height + toleranceMm)
-            {
-                continue;
-            }
+        int queryCx = (int)Math.Floor((px - entry.SpatialOriginX) / entry.SpatialCellWidth);
+        int queryCy = (int)Math.Floor((py - entry.SpatialOriginY) / entry.SpatialCellHeight);
+        int toleranceRadiusX = entry.SpatialRadiusX + (int)Math.Ceiling(toleranceMm / entry.SpatialCellWidth);
+        int toleranceRadiusY = entry.SpatialRadiusY + (int)Math.Ceiling(toleranceMm / entry.SpatialCellHeight);
 
-            if (visibleChildren[i].HitTestWithTransform(worldPoint, toleranceMm, childTransforms[i]))
+        for (int cy = queryCy - toleranceRadiusY; cy <= queryCy + toleranceRadiusY; cy++)
+        {
+            for (int cx = queryCx - toleranceRadiusX; cx <= queryCx + toleranceRadiusX; cx++)
             {
-                return true;
+                if (!entry.SpatialBuckets.TryGetValue((cx, cy), out var candidates)) continue;
+                for (int ci = 0; ci < candidates.Length; ci++)
+                {
+                    int i = candidates[ci];
+                    var cb = childBounds[i];
+                    if (cb.IsEmpty ||
+                        px < cb.X - toleranceMm || px > cb.X + cb.Width + toleranceMm ||
+                        py < cb.Y - toleranceMm || py > cb.Y + cb.Height + toleranceMm)
+                    {
+                        continue;
+                    }
+
+                    if (visibleChildren[i].HitTestWithTransform(worldPoint, toleranceMm, childTransforms[i]))
+                    {
+                        return true;
+                    }
+                }
             }
         }
 

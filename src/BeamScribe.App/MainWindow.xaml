@@ -170,6 +170,7 @@
                        ToolTip="Corner Radius (mm)" Margin="0,2,3,2"/>
                 <TextBox x:Name="NumCornerBox" Text="{Binding TransformBar.NumCornerRadius, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" IsEnabled="{Binding TransformBar.CanEditCornerRadius}"
                          AutomationProperties.Name="Corner radius (mm)"
+                         controls:InputAssist.UnitSuffix="mm"
                          ToolTip="Corner Radius (mm)"
                          Style="{StaticResource CompactTextBoxStyle}" Width="68" Margin="0,2,4,2" KeyDown="OnCornerBoxKeyDown" LostFocus="OnCornerBoxLostFocus"/>
 
@@ -179,6 +180,7 @@
                 <Label Content="Grid:" Target="{Binding ElementName=GridSpacingBox}" Style="{StaticResource FormFieldLabelStyle}"
                        ToolTip="Grid spacing (mm)" Margin="0,2,3,2"/>
                 <TextBox x:Name="GridSpacingBox" Text="{Binding GridSpacingMm, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}"
+                         controls:InputAssist.UnitSuffix="mm"
                          controls:InputAssist.HelperText="Grid spacing in millimeters (mm)."
                          Width="68" ToolTip="Grid spacing (mm)" Margin="0,2,4,2"/>
 
