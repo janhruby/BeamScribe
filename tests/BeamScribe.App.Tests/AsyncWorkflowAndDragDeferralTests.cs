@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using BeamScribe.App.Controls;
 using BeamScribe.App.Services;
 using BeamScribe.App.ViewModels;
+using BeamScribe.Core.Editing;
 using BeamScribe.Core.Geometry;
 using BeamScribe.Core.Import;
 using BeamScribe.Core.Models;
@@ -29,6 +30,9 @@ public class AsyncWorkflowAndDragDeferralTests
         public int InfoCalls { get; private set; }
         public int ErrorCalls { get; private set; }
         public int ValidationDialogCalls { get; private set; }
+        public int OffsetDialogCalls { get; private set; }
+        public int GridArrayDialogCalls { get; private set; }
+        public int LastInfoThreadId { get; private set; } = -1;
         public int LastErrorThreadId { get; private set; } = -1;
         public int LastValidationDialogThreadId { get; private set; } = -1;
         public string? LastErrorMessage { get; private set; }
@@ -38,6 +42,8 @@ public class AsyncWorkflowAndDragDeferralTests
         public IReadOnlyList<string>? LastPreviewGCode { get; private set; }
         public string? OpenPathToReturn { get; set; }
         public string? SavePathToReturn { get; set; }
+        public OffsetDialogResult? OffsetResultToReturn { get; set; }
+        public GridArrayDialogResult? GridArrayResultToReturn { get; set; }
         public bool ValidationDialogResult { get; set; } = true;
         public Action? OnShowInfo { get; set; }
         public Action? OnShowError { get; set; }
@@ -48,6 +54,7 @@ public class AsyncWorkflowAndDragDeferralTests
             InfoCalls++;
             LastInfoMessage = message;
             LastInfoTitle = title;
+            LastInfoThreadId = Environment.CurrentManagedThreadId;
             OnShowInfo?.Invoke();
         }
         public void ShowError(string message, string title)
@@ -71,8 +78,16 @@ public class AsyncWorkflowAndDragDeferralTests
             return SavePathToReturn;
         }
         public TextDialogResult? ShowTextDialog() => null;
-        public GridArrayDialogResult? ShowGridArrayDialog() => null;
-        public OffsetDialogResult? ShowOffsetDialog() => null;
+        public GridArrayDialogResult? ShowGridArrayDialog()
+        {
+            GridArrayDialogCalls++;
+            return GridArrayResultToReturn;
+        }
+        public OffsetDialogResult? ShowOffsetDialog()
+        {
+            OffsetDialogCalls++;
+            return OffsetResultToReturn;
+        }
         public void ShowPresetsDialog(JsonStore store, LaserLayer? targetLayer, Action onApplied, Action? onBeforeApply = null) { }
         public MachineProfile? ShowMachineSettingsDialog(JsonStore store, Guid? activeProfileId) => null;
         public void ShowGCodePreview(ToolpathJob job, MachineProfile machine, IEnumerable<LaserLayer> layers, IReadOnlyList<string> gcode)
@@ -1286,6 +1301,280 @@ public class AsyncWorkflowAndDragDeferralTests
             }
             finally
             {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+        });
+    }
+
+    [Fact]
+    public Task MainViewModel_OffsetSelectedCommand_RunsOffCallerThreadBlocksReEntryAndResetsStateOnError()
+    {
+        return RunOnStaThreadAsync(async () =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeAsyncOffsetTest_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            try
+            {
+                var store = new JsonStore(tempDir);
+                var dialogs = new RecordingDialogService
+                {
+                    OffsetResultToReturn = new OffsetDialogResult(2.5, OffsetCornerStyle.Round),
+                    GridArrayResultToReturn = new GridArrayDialogResult(2, 2, 5, 5)
+                };
+
+                int workerThreadId = -1;
+                bool workerWasThreadPoolThread = false;
+                int computeCount = 0;
+                bool shouldThrow = false;
+                ShapeItem? workerShapeRef = null;
+                string? workerShapeNameAfterLiveMutation = null;
+
+                using var vm = new MainViewModel(
+                    dialogs,
+                    store,
+                    new StubUpdateService(),
+                    generateToolpath: null,
+                    computeOffsetShapes: (shapes, validLayerIds, defaultLayerId, offsetMm, cornerStyle, curveTol) =>
+                    {
+                        Volatile.Write(ref workerThreadId, Environment.CurrentManagedThreadId);
+                        Volatile.Write(ref workerWasThreadPoolThread, Thread.CurrentThread.IsThreadPoolThread);
+                        Interlocked.Increment(ref computeCount);
+                        if (shouldThrow)
+                        {
+                            throw new InvalidOperationException("Simulated offset failure");
+                        }
+
+                        workerShapeRef = shapes[0];
+                        started.TrySetResult();
+                        release.Task.GetAwaiter().GetResult();
+                        workerShapeNameAfterLiveMutation = shapes[0].Name;
+                        return DocumentEditor.ComputeOffsetShapes(shapes, validLayerIds, defaultLayerId, offsetMm, cornerStyle, curveTol);
+                    });
+
+                var rect = new RectangleShape
+                {
+                    Name = "OriginalPlate",
+                    LayerId = vm.Document.Layers[0].Id,
+                    LocalWidth = 20,
+                    LocalHeight = 20
+                };
+                vm.Document.Shapes.Add(rect);
+                vm.UndoRedo.PushCheckpoint("Initial", vm.Document);
+                vm.Selection.SelectSingle(rect.Id);
+
+                int callerThreadId = Environment.CurrentManagedThreadId;
+                Assert.False(Thread.CurrentThread.IsThreadPoolThread);
+
+                var offsetTask = vm.OffsetSelectedCommand.ExecuteAsync(null);
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                Assert.Equal(callerThreadId, Environment.CurrentManagedThreadId);
+                Assert.True(vm.IsEditOperationBusy);
+                Assert.False(vm.OffsetSelectedCommand.CanExecute(null));
+                Assert.False(vm.GridArrayCommand.CanExecute(null));
+                Assert.False(vm.NewProjectCommand.CanExecute(null));
+                Assert.False(vm.OpenProjectCommand.CanExecute(null));
+                Assert.False(vm.ImportFileCommand.CanExecute(null));
+                Assert.False(vm.UndoCommand.CanExecute(null));
+                Assert.False(vm.DeleteSelectedCommand.CanExecute(null));
+                Assert.NotEqual(callerThreadId, Volatile.Read(ref workerThreadId));
+                Assert.True(Volatile.Read(ref workerWasThreadPoolThread));
+
+                // UI thread remains responsive while background offset compute is in flight
+                bool uiCallbackRan = false;
+                var uiPing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                SynchronizationContext.Current!.Post(_ =>
+                {
+                    uiCallbackRan = true;
+                    uiPing.TrySetResult();
+                }, null);
+                await uiPing.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                Assert.True(uiCallbackRan);
+
+                // Mutate live shape while compute is paused; cloned input must remain isolated
+                rect.Name = "MutatedWhileOffsetting";
+
+                // Re-entrant offset, grid array, and file commands must be ignored while busy
+                await vm.OffsetSelectedCommand.ExecuteAsync(null);
+                await vm.GridArrayCommand.ExecuteAsync(null);
+                vm.NewProjectCommand.Execute(null);
+                Assert.Equal(1, dialogs.OffsetDialogCalls);
+                Assert.Equal(0, dialogs.GridArrayDialogCalls);
+                Assert.Equal(1, Volatile.Read(ref computeCount));
+
+                release.TrySetResult();
+                await offsetTask;
+
+                Assert.Equal(callerThreadId, Environment.CurrentManagedThreadId);
+                Assert.False(vm.IsEditOperationBusy);
+                Assert.True(vm.OffsetSelectedCommand.CanExecute(null));
+                Assert.True(vm.GridArrayCommand.CanExecute(null));
+                Assert.True(vm.NewProjectCommand.CanExecute(null));
+                Assert.True(vm.UndoCommand.CanExecute(null));
+                Assert.NotNull(workerShapeRef);
+                Assert.NotSame(rect, workerShapeRef);
+                Assert.Equal("OriginalPlate", workerShapeNameAfterLiveMutation);
+                Assert.Equal(2, vm.Document.Shapes.Count);
+                var createdId = Assert.Single(vm.Selection.SelectedIds);
+                Assert.NotEqual(rect.Id, createdId);
+                Assert.Equal("OriginalPlate (Offset)", vm.Document.Shapes[1].Name);
+
+                // Unexpected error resets IsEditOperationBusy and reports error on UI thread without mutating Document
+                shouldThrow = true;
+                int shapeCountBeforeError = vm.Document.Shapes.Count;
+                await vm.OffsetSelectedCommand.ExecuteAsync(null);
+
+                Assert.False(vm.IsEditOperationBusy);
+                Assert.True(vm.OffsetSelectedCommand.CanExecute(null));
+                Assert.Equal(shapeCountBeforeError, vm.Document.Shapes.Count);
+                Assert.Equal(1, dialogs.ErrorCalls);
+                Assert.Equal(callerThreadId, dialogs.LastErrorThreadId);
+                Assert.Equal("Offset Geometry Error", dialogs.LastErrorTitle);
+            }
+            finally
+            {
+                release.TrySetResult();
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+        });
+    }
+
+    [Fact]
+    public Task MainViewModel_GridArrayCommand_RunsOffCallerThreadBlocksReEntryAndResetsStateOnError()
+    {
+        return RunOnStaThreadAsync(async () =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeAsyncGridArrayTest_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            try
+            {
+                var store = new JsonStore(tempDir);
+                var dialogs = new RecordingDialogService
+                {
+                    GridArrayResultToReturn = new GridArrayDialogResult(2, 3, 5.0, 5.0),
+                    OffsetResultToReturn = new OffsetDialogResult(2.0, OffsetCornerStyle.Round)
+                };
+
+                int workerThreadId = -1;
+                bool workerWasThreadPoolThread = false;
+                int computeCount = 0;
+                bool shouldThrow = false;
+                ShapeItem? workerShapeRef = null;
+                string? workerShapeNameAfterLiveMutation = null;
+
+                using var vm = new MainViewModel(
+                    dialogs,
+                    store,
+                    new StubUpdateService(),
+                    generateToolpath: null,
+                    computeGridArray: (shapes, bounds, rows, cols, xGap, yGap) =>
+                    {
+                        Volatile.Write(ref workerThreadId, Environment.CurrentManagedThreadId);
+                        Volatile.Write(ref workerWasThreadPoolThread, Thread.CurrentThread.IsThreadPoolThread);
+                        Interlocked.Increment(ref computeCount);
+                        if (shouldThrow)
+                        {
+                            throw new InvalidOperationException("Simulated grid array failure");
+                        }
+
+                        workerShapeRef = shapes[0];
+                        started.TrySetResult();
+                        release.Task.GetAwaiter().GetResult();
+                        workerShapeNameAfterLiveMutation = shapes[0].Name;
+                        return DocumentEditor.ComputeGridArray(shapes, bounds, rows, cols, xGap, yGap);
+                    });
+
+                var rect = new RectangleShape
+                {
+                    Name = "Tile",
+                    LayerId = vm.Document.Layers[0].Id,
+                    LocalWidth = 20,
+                    LocalHeight = 10
+                };
+                vm.Document.Shapes.Add(rect);
+                vm.Selection.SelectSingle(rect.Id);
+
+                int callerThreadId = Environment.CurrentManagedThreadId;
+                Assert.False(Thread.CurrentThread.IsThreadPoolThread);
+
+                var gridTask = vm.GridArrayCommand.ExecuteAsync(null);
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                Assert.Equal(callerThreadId, Environment.CurrentManagedThreadId);
+                Assert.True(vm.IsEditOperationBusy);
+                Assert.False(vm.GridArrayCommand.CanExecute(null));
+                Assert.False(vm.OffsetSelectedCommand.CanExecute(null));
+                Assert.False(vm.NewProjectCommand.CanExecute(null));
+                Assert.False(vm.OpenProjectCommand.CanExecute(null));
+                Assert.False(vm.ImportFileCommand.CanExecute(null));
+                Assert.False(vm.DeleteSelectedCommand.CanExecute(null));
+                Assert.NotEqual(callerThreadId, Volatile.Read(ref workerThreadId));
+                Assert.True(Volatile.Read(ref workerWasThreadPoolThread));
+
+                // UI thread remains responsive while background cloning is in flight
+                bool uiCallbackRan = false;
+                var uiPing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                SynchronizationContext.Current!.Post(_ =>
+                {
+                    uiCallbackRan = true;
+                    uiPing.TrySetResult();
+                }, null);
+                await uiPing.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                Assert.True(uiCallbackRan);
+
+                // Mutate live shape while compute is paused; cloned input must remain isolated
+                rect.Name = "MutatedWhileCloning";
+
+                // Re-entrant calls must be ignored while busy
+                await vm.GridArrayCommand.ExecuteAsync(null);
+                await vm.OffsetSelectedCommand.ExecuteAsync(null);
+                vm.DeleteSelectedCommand.Execute(null);
+                Assert.Equal(1, dialogs.GridArrayDialogCalls);
+                Assert.Equal(0, dialogs.OffsetDialogCalls);
+                Assert.Equal(1, Volatile.Read(ref computeCount));
+
+                release.TrySetResult();
+                await gridTask;
+
+                Assert.Equal(callerThreadId, Environment.CurrentManagedThreadId);
+                Assert.False(vm.IsEditOperationBusy);
+                Assert.True(vm.GridArrayCommand.CanExecute(null));
+                Assert.True(vm.OffsetSelectedCommand.CanExecute(null));
+                Assert.True(vm.NewProjectCommand.CanExecute(null));
+                Assert.True(vm.UndoCommand.CanExecute(null));
+                Assert.NotNull(workerShapeRef);
+                Assert.NotSame(rect, workerShapeRef);
+                Assert.Equal("Tile", workerShapeNameAfterLiveMutation);
+                Assert.Equal(6, vm.Document.Shapes.Count);
+                Assert.Equal(6, vm.Selection.SelectedIds.Count);
+
+                // Single undo removes all 5 grid array copies atomically
+                vm.UndoCommand.Execute(null);
+                Assert.Single(vm.Document.Shapes);
+                Assert.False(vm.UndoCommand.CanExecute(null));
+
+                // Unexpected error resets IsEditOperationBusy and reports error on UI thread
+                vm.Selection.SelectSingle(vm.Document.Shapes[0].Id);
+                shouldThrow = true;
+                await vm.GridArrayCommand.ExecuteAsync(null);
+
+                Assert.False(vm.IsEditOperationBusy);
+                Assert.True(vm.GridArrayCommand.CanExecute(null));
+                Assert.Single(vm.Document.Shapes);
+                Assert.False(vm.UndoCommand.CanExecute(null));
+                Assert.Equal(1, dialogs.ErrorCalls);
+                Assert.Equal(callerThreadId, dialogs.LastErrorThreadId);
+                Assert.Equal("Grid Array Error", dialogs.LastErrorTitle);
+            }
+            finally
+            {
+                release.TrySetResult();
                 if (Directory.Exists(tempDir))
                     Directory.Delete(tempDir, recursive: true);
             }

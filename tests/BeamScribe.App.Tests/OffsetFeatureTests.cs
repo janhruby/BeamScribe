@@ -181,7 +181,7 @@ public class OffsetFeatureTests
     }
 
     [Fact]
-    public void MainViewModel_OffsetSelectedCommand_HandlesCancelInflateDeflateUndoRedoAndCollapse()
+    public async Task MainViewModel_OffsetSelectedCommand_HandlesCancelInflateDeflateUndoRedoAndCollapse()
     {
         var (vm, dialogs, tempDir) = CreateMainViewModel();
         try
@@ -198,14 +198,14 @@ public class OffsetFeatureTests
 
             // Cancel leaves document and undo stack untouched
             dialogs.NextOffsetResult = null;
-            vm.OffsetSelectedCommand.Execute(null);
+            await vm.OffsetSelectedCommand.ExecuteAsync(null);
             Assert.Equal(1, dialogs.ShowOffsetCalls);
             Assert.Single(vm.Document.Shapes);
             Assert.False(vm.UndoCommand.CanExecute(null));
 
             // Positive offset creates and selects inflated geometry
             dialogs.NextOffsetResult = new OffsetDialogResult(3.0, OffsetCornerStyle.Miter);
-            vm.OffsetSelectedCommand.Execute(null);
+            await vm.OffsetSelectedCommand.ExecuteAsync(null);
             Assert.Equal(2, vm.Document.Shapes.Count);
             var inflatedId = Assert.Single(vm.Selection.SelectedIds);
             Assert.NotEqual(rect.Id, inflatedId);
@@ -224,7 +224,7 @@ public class OffsetFeatureTests
             // Negative offset deflates selected original rectangle
             vm.Selection.SelectSingle(rect.Id);
             dialogs.NextOffsetResult = new OffsetDialogResult(-2.0, OffsetCornerStyle.Round);
-            vm.OffsetSelectedCommand.Execute(null);
+            await vm.OffsetSelectedCommand.ExecuteAsync(null);
             Assert.Equal(3, vm.Document.Shapes.Count);
             var deflatedId = Assert.Single(vm.Selection.SelectedIds);
             Assert.Equal(16.0, vm.Document.Shapes.Single(s => s.Id == deflatedId).GetWorldBounds().Width, 2);
@@ -233,7 +233,7 @@ public class OffsetFeatureTests
             vm.Selection.SelectSingle(rect.Id);
             int shapeCountBefore = vm.Document.Shapes.Count;
             dialogs.NextOffsetResult = new OffsetDialogResult(-15.0, OffsetCornerStyle.Round);
-            vm.OffsetSelectedCommand.Execute(null);
+            await vm.OffsetSelectedCommand.ExecuteAsync(null);
             Assert.Equal(shapeCountBefore, vm.Document.Shapes.Count);
             Assert.Single(dialogs.InfoMessages);
         }
