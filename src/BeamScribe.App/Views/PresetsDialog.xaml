@@ -1,6 +1,7 @@
 <Window x:Class="BeamScribe.App.Views.PresetsDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:BeamScribe.App.Controls"
         Title="Material Cutting Presets Library"
         Icon="/Assets/BeamScribe.ico"
         Width="810" Height="580"
@@ -24,10 +25,15 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <TextBox Grid.Row="0" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                     Style="{StaticResource CompactTextBoxStyle}"
-                     AutomationProperties.Name="Search presets"
-                     ToolTip="Search presets by name or material" Margin="0,0,0,8"/>
+            <StackPanel Grid.Row="0" Margin="0,0,0,8">
+                <Label Content="Search presets:" Target="{Binding ElementName=PresetSearchBox}"
+                       Style="{StaticResource FormFieldLabelStyle}" Margin="0,0,0,3"/>
+                <TextBox x:Name="PresetSearchBox" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                         Style="{StaticResource CompactTextBoxStyle}"
+                         controls:InputAssist.PlaceholderText="e.g. Plywood, Acrylic, Leather"
+                         controls:InputAssist.HelperText="Filter presets by name or material."
+                         ToolTip="Search presets by name or material"/>
+            </StackPanel>
 
             <ListBox Grid.Row="1" ItemsSource="{Binding FilteredPresets}" SelectedItem="{Binding SelectedPreset}"
                      ItemContainerStyle="{StaticResource CompactListBoxItemStyle}"
@@ -184,13 +190,18 @@
                             <StackPanel Orientation="Horizontal">
                                 <TextBox x:Name="OverscanInput" Text="{Binding OverscanMmText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                          AutomationProperties.Name="Overscan (mm)"
-                                         Style="{StaticResource CompactTextBoxStyle}" Width="80" ToolTip="Overscan lead-in/out mm"
+                                         Style="{StaticResource CompactTextBoxStyle}" Width="80" VerticalAlignment="Top" ToolTip="Overscan lead-in/out mm"
                                          LostFocus="OnFieldLostFocus" Tag="OverscanMmText"/>
-                                <TextBlock Text="Kerf:" Margin="10,0,6,0"/>
-                                <TextBox x:Name="KerfOffsetInput" Text="{Binding KerfOffsetMmText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
-                                         AutomationProperties.Name="Kerf Offset (mm)"
-                                         Style="{StaticResource CompactTextBoxStyle}" Width="80" ToolTip="Positive=outward, negative=inward"
-                                         LostFocus="OnFieldLostFocus" Tag="KerfOffsetMmText"/>
+                                <Label Content="Kerf:" Target="{Binding ElementName=KerfOffsetInput}"
+                                       Style="{StaticResource FormFieldLabelStyle}" VerticalAlignment="Top" Margin="10,5,6,0"/>
+                                <StackPanel>
+                                    <TextBox x:Name="KerfOffsetInput" Text="{Binding KerfOffsetMmText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                             AutomationProperties.Name="Kerf Offset (mm)"
+                                             controls:InputAssist.HelperText="Kerf offset in mm (+ outward, - inward)."
+                                             Style="{StaticResource CompactTextBoxStyle}" Width="80" HorizontalAlignment="Left" ToolTip="Positive=outward, negative=inward"
+                                             LostFocus="OnFieldLostFocus" Tag="KerfOffsetMmText"/>
+                                    <TextBlock Text="+ outward, - inward" Style="{StaticResource FormHintTextStyle}"/>
+                                </StackPanel>
                             </StackPanel>
                             <TextBlock Text="{Binding OverscanError}" Style="{StaticResource FieldErrorTextStyle}"/>
                             <TextBlock Text="{Binding KerfOffsetError}" Style="{StaticResource FieldErrorTextStyle}"/>

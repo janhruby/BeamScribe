@@ -1,6 +1,7 @@
 <Window x:Class="BeamScribe.App.Views.MachineSettingsDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:BeamScribe.App.Controls"
         Title="Machine Profiles &amp; GRBL Settings"
         Icon="/Assets/BeamScribe.ico"
         Width="800" Height="660"
@@ -201,29 +202,35 @@
                                   ToolTip="Synchronous waits for 'ok' after each line (safest, prevents RX buffer overflow). Buffered pipelines lines up to RX Buffer Size."/>
 
                         <TextBlock Grid.Row="18" Grid.Column="0" Text="RX Buffer Size (bytes):" VerticalAlignment="Top" Margin="0,5,8,6"/>
-                        <StackPanel Grid.Row="18" Grid.Column="1" Margin="0,0,0,4">
+                        <StackPanel Grid.Row="18" Grid.Column="1" Margin="0,0,0,6">
                             <TextBox x:Name="RxBufferSizeInput" Text="{Binding RxBufferSizeBytesText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="RX Buffer Size (bytes)"
+                                     controls:InputAssist.HelperText="Range: 32-127 bytes (64 safest)"
                                      Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="RxBufferSizeBytesText"
                                      ToolTip="Max in-flight serial bytes in Buffered mode (32-127). 64 is safest for USB-CDC / clone GRBL boards."/>
+                            <TextBlock Text="Range: 32-127 bytes (64 safest)" Style="{StaticResource FormHintTextStyle}"/>
                             <TextBlock Text="{Binding RxBufferSizeError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
                         <TextBlock Grid.Row="19" Grid.Column="0" Text="Status Poll Interval (ms):" VerticalAlignment="Top" Margin="0,5,8,6"/>
-                        <StackPanel Grid.Row="19" Grid.Column="1" Margin="0,0,0,4">
+                        <StackPanel Grid.Row="19" Grid.Column="1" Margin="0,0,0,6">
                             <TextBox x:Name="StatusPollIntervalInput" Text="{Binding StatusPollIntervalMsText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="Status Poll Interval (ms)"
+                                     controls:InputAssist.HelperText="Range: 100-5000 ms (0 disables)"
                                      Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="StatusPollIntervalMsText"
                                      ToolTip="Interval for '?' status queries in milliseconds (100-5000, or 0 to disable)."/>
+                            <TextBlock Text="Range: 100-5000 ms (0 disables)" Style="{StaticResource FormHintTextStyle}"/>
                             <TextBlock Text="{Binding StatusPollIntervalError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
                         <TextBlock Grid.Row="20" Grid.Column="0" Text="Command ACK Timeout (s):" VerticalAlignment="Top" Margin="0,5,8,6"/>
-                        <StackPanel Grid.Row="20" Grid.Column="1" Margin="0,0,0,4">
+                        <StackPanel Grid.Row="20" Grid.Column="1" Margin="0,0,0,6">
                             <TextBox x:Name="CommandAckTimeoutInput" Text="{Binding CommandAckTimeoutSecondsText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="Command ACK Timeout (s)"
+                                     controls:InputAssist.HelperText="Range: 5-600 s (0 disables)"
                                      Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="CommandAckTimeoutSecondsText"
                                      ToolTip="Seconds to wait for GRBL 'ok' before aborting (5-600, or 0 to disable; paused during Feed Hold)."/>
+                            <TextBlock Text="Range: 5-600 s (0 disables)" Style="{StaticResource FormHintTextStyle}"/>
                             <TextBlock Text="{Binding CommandAckTimeoutError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 

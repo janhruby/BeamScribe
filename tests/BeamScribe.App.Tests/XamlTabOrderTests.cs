@@ -97,16 +97,19 @@ public class XamlTabOrderTests
             .Single(g => g.Attribute("Grid.Column")?.Value == "0");
         AssertRowHeights(leftGrid, "Auto", "*", "Auto");
 
-        var searchBox = leftGrid.Elements(WpfNs + "TextBox")
+        var searchPanel = leftGrid.Elements(WpfNs + "StackPanel")
+            .Single(sp => sp.Attribute("Grid.Row")?.Value == "0");
+        var searchBox = searchPanel.Elements(WpfNs + "TextBox")
             .Single(tb => (tb.Attribute("Text")?.Value ?? string.Empty).Contains("SearchText", StringComparison.Ordinal));
         var presetsList = leftGrid.Elements(WpfNs + "ListBox")
             .Single(lb => lb.Attribute("ItemsSource")?.Value == "{Binding FilteredPresets}");
-        var crudPanel = leftGrid.Elements(WpfNs + "StackPanel").Single();
+        var crudPanel = leftGrid.Elements(WpfNs + "StackPanel")
+            .Single(sp => sp.Attribute("Grid.Row")?.Value == "2");
 
-        Assert.Equal("0", searchBox.Attribute("Grid.Row")?.Value);
+        Assert.Equal("0", searchPanel.Attribute("Grid.Row")?.Value);
         Assert.Equal("1", presetsList.Attribute("Grid.Row")?.Value);
         Assert.Equal("2", crudPanel.Attribute("Grid.Row")?.Value);
-        AssertElementOrder(leftGrid, searchBox, presetsList, crudPanel);
+        AssertElementOrder(leftGrid, searchPanel, presetsList, crudPanel);
 
         var rightGrid = outerGrid.Elements(WpfNs + "Grid")
             .Single(g => g.Attribute("Grid.Column")?.Value == "2");
@@ -257,17 +260,21 @@ public class XamlTabOrderTests
 
         Assert.Equal("0", consoleList.Attribute("Grid.Row")?.Value);
         Assert.Equal("1", commandBarGrid.Attribute("Grid.Row")?.Value);
-        AssertColumnWidths(commandBarGrid, "*", "Auto");
+        AssertColumnWidths(commandBarGrid, "Auto", "*", "Auto");
 
+        var commandLabel = commandBarGrid.Elements(WpfNs + "Label")
+            .Single(l => l.Attribute("Target")?.Value == "{Binding ElementName=ConsoleInputBox}");
         var consoleInput = commandBarGrid.Elements(WpfNs + "TextBox")
             .Single(tb => tb.Attribute(XamlNs + "Name")?.Value == "ConsoleInputBox");
         var sendButton = commandBarGrid.Elements(WpfNs + "Button")
             .Single(b => b.Attribute("Content")?.Value == "Send");
 
-        Assert.Equal("0", consoleInput.Attribute("Grid.Column")?.Value);
-        Assert.Equal("1", sendButton.Attribute("Grid.Column")?.Value);
+        Assert.Equal("0", commandLabel.Attribute("Grid.Column")?.Value);
+        Assert.Equal("1", consoleInput.Attribute("Grid.Column")?.Value);
+        Assert.Equal("2", sendButton.Attribute("Grid.Column")?.Value);
+        AssertElementOrder(commandBarGrid, commandLabel, consoleInput, sendButton);
 
-        AssertDocumentOrder(root, [layersList, selectedLayerBorder, consoleList, consoleInput, sendButton]);
+        AssertDocumentOrder(root, [layersList, selectedLayerBorder, consoleList, commandLabel, consoleInput, sendButton]);
     }
 
     [Fact]
