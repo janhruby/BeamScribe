@@ -835,6 +835,23 @@ public class ToolpathAndGCodeTests
                 "G90"
             },
             relFrame);
+
+        var relBottomLeftFrame = GCodeEmitter.GenerateFrameGCode(bounds, profile, OriginMode.CurrentPosition, AnchorPoint.BottomLeft);
+        Assert.Equal(
+            new[]
+            {
+                "G21",
+                "M5",
+                "G91",
+                "M3 S20",
+                "G1 X80 Y0 F3000",
+                "G1 X0 Y40 F3000",
+                "G1 X-80 Y0 F3000",
+                "G1 X0 Y-40 F3000",
+                "M5",
+                "G90"
+            },
+            relBottomLeftFrame);
     }
 
     [Fact]

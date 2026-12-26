@@ -93,7 +93,7 @@ public static class GCodeEmitter
         var writer = new GCodeMotionWriter(lines, originMode, anchorPt, compactMode: false);
         lines.Add(originMode == OriginMode.CurrentPosition ? "G91" : "G90");
 
-        writer.MoveTo(corners[0], isTravel: true, feed, powerS: 0, forceFirstRapidIfNonZero: true);
+        writer.MoveTo(corners[0], isTravel: true, feed, powerS: 0);
         lines.Add($"M3 S{frameS}");
         writer.SetModalPower(frameS);
 
@@ -184,7 +184,6 @@ public static class GCodeEmitter
             double feedRate,
             int powerS,
             bool emitPowerWord = true,
-            bool forceFirstRapidIfNonZero = false,
             bool alwaysEmitFeed = false)
         {
             if (_originMode == OriginMode.CurrentPosition)
@@ -197,7 +196,6 @@ public static class GCodeEmitter
 
                 if (Math.Abs(dx) < 0.0005 && Math.Abs(dy) < 0.0005)
                 {
-                    if (forceFirstRapidIfNonZero) return;
                     return;
                 }
 
