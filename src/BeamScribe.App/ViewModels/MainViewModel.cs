@@ -33,6 +33,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private readonly Func<string, LaserDocument> _deserializeProject;
     private readonly Func<string, LaserDocument, ImportOptions, ImportResult> _importDxf;
     private readonly Func<string, LaserDocument, ImportOptions, ImportResult> _importSvg;
+    private readonly Action<Uri> _openExternalUri;
     private readonly ToolpathOverlayCoordinator _overlayCoordinator;
 
     private LaserCanvasControl? _canvas;
@@ -108,7 +109,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         Func<LaserDocument, string>? serializeProject = null,
         Func<string, LaserDocument>? deserializeProject = null,
         Func<string, LaserDocument, ImportOptions, ImportResult>? importDxf = null,
-        Func<string, LaserDocument, ImportOptions, ImportResult>? importSvg = null)
+        Func<string, LaserDocument, ImportOptions, ImportResult>? importSvg = null,
+        Action<Uri>? openExternalUri = null)
     {
         _store = store ?? new JsonStore();
         _dialogs = dialogs ?? new WpfDialogService();
@@ -122,6 +124,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _deserializeProject = deserializeProject ?? LaserDocument.DeserializeFromJson;
         _importDxf = importDxf ?? ((path, doc, options) => _dxfImporter.ImportFile(path, doc, options));
         _importSvg = importSvg ?? ((path, doc, options) => _svgImporter.ImportFile(path, doc, options));
+        _openExternalUri = openExternalUri ?? LaunchExternalUri;
         _overlayCoordinator = new ToolpathOverlayCoordinator(
             _generateToolpath,
             DispatchToUiThread,
@@ -856,36 +859,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                         ShowUpdateBanner(result.TargetVersion, result.ReleaseUrl);
                     }
 
-                    if (_updateService.IsInstalled)
-                    {
-                        if (Machine.IsJobRunning || Machine.IsLaserFiring)
-                        {
-                            _dialogs.ShowInfo(
-                                $"BeamScribe v{result.TargetVersion} is available.\n\nPlease stop the active laser job before installing the update.",
-                                "Update Available");
-                            return;
-                        }
-
-                        bool confirmed = _dialogs.ConfirmInfo(
-                            $"BeamScribe v{result.TargetVersion} is available (current: v{_updateService.CurrentVersion}).\n\nDownload and restart BeamScribe now to install?",
-                            "Update Available");
-                        if (!confirmed)
-                        {
-                            return;
-                        }
-
-                        await DownloadAndInstallUpdateAsync(result.TargetVersion);
-                    }
-                    else
-                    {
-                        bool openRelease = _dialogs.ConfirmInfo(
-                            $"BeamScribe v{result.TargetVersion} is available (current: v{_updateService.CurrentVersion}).\n\nOpen the GitHub Releases page to download it?",
-                            "Update Available");
-                        if (openRelease)
-                        {
-                            OpenExternalUrl(result.ReleaseUrl ?? $"{_updateService.RepositoryUrl.TrimEnd('/')}/releases/latest");
-                        }
-                    }
+                    await ApplyAvailableUpdateAsync(result.TargetVersion, result.ReleaseUrl, confirmBeforeAction: true);
                     break;
             }
         }
@@ -931,21 +905,40 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanApplyBannerUpdate))]
     private async Task ApplyBannerUpdateAsync()
     {
+        await ApplyAvailableUpdateAsync(_availableUpdateVersion, _availableReleaseUrl, confirmBeforeAction: false);
+    }
+
+    private async Task ApplyAvailableUpdateAsync(string? targetVersion, string? releaseUrl, bool confirmBeforeAction)
+    {
         if (_updateService.IsInstalled)
         {
             if (Machine.IsJobRunning || Machine.IsLaserFiring)
             {
                 _dialogs.ShowInfo(
-                    $"BeamScribe v{_availableUpdateVersion} is available.\n\nPlease stop the active laser job before installing the update.",
+                    $"BeamScribe v{targetVersion} is available.\n\nPlease stop the active laser job before installing the update.",
                     "Update Available");
                 return;
             }
 
-            await DownloadAndInstallUpdateAsync(_availableUpdateVersion);
+            if (confirmBeforeAction && !_dialogs.ConfirmInfo(
+                    $"BeamScribe v{targetVersion} is available (current: v{_updateService.CurrentVersion}).\n\nDownload and restart BeamScribe now to install?",
+                    "Update Available"))
+            {
+                return;
+            }
+
+            await DownloadAndInstallUpdateAsync(targetVersion);
             return;
         }
 
-        OpenExternalUrl(_availableReleaseUrl ?? $"{_updateService.RepositoryUrl.TrimEnd('/')}/releases/latest");
+        if (confirmBeforeAction && !_dialogs.ConfirmInfo(
+                $"BeamScribe v{targetVersion} is available (current: v{_updateService.CurrentVersion}).\n\nOpen the GitHub Releases page to download it?",
+                "Update Available"))
+        {
+            return;
+        }
+
+        OpenExternalUrl(releaseUrl ?? $"{_updateService.RepositoryUrl.TrimEnd('/')}/releases/latest");
     }
 
     [RelayCommand]
@@ -995,16 +988,21 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         try
         {
-            Process.Start(new ProcessStartInfo(uri.AbsoluteUri)
-            {
-                UseShellExecute = true
-            });
+            _openExternalUri(uri);
         }
         catch (Exception ex)
         {
             Machine.AppendConsole($"[WARN] Could not open release page: {ex.Message}");
             _dialogs.ShowError($"Could not open link:\n{ex.Message}", "Open Link");
         }
+    }
+
+    private static void LaunchExternalUri(Uri uri)
+    {
+        Process.Start(new ProcessStartInfo(uri.AbsoluteUri)
+        {
+            UseShellExecute = true
+        });
     }
 
     [RelayCommand]

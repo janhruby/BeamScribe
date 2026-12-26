@@ -292,8 +292,11 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
         _grbl.UpdateOptions(GrblConnectionOptions.FromProfile(profile));
     }
 
-    [RelayCommand]
-    private async Task RunFrameAsync()
+    private async Task ExecuteMachineRunAsync(
+        string limitWarningPrefix,
+        bool resetJobState,
+        Func<LaserDocument, MachineProfile, CancellationToken, Task> executeWorkflow,
+        Action<Exception> onUnexpectedError)
     {
         if (!IsConnected || IsJobRunning) return;
         var docSnapshot = _getDocument().Clone();
@@ -305,43 +308,23 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
         var token = cts.Token;
 
         IsJobRunning = true;
+        if (resetJobState)
+        {
+            IsJobPaused = false;
+            JobProgressPercent = 0;
+        }
         JobProgressText = "Generating toolpath...";
+
         try
         {
-            ToolpathJob job;
-            List<string> frameGcode;
-            try
-            {
-                (job, frameGcode) = await Task.Run(() =>
-                {
-                    var generated = _generateToolpath(docSnapshot, machineSnapshot, token);
-                    var gcode = generated.Bounds.IsEmpty
-                        ? new List<string>()
-                        : GCodeEmitter.GenerateFrameGCode(generated.Bounds, machineSnapshot, docSnapshot.OriginMode, docSnapshot.JobAnchor);
-                    return (generated, gcode);
-                }, token);
-            }
-            catch (ToolpathLimitExceededException ex)
-            {
-                AppendConsole($"[WARN] Frame blocked: {ex.Message}");
-                _uiBatcher.FlushNow();
-                JobProgressText = "Ready";
-                _dialogs.ShowError(ex.Message, "Toolpath Limit Exceeded");
-                return;
-            }
-
-            token.ThrowIfCancellationRequested();
-
-            if (job.Bounds.IsEmpty)
-            {
-                JobProgressText = "Ready";
-                _dialogs.ShowInfo("No enabled shapes to frame.", "Frame");
-                return;
-            }
-
-            JobProgressText = "Framing...";
-            await _grbl.RunFrameAsync(frameGcode);
-            JobProgressText = "Frame complete";
+            await executeWorkflow(docSnapshot, machineSnapshot, token);
+        }
+        catch (ToolpathLimitExceededException ex)
+        {
+            AppendConsole($"[WARN] {limitWarningPrefix} blocked: {ex.Message}");
+            _uiBatcher.FlushNow();
+            JobProgressText = "Ready";
+            _dialogs.ShowError(ex.Message, "Toolpath Limit Exceeded");
         }
         catch (OperationCanceledException)
         {
@@ -353,12 +336,16 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            AppendConsole($"Frame error: {ex.Message}");
+            onUnexpectedError(ex);
         }
         finally
         {
             _uiBatcher.FlushNow();
             IsJobRunning = false;
+            if (resetJobState)
+            {
+                IsJobPaused = false;
+            }
             if (ReferenceEquals(_jobRunCts, cts))
             {
                 _jobRunCts = null;
@@ -368,98 +355,89 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private async Task StartJobAsync()
+    private Task RunFrameAsync()
     {
-        if (!IsConnected || IsJobRunning) return;
-        var docSnapshot = _getDocument().Clone();
-        var machineSnapshot = _getMachine().Clone();
-        _grbl.UpdateOptions(GrblConnectionOptions.FromProfile(machineSnapshot));
-
-        var cts = new CancellationTokenSource();
-        _jobRunCts = cts;
-        var token = cts.Token;
-
-        IsJobRunning = true;
-        IsJobPaused = false;
-        JobProgressPercent = 0;
-        JobProgressText = "Generating toolpath...";
-
-        try
-        {
-            ToolpathJob job;
-            try
+        return ExecuteMachineRunAsync(
+            limitWarningPrefix: "Frame",
+            resetJobState: false,
+            executeWorkflow: async (docSnapshot, machineSnapshot, token) =>
             {
-                job = await Task.Run(() => _generateToolpath(docSnapshot, machineSnapshot, token), token);
-            }
-            catch (ToolpathLimitExceededException ex)
+                var (job, frameGcode) = await Task.Run(() =>
+                {
+                    var generated = _generateToolpath(docSnapshot, machineSnapshot, token);
+                    var gcode = generated.Bounds.IsEmpty
+                        ? new List<string>()
+                        : GCodeEmitter.GenerateFrameGCode(generated.Bounds, machineSnapshot, docSnapshot.OriginMode, docSnapshot.JobAnchor);
+                    return (generated, gcode);
+                }, token);
+
+                token.ThrowIfCancellationRequested();
+
+                if (job.Bounds.IsEmpty)
+                {
+                    JobProgressText = "Ready";
+                    _dialogs.ShowInfo("No enabled shapes to frame.", "Frame");
+                    return;
+                }
+
+                JobProgressText = "Framing...";
+                await _grbl.RunFrameAsync(frameGcode);
+                JobProgressText = "Frame complete";
+            },
+            onUnexpectedError: ex => AppendConsole($"Frame error: {ex.Message}"));
+    }
+
+    [RelayCommand]
+    private Task StartJobAsync()
+    {
+        return ExecuteMachineRunAsync(
+            limitWarningPrefix: "Job",
+            resetJobState: true,
+            executeWorkflow: async (docSnapshot, machineSnapshot, token) =>
             {
-                AppendConsole($"[WARN] Job blocked: {ex.Message}");
+                var job = await Task.Run(() => _generateToolpath(docSnapshot, machineSnapshot, token), token);
+
+                token.ThrowIfCancellationRequested();
+
+                if (job.Moves.Count == 0)
+                {
+                    JobProgressText = "Ready";
+                    _dialogs.ShowInfo("Nothing to cut/engrave.", "Start Job");
+                    return;
+                }
+
+                if (job.Warnings.Count > 0 &&
+                    !_dialogs.ConfirmWarning(string.Join(Environment.NewLine, job.Warnings) + "\n\nContinue anyway?", "Toolpath Warnings"))
+                {
+                    JobProgressText = "Ready";
+                    return;
+                }
+
+                token.ThrowIfCancellationRequested();
+
+                JobProgressText = "Generating G-code...";
+                var gcode = await Task.Run(
+                    () => GCodeEmitter.Emit(job, machineSnapshot, docSnapshot.OriginMode, docSnapshot.JobAnchor, token),
+                    token);
+
+                token.ThrowIfCancellationRequested();
+
+                if (machineSnapshot.HasHoming && machineSnapshot.HomeBeforeStart)
+                {
+                    JobProgressText = "Homing...";
+                    await _grbl.HomeAndWaitAsync(token);
+                }
+
+                await _grbl.StreamJobAsync(gcode, _uiBatcher, token);
                 _uiBatcher.FlushNow();
-                JobProgressText = "Ready";
-                _dialogs.ShowError(ex.Message, "Toolpath Limit Exceeded");
-                return;
-            }
-
-            token.ThrowIfCancellationRequested();
-
-            if (job.Moves.Count == 0)
+                JobProgressText = "Job complete";
+            },
+            onUnexpectedError: ex =>
             {
-                JobProgressText = "Ready";
-                _dialogs.ShowInfo("Nothing to cut/engrave.", "Start Job");
-                return;
-            }
-
-            if (job.Warnings.Count > 0 &&
-                !_dialogs.ConfirmWarning(string.Join(Environment.NewLine, job.Warnings) + "\n\nContinue anyway?", "Toolpath Warnings"))
-            {
-                JobProgressText = "Ready";
-                return;
-            }
-
-            token.ThrowIfCancellationRequested();
-
-            JobProgressText = "Generating G-code...";
-            var gcode = await Task.Run(
-                () => GCodeEmitter.Emit(job, machineSnapshot, docSnapshot.OriginMode, docSnapshot.JobAnchor, token),
-                token);
-
-            token.ThrowIfCancellationRequested();
-
-            if (machineSnapshot.HasHoming && machineSnapshot.HomeBeforeStart)
-            {
-                JobProgressText = "Homing...";
-                await _grbl.HomeAndWaitAsync(token);
-            }
-
-            await _grbl.StreamJobAsync(gcode, _uiBatcher, token);
-            _uiBatcher.FlushNow();
-            JobProgressText = "Job complete";
-        }
-        catch (OperationCanceledException)
-        {
-            _uiBatcher.FlushNow();
-            if (!string.Equals(JobProgressText, "E-STOP", StringComparison.Ordinal))
-            {
-                JobProgressText = "Stopped";
-            }
-        }
-        catch (Exception ex)
-        {
-            _uiBatcher.FlushNow();
-            JobProgressText = "Error";
-            _dialogs.ShowError($"Job stopped with error: {ex.Message}", "GRBL Error");
-        }
-        finally
-        {
-            _uiBatcher.FlushNow();
-            IsJobRunning = false;
-            IsJobPaused = false;
-            if (ReferenceEquals(_jobRunCts, cts))
-            {
-                _jobRunCts = null;
-            }
-            cts.Dispose();
-        }
+                _uiBatcher.FlushNow();
+                JobProgressText = "Error";
+                _dialogs.ShowError($"Job stopped with error: {ex.Message}", "GRBL Error");
+            });
     }
 
     [RelayCommand]

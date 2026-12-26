@@ -182,20 +182,7 @@ public partial class LaserCanvasControl : UserControl
 
         if (e.ChangedButton == MouseButton.Right)
         {
-            var rightHit = HitTestShape(world);
-            if (rightHit != null)
-            {
-                if (!Selection.SelectedIds.Contains(rightHit.Id))
-                {
-                    Selection.SelectSingle(rightHit.Id);
-                    InvalidateCanvas();
-                }
-                e.Handled = true;
-                return;
-            }
-
-            var rightBounds = Selection.GetSelectionBounds(Document);
-            if (Selection.SelectedIds.Count > 1 && !rightBounds.IsEmpty && rightBounds.Contains(world))
+            if (HandleRightMouseDown(world))
             {
                 e.Handled = true;
             }
@@ -388,6 +375,29 @@ public partial class LaserCanvasControl : UserControl
         if (_dragMode != DragMode.None) return;
 
         var world = _viewport.ScreenToWorld(e.GetPosition(SkCanvas));
+        if (HandleRightMouseUp(world))
+        {
+            e.Handled = true;
+        }
+    }
+
+    internal bool HandleRightMouseDown(Point2D world) => TryPrepareRightClickSelection(world);
+
+    internal bool HandleRightMouseUp(Point2D world)
+    {
+        if (_dragMode != DragMode.None) return false;
+
+        if (TryPrepareRightClickSelection(world))
+        {
+            ShapeContextMenuRequested?.Invoke(this);
+            return true;
+        }
+
+        return false;
+    }
+
+    private bool TryPrepareRightClickSelection(Point2D world)
+    {
         var hit = HitTestShape(world);
         if (hit != null)
         {
@@ -396,17 +406,11 @@ public partial class LaserCanvasControl : UserControl
                 Selection.SelectSingle(hit.Id);
                 InvalidateCanvas();
             }
-            ShapeContextMenuRequested?.Invoke(this);
-            e.Handled = true;
-            return;
+            return true;
         }
 
         var selBounds = Selection.GetSelectionBounds(Document);
-        if (Selection.SelectedIds.Count > 1 && !selBounds.IsEmpty && selBounds.Contains(world))
-        {
-            ShapeContextMenuRequested?.Invoke(this);
-            e.Handled = true;
-        }
+        return Selection.SelectedIds.Count > 1 && !selBounds.IsEmpty && selBounds.Contains(world);
     }
 
     private ShapeItem? HitTestShape(Point2D world)
