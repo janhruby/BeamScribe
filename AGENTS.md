@@ -24,7 +24,8 @@ Run the same strict format check used by CI (`.github/workflows/format.yml`):
 
 ```sh
 # Full format verification (matches CI)
-dotnet format BeamScribe.slnx --verify-no-changes
+dotnet restore BeamScribe.slnx
+dotnet format BeamScribe.slnx --no-restore --verify-no-changes
 
 # Whitespace-only verification (fast check used by pre-commit hook)
 dotnet format whitespace BeamScribe.slnx --verify-no-changes
