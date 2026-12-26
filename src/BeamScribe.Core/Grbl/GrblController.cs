@@ -1,6 +1,7 @@
-using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
+using System.Threading.Tasks.Sources;
 using BeamScribe.Core.Models;
 
 namespace BeamScribe.Core.Grbl;
@@ -12,16 +13,20 @@ public sealed class GrblController : IDisposable
     private readonly GrblStatusParser _statusParser = new();
     private readonly Lock _streamLock = new();
     private readonly Queue<int> _pendingLineBytes = new();
+    private readonly AckWaiter _ackWaiter = new();
     private readonly Func<string, IGrblTransport> _transportFactory;
+    private readonly TimeProvider _timeProvider;
 
     private IGrblTransport? _transport;
     private Timer? _pollTimer;
     private int _pollInFlight;
     private GrblConnectionOptions _options = new();
     private int _rxBufferUsed;
-    private TaskCompletionSource<bool>? _ackSignal;
+    private long _lastAckProgressTimestamp;
+    private int _activeAckTimeoutSeconds;
+    private bool _ackTimedOut;
     private CancellationTokenSource? _jobCts;
-    private string? _lastStreamError;
+    private volatile string? _lastStreamError;
     private volatile bool _isStreaming;
     private volatile bool _disposed;
 
@@ -40,7 +45,16 @@ public sealed class GrblController : IDisposable
     public event Action<string>? AlarmOrErrorReceived;
 
     public GrblController(double simSpeedMultiplier = 1.0, Func<string, IGrblTransport>? transportFactory = null)
+        : this(simSpeedMultiplier, transportFactory, timeProvider: null)
     {
+    }
+
+    internal GrblController(
+        double simSpeedMultiplier,
+        Func<string, IGrblTransport>? transportFactory,
+        TimeProvider? timeProvider)
+    {
+        _timeProvider = timeProvider ?? TimeProvider.System;
         _transportFactory = transportFactory ?? (port =>
             port == SerialGrblTransport.VirtualPortName
                 ? new VirtualGrblTransport(simSpeedMultiplier)
@@ -158,7 +172,8 @@ public sealed class GrblController : IDisposable
         {
             _pendingLineBytes.Clear();
             _rxBufferUsed = 0;
-            _ackSignal?.TrySetCanceled();
+            _ackTimedOut = false;
+            _ackWaiter.Signal();
         }
 
         CurrentStatus = new GrblStatus(GrblState.Disconnected, default, default, default, 0, 0);
@@ -251,7 +266,8 @@ public sealed class GrblController : IDisposable
         {
             _pendingLineBytes.Clear();
             _rxBufferUsed = 0;
-            _ackSignal?.TrySetCanceled();
+            _ackTimedOut = false;
+            _ackWaiter.Signal();
         }
 
         var transport = _transport;
@@ -334,8 +350,23 @@ public sealed class GrblController : IDisposable
         {
             _pendingLineBytes.Clear();
             _rxBufferUsed = 0;
-            _ackSignal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _activeAckTimeoutSeconds = ackTimeoutSeconds;
+            _lastAckProgressTimestamp = _timeProvider.GetTimestamp();
+            _ackTimedOut = false;
+            _ackWaiter.ResetForJob();
         }
+
+        using CancellationTokenRegistration cancelReg = ct.UnsafeRegister(
+            static state => ((GrblController)state!).SignalStreamWakeup(),
+            this);
+
+        using ITimer? watchdogTimer = ackTimeoutSeconds > 0
+            ? _timeProvider.CreateTimer(
+                static state => ((GrblController)state!).OnAckWatchdogTick(),
+                this,
+                TimeSpan.FromSeconds(1),
+                TimeSpan.FromSeconds(1))
+            : null;
 
         int total = lines.Count;
         int sentCount = 0;
@@ -359,8 +390,9 @@ public sealed class GrblController : IDisposable
 
                 if (opts.StreamingMode == GrblStreamingMode.Buffered)
                 {
-                    await WaitUntilAsync(
-                        () => _rxBufferUsed + byteLen <= rxLimit,
+                    await WaitForBufferSpaceAsync(
+                        byteLen,
+                        rxLimit,
                         ackTimeoutSeconds,
                         opts.StreamingMode,
                         ct).ConfigureAwait(false);
@@ -381,8 +413,7 @@ public sealed class GrblController : IDisposable
 
                 if (opts.StreamingMode == GrblStreamingMode.Synchronous)
                 {
-                    await WaitUntilAsync(
-                        () => _pendingLineBytes.Count == 0,
+                    await WaitForDrainAsync(
                         ackTimeoutSeconds,
                         opts.StreamingMode,
                         ct).ConfigureAwait(false);
@@ -390,8 +421,7 @@ public sealed class GrblController : IDisposable
             }
 
             // Wait for remaining queued lines to be acknowledged
-            await WaitUntilAsync(
-                () => _pendingLineBytes.Count == 0,
+            await WaitForDrainAsync(
                 ackTimeoutSeconds,
                 opts.StreamingMode,
                 ct).ConfigureAwait(false);
@@ -401,18 +431,25 @@ public sealed class GrblController : IDisposable
         finally
         {
             _isStreaming = false;
+            lock (_streamLock)
+            {
+                _activeAckTimeoutSeconds = 0;
+                _ackTimedOut = false;
+            }
             _jobCts?.Dispose();
             _jobCts = null;
         }
     }
 
-    private async Task WaitUntilAsync(
-        Func<bool> condition,
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+    private async ValueTask WaitForBufferSpaceAsync(
+        int byteLen,
+        int rxLimit,
         int timeoutSeconds,
         GrblStreamingMode mode,
         CancellationToken ct)
     {
-        var sw = Stopwatch.StartNew();
+        bool resetClock = true;
         while (true)
         {
             ct.ThrowIfCancellationRequested();
@@ -421,53 +458,124 @@ public sealed class GrblController : IDisposable
                 throw new InvalidOperationException(_lastStreamError);
             }
 
-            Task waitTask;
+            ValueTask<bool> waitTask;
+            bool timedOut = false;
             lock (_streamLock)
             {
-                if (condition()) return;
-                waitTask = _ackSignal!.Task;
-            }
-
-            if (timeoutSeconds <= 0)
-            {
-                await waitTask.WaitAsync(ct).ConfigureAwait(false);
-                continue;
-            }
-
-            if (CurrentStatus.State is GrblState.Hold or GrblState.Door)
-            {
-                sw.Restart();
-            }
-
-            int remainingMs = (int)Math.Max(1, timeoutSeconds * 1000L - sw.ElapsedMilliseconds);
-            int sliceMs = Math.Min(1000, remainingMs);
-            using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            var delayTask = Task.Delay(sliceMs, delayCts.Token);
-            var completed = await Task.WhenAny(waitTask, delayTask).ConfigureAwait(false);
-            if (completed == waitTask)
-            {
-                delayCts.Cancel();
-                await waitTask.ConfigureAwait(false);
-                sw.Restart();
-                continue;
-            }
-
-            ct.ThrowIfCancellationRequested();
-
-            if (CurrentStatus.State is GrblState.Hold or GrblState.Door)
-            {
-                sw.Restart();
-                continue;
-            }
-
-            if (sw.Elapsed.TotalSeconds >= timeoutSeconds)
-            {
-                if (_transport is { IsConnected: true })
+                if (_rxBufferUsed + byteLen <= rxLimit)
                 {
-                    try { await _transport.SendLineAsync("M5", CancellationToken.None).ConfigureAwait(false); } catch { }
+                    return;
                 }
-                throw new TimeoutException(
-                    $"Timed out after {timeoutSeconds}s waiting for GRBL 'ok' response ({mode} mode). Try Synchronous mode or check the serial connection.");
+
+                if (resetClock || CurrentStatus.State is GrblState.Hold or GrblState.Door)
+                {
+                    _lastAckProgressTimestamp = _timeProvider.GetTimestamp();
+                    _ackTimedOut = false;
+                    resetClock = false;
+                }
+                else if (timeoutSeconds > 0 && _ackTimedOut)
+                {
+                    timedOut = true;
+                }
+
+                waitTask = timedOut ? default : _ackWaiter.WaitAsync();
+            }
+
+            if (timedOut)
+            {
+                await HandleAckTimeoutAsync(timeoutSeconds, mode).ConfigureAwait(false);
+            }
+
+            await waitTask.ConfigureAwait(false);
+        }
+    }
+
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+    private async ValueTask WaitForDrainAsync(
+        int timeoutSeconds,
+        GrblStreamingMode mode,
+        CancellationToken ct)
+    {
+        bool resetClock = true;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (_lastStreamError != null)
+            {
+                throw new InvalidOperationException(_lastStreamError);
+            }
+
+            ValueTask<bool> waitTask;
+            bool timedOut = false;
+            lock (_streamLock)
+            {
+                if (_pendingLineBytes.Count == 0)
+                {
+                    return;
+                }
+
+                if (resetClock || CurrentStatus.State is GrblState.Hold or GrblState.Door)
+                {
+                    _lastAckProgressTimestamp = _timeProvider.GetTimestamp();
+                    _ackTimedOut = false;
+                    resetClock = false;
+                }
+                else if (timeoutSeconds > 0 && _ackTimedOut)
+                {
+                    timedOut = true;
+                }
+
+                waitTask = timedOut ? default : _ackWaiter.WaitAsync();
+            }
+
+            if (timedOut)
+            {
+                await HandleAckTimeoutAsync(timeoutSeconds, mode).ConfigureAwait(false);
+            }
+
+            await waitTask.ConfigureAwait(false);
+        }
+    }
+
+    private async Task HandleAckTimeoutAsync(int timeoutSeconds, GrblStreamingMode mode)
+    {
+        if (_transport is { IsConnected: true })
+        {
+            try { await _transport.SendLineAsync("M5", CancellationToken.None).ConfigureAwait(false); } catch { }
+        }
+
+        throw new TimeoutException(
+            $"Timed out after {timeoutSeconds}s waiting for GRBL 'ok' response ({mode} mode). Try Synchronous mode or check the serial connection.");
+    }
+
+    private void OnAckWatchdogTick()
+    {
+        if (_disposed || !_isStreaming) return;
+
+        if (CurrentStatus.State is GrblState.Hold or GrblState.Door)
+        {
+            lock (_streamLock)
+            {
+                _lastAckProgressTimestamp = _timeProvider.GetTimestamp();
+                _ackTimedOut = false;
+            }
+            return;
+        }
+
+        lock (_streamLock)
+        {
+            int timeoutSeconds = _activeAckTimeoutSeconds;
+            if (timeoutSeconds <= 0 || _pendingLineBytes.Count == 0)
+            {
+                _lastAckProgressTimestamp = _timeProvider.GetTimestamp();
+                _ackTimedOut = false;
+                return;
+            }
+
+            if (_timeProvider.GetElapsedTime(_lastAckProgressTimestamp).TotalSeconds >= timeoutSeconds)
+            {
+                _ackTimedOut = true;
+                _ackWaiter.Signal();
             }
         }
     }
@@ -479,8 +587,7 @@ public sealed class GrblController : IDisposable
 
         if (_statusParser.TryParse(trimmed, out var status))
         {
-            CurrentStatus = status;
-            StatusUpdated?.Invoke(status);
+            UpdateStatus(status);
             return;
         }
 
@@ -489,8 +596,7 @@ public sealed class GrblController : IDisposable
             int end = trimmed.IndexOf('>');
             if (end > 0 && _statusParser.TryParse(trimmed[..(end + 1)], out var splitStatus))
             {
-                CurrentStatus = splitStatus;
-                StatusUpdated?.Invoke(splitStatus);
+                UpdateStatus(splitStatus);
                 string rest = trimmed[(end + 1)..].Trim();
                 if (string.IsNullOrEmpty(rest)) return;
                 trimmed = rest;
@@ -506,8 +612,7 @@ public sealed class GrblController : IDisposable
                 string rest = trimmed[angle..].Trim();
                 if (_statusParser.TryParse(rest, out var trailingStatus))
                 {
-                    CurrentStatus = trailingStatus;
-                    StatusUpdated?.Invoke(trailingStatus);
+                    UpdateStatus(trailingStatus);
                 }
                 return;
             }
@@ -541,6 +646,20 @@ public sealed class GrblController : IDisposable
         }
     }
 
+    private void UpdateStatus(GrblStatus status)
+    {
+        CurrentStatus = status;
+        if (_isStreaming && status.State is GrblState.Hold or GrblState.Door)
+        {
+            lock (_streamLock)
+            {
+                _lastAckProgressTimestamp = _timeProvider.GetTimestamp();
+                _ackTimedOut = false;
+            }
+        }
+        StatusUpdated?.Invoke(status);
+    }
+
     private void ReleaseOnePendingLine()
     {
         lock (_streamLock)
@@ -550,9 +669,9 @@ public sealed class GrblController : IDisposable
                 int freed = _pendingLineBytes.Dequeue();
                 _rxBufferUsed = Math.Max(0, _rxBufferUsed - freed);
             }
-            var old = _ackSignal;
-            _ackSignal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            old?.TrySetResult(true);
+            _lastAckProgressTimestamp = _timeProvider.GetTimestamp();
+            _ackTimedOut = false;
+            _ackWaiter.Signal();
         }
     }
 
@@ -560,10 +679,46 @@ public sealed class GrblController : IDisposable
     {
         lock (_streamLock)
         {
-            var old = _ackSignal;
-            _ackSignal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            old?.TrySetResult(true);
+            _ackWaiter.Signal();
         }
+    }
+
+    private sealed class AckWaiter : IValueTaskSource<bool>
+    {
+        private ManualResetValueTaskSourceCore<bool> _core;
+        private bool _isWaiting;
+
+        public AckWaiter()
+        {
+            _core.RunContinuationsAsynchronously = true;
+        }
+
+        public void ResetForJob()
+        {
+            _core.Reset();
+            _isWaiting = false;
+        }
+
+        public ValueTask<bool> WaitAsync()
+        {
+            _core.Reset();
+            _isWaiting = true;
+            return new ValueTask<bool>(this, _core.Version);
+        }
+
+        public void Signal()
+        {
+            if (_isWaiting)
+            {
+                _isWaiting = false;
+                _core.SetResult(true);
+            }
+        }
+
+        public bool GetResult(short token) => _core.GetResult(token);
+        public ValueTaskSourceStatus GetStatus(short token) => _core.GetStatus(token);
+        public void OnCompleted(Action<object?> continuation, object? state, short token, ValueTaskSourceOnCompletedFlags flags)
+            => _core.OnCompleted(continuation, state, token, flags);
     }
 
     private void OnTransportError(string msg)
