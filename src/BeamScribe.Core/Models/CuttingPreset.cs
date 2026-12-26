@@ -27,7 +27,7 @@ public sealed class CuttingPreset
         ArgumentNullException.ThrowIfNull(layer);
 
         layer.Mode = Mode;
-        layer.SpeedMmPerMin = double.IsFinite(SpeedMmPerMin) ? Math.Max(1.0, SpeedMmPerMin) : 600;
+        layer.SpeedMmPerMin = ToolpathLimits.ClampSpeedMmPerMin(SpeedMmPerMin);
         layer.PowerPercent = double.IsFinite(PowerPercent) ? Math.Clamp(PowerPercent, 0, 100) : 80;
         layer.Passes = ToolpathLimits.ClampPasses(Passes);
         layer.HatchIntervalMm = ToolpathLimits.ClampHatchIntervalMm(HatchIntervalMm);

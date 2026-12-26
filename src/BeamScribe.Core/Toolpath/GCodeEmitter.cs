@@ -263,10 +263,11 @@ public static class GCodeEmitter
             }
             parts.Add(xWord);
             parts.Add(yWord);
-            if (alwaysEmitFeed || _currentFeed == null || Math.Abs(_currentFeed.Value - feedRate) > 0.5)
+            double clampedFeed = ToolpathLimits.ClampSpeedMmPerMin(feedRate);
+            if (alwaysEmitFeed || _currentFeed == null || Math.Abs(_currentFeed.Value - clampedFeed) > 0.5)
             {
-                parts.Add($"F{Math.Round(feedRate, 0).ToString(CultureInfo.InvariantCulture)}");
-                _currentFeed = feedRate;
+                parts.Add($"F{Math.Round(clampedFeed, 0).ToString("0", CultureInfo.InvariantCulture)}");
+                _currentFeed = clampedFeed;
             }
             if (emitPowerWord && _currentS != powerS)
             {
