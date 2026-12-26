@@ -46,6 +46,13 @@ public class ProjectSerializationTests
         });
 
         string json = doc.SerializeToJson();
+        using (var jsonDoc = JsonDocument.Parse(json))
+        {
+            var shapes = jsonDoc.RootElement.GetProperty("Shapes");
+            Assert.Equal("rect", shapes[1].GetProperty("$type").GetString());
+            Assert.Equal("ellipse", shapes[2].GetProperty("$type").GetString());
+        }
+
         var loaded = LaserDocument.DeserializeFromJson(json);
 
         Assert.Equal(OriginMode.UserOrigin, loaded.OriginMode);
@@ -54,7 +61,12 @@ public class ProjectSerializationTests
         Assert.Equal(5, loaded.Shapes.Count);
 
         var rect = Assert.IsType<RectangleShape>(loaded.Shapes[1]);
+        Assert.Equal(40, rect.LocalWidth);
+        Assert.Equal(30, rect.LocalHeight);
         Assert.Equal(5, rect.CornerRadius);
+        var ellipse = Assert.IsType<EllipseShape>(loaded.Shapes[2]);
+        Assert.Equal(20, ellipse.LocalWidth);
+        Assert.Equal(20, ellipse.LocalHeight);
         var text = Assert.IsType<TextShape>(loaded.Shapes[3]);
         Assert.Equal("Hello", text.Text);
         Assert.True(text.IsBold);

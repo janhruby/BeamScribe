@@ -361,6 +361,130 @@ public class GrblProtocolAndStreamerTests
     }
 
     [Fact]
+    public async Task VirtualGrblTransport_ParsesCaseInsensitiveCommandsAndSignedDecimalWords()
+    {
+        using var sim = new VirtualGrblTransport(speedMultiplier: 100.0);
+        var parser = new GrblStatusParser();
+        GrblStatus? latest = null;
+        sim.LineReceived += line =>
+        {
+            if (parser.TryParse(line, out var parsed))
+            {
+                latest = parsed;
+            }
+        };
+
+        await sim.ConnectAsync(SerialGrblTransport.VirtualPortName, 115200);
+
+        // Lowercase G90, M3, G1, and negative/leading-decimal X/Y/F/S words
+        await sim.SendLineAsync("g90 m3 s250.4");
+        await sim.SendLineAsync("g1 x-12.5 y.75 f1500.5");
+        GrblStatus status = await WaitForIdleStatusAsync(sim, () => latest);
+        Assert.Equal(GrblState.Idle, status.State);
+        Assert.Equal(-12.5, status.MachinePos.X, 3);
+        Assert.Equal(0.75, status.MachinePos.Y, 3);
+        Assert.Equal(250, status.SpindleS);
+
+        // Lowercase G91 relative move with negative Y and positive X
+        await sim.SendLineAsync("g91 g1 x+2.5 y-1.25");
+        status = await WaitForIdleStatusAsync(sim, () => latest);
+        Assert.Equal(-10.0, status.MachinePos.X, 3);
+        Assert.Equal(-0.5, status.MachinePos.Y, 3);
+
+        // Lowercase G90 and G0 rapid move returns to origin
+        await sim.SendLineAsync("g90 g0 x0 y0");
+        status = await WaitForIdleStatusAsync(sim, () => latest);
+        Assert.Equal(0.0, status.MachinePos.X, 3);
+        Assert.Equal(0.0, status.MachinePos.Y, 3);
+
+        // Lowercase M4 dynamic laser mode turns off S when Idle, and M5 clears modal S
+        await sim.SendLineAsync("m4 s400");
+        await sim.SendLineAsync("g1 x5 y0 f1200");
+        status = await WaitForIdleStatusAsync(sim, () => latest);
+        Assert.Equal(5.0, status.MachinePos.X, 3);
+        Assert.Equal(0, status.SpindleS);
+
+        await sim.SendLineAsync("m5");
+        await sim.SendLineAsync("m3");
+        status = await WaitForIdleStatusAsync(sim, () => latest);
+        Assert.Equal(0, status.SpindleS);
+
+        await sim.DisconnectAsync();
+    }
+
+    [Fact]
+    public async Task VirtualGrblTransport_DistinguishesG0RapidFromG1AndG01Boundary()
+    {
+        using var sim = new VirtualGrblTransport(speedMultiplier: 1.0);
+        var parser = new GrblStatusParser();
+        GrblStatus? latest = null;
+        sim.LineReceived += line =>
+        {
+            if (parser.TryParse(line, out var parsed))
+            {
+                latest = parsed;
+            }
+        };
+
+        await sim.ConnectAsync(SerialGrblTransport.VirtualPortName, 115200);
+
+        // Enter G1 cutting mode with M3 laser active, then send G01 (must NOT match G0 rapid)
+        await sim.SendLineAsync("G90 G1 M3 S350 F300");
+        await sim.SendLineAsync("G01 X50 Y0");
+
+        GrblStatus running = await WaitForStatusAsync(sim, () => latest, s => s.State == GrblState.Run && s.FeedRate > 0);
+        Assert.Equal(GrblState.Run, running.State);
+        Assert.Equal(350, running.SpindleS);
+        Assert.Equal(300, running.FeedRate);
+
+        // Now send G0 rapid move: feed switches to 4000 and effective S drops to 0 during Run
+        sim.SendRealtimeByte(0x18); // soft reset
+        await sim.SendLineAsync("G90 M3 S350");
+        await sim.SendLineAsync("g0 x100 y0");
+
+        GrblStatus rapidRunning = await WaitForStatusAsync(sim, () => latest, s => s.State == GrblState.Run && s.FeedRate > 0);
+        Assert.Equal(GrblState.Run, rapidRunning.State);
+        Assert.Equal(0, rapidRunning.SpindleS);
+        Assert.Equal(4000, rapidRunning.FeedRate);
+
+        await sim.DisconnectAsync();
+    }
+
+    [Fact]
+    public async Task VirtualGrblTransport_HandlesCaseInsensitiveJogWithAbsoluteAndRelativeModes()
+    {
+        using var sim = new VirtualGrblTransport(speedMultiplier: 100.0);
+        var parser = new GrblStatusParser();
+        GrblStatus? latest = null;
+        sim.LineReceived += line =>
+        {
+            if (parser.TryParse(line, out var parsed))
+            {
+                latest = parsed;
+            }
+        };
+
+        await sim.ConnectAsync(SerialGrblTransport.VirtualPortName, 115200);
+
+        // Lowercase absolute jog with signed decimal coordinates and feed
+        await sim.SendLineAsync("$j=g90 x15.25 y-4.5 f1200.5");
+        GrblStatus status = await WaitForIdleStatusAsync(sim, () => latest);
+        Assert.Equal(GrblState.Idle, status.State);
+        Assert.Equal(15.25, status.MachinePos.X, 3);
+        Assert.Equal(-4.5, status.MachinePos.Y, 3);
+        Assert.Equal(0, status.SpindleS);
+
+        // Lowercase relative jog with negative X and leading-decimal Y
+        await sim.SendLineAsync("$j=g91 x-5.25 y.5 f800");
+        status = await WaitForIdleStatusAsync(sim, () => latest);
+        Assert.Equal(GrblState.Idle, status.State);
+        Assert.Equal(10.0, status.MachinePos.X, 3);
+        Assert.Equal(-4.0, status.MachinePos.Y, 3);
+
+        await sim.DisconnectAsync();
+    }
+
+    [Fact]
     public async Task DisconnectAsync_CancelsActiveJobStopsPollingClearsRxBufferAndIsIdempotent()
     {
         var fake = new FakeGrblTransport();
@@ -595,6 +719,32 @@ public class GrblProtocolAndStreamerTests
         Assert.Equal(500, afterUnclosed.SpindleS);
 
         await transport.DisconnectAsync();
+    }
+
+    private static Task<GrblStatus> WaitForIdleStatusAsync(VirtualGrblTransport sim, Func<GrblStatus?> getLatest)
+        => WaitForStatusAsync(sim, getLatest, s => s.State == GrblState.Idle);
+
+    private static async Task<GrblStatus> WaitForStatusAsync(
+        VirtualGrblTransport sim,
+        Func<GrblStatus?> getLatest,
+        Func<GrblStatus, bool> predicate,
+        int timeoutMs = 2000)
+    {
+        int elapsed = 0;
+        while (elapsed < timeoutMs)
+        {
+            await Task.Delay(25);
+            elapsed += 25;
+            sim.SendRealtimeByte((byte)'?');
+            GrblStatus? status = getLatest();
+            if (status is not null && predicate(status))
+            {
+                return status;
+            }
+        }
+
+        sim.SendRealtimeByte((byte)'?');
+        return getLatest() ?? throw new TimeoutException("Timed out waiting for VirtualGrblTransport status report.");
     }
 
     private sealed class FakeGrblTransport : IGrblTransport

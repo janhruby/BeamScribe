@@ -72,8 +72,8 @@ public class GCodePreviewTests
         Assert.Equal(2, vm.MaxMoveIndex);
         Assert.Equal(2, vm.ScrubMoveIndex);
         Assert.Equal("4 lines (2 segments)", vm.LineCountText);
-        Assert.Equal("150.5 mm", vm.CutDistanceText);
-        Assert.Equal("42.2 mm", vm.TravelDistanceText);
+        Assert.Equal($"{150.5} mm", vm.CutDistanceText);
+        Assert.Equal($"{42.2} mm", vm.TravelDistanceText);
         Assert.Equal("2m 5s", vm.EstimatedTimeText);
         Assert.Equal("None", vm.WarningsText);
         Assert.Equal("#E11D48", vm.LayerColors[layerId]);

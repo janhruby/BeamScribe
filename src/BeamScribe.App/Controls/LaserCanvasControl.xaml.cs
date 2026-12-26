@@ -521,8 +521,7 @@ public partial class LaserCanvasControl : UserControl
         foreach (var s in Selection.GetSelectedShapes(Document))
         {
             _dragStartTransforms[s.Id] = s.Transform;
-            if (s is RectangleShape r) _dragStartRectSizes[s.Id] = (r.LocalWidth, r.LocalHeight);
-            else if (s is EllipseShape el) _dragStartRectSizes[s.Id] = (el.LocalWidth, el.LocalHeight);
+            if (s is SizedShape sized) _dragStartRectSizes[s.Id] = (sized.LocalWidth, sized.LocalHeight);
         }
     }
 
@@ -539,22 +538,13 @@ public partial class LaserCanvasControl : UserControl
         foreach (var s in selected)
         {
             currentTransforms[s.Id] = s.Transform;
-            if (s is RectangleShape r)
+            if (s is SizedShape sized)
             {
-                currentSizes[s.Id] = (r.LocalWidth, r.LocalHeight);
+                currentSizes[s.Id] = (sized.LocalWidth, sized.LocalHeight);
                 if (_dragStartRectSizes.TryGetValue(s.Id, out var origSz))
                 {
-                    r.LocalWidth = origSz.W;
-                    r.LocalHeight = origSz.H;
-                }
-            }
-            else if (s is EllipseShape el)
-            {
-                currentSizes[s.Id] = (el.LocalWidth, el.LocalHeight);
-                if (_dragStartRectSizes.TryGetValue(s.Id, out var origSz))
-                {
-                    el.LocalWidth = origSz.W;
-                    el.LocalHeight = origSz.H;
+                    sized.LocalWidth = origSz.W;
+                    sized.LocalHeight = origSz.H;
                 }
             }
 
@@ -567,15 +557,10 @@ public partial class LaserCanvasControl : UserControl
         foreach (var s in selected)
         {
             s.Transform = currentTransforms[s.Id];
-            if (s is RectangleShape r && currentSizes.TryGetValue(s.Id, out var rsz))
+            if (s is SizedShape sized && currentSizes.TryGetValue(s.Id, out var sz))
             {
-                r.LocalWidth = rsz.W;
-                r.LocalHeight = rsz.H;
-            }
-            else if (s is EllipseShape el && currentSizes.TryGetValue(s.Id, out var esz))
-            {
-                el.LocalWidth = esz.W;
-                el.LocalHeight = esz.H;
+                sized.LocalWidth = sz.W;
+                sized.LocalHeight = sz.H;
             }
         }
     }
@@ -721,25 +706,10 @@ public partial class LaserCanvasControl : UserControl
         {
             if (!_dragStartTransforms.TryGetValue(s.Id, out var orig)) continue;
 
-            if (selected.Count == 1 && orig.IsAxisAlignedNoRotation() && _dragStartRectSizes.TryGetValue(s.Id, out var sz))
+            if (selected.Count == 1 && orig.IsAxisAlignedNoRotation() && s is SizedShape sized && _dragStartRectSizes.TryGetValue(s.Id, out var sz))
             {
-                if (s is RectangleShape rect)
-                {
-                    rect.LocalWidth = Math.Max(0.1, sz.W * sx);
-                    rect.LocalHeight = Math.Max(0.1, sz.H * sy);
-                    rect.CornerRadius = Math.Min(rect.CornerRadius, Math.Min(rect.LocalWidth, rect.LocalHeight) * 0.5);
-                    var pt = scaleMat.TransformPoint(new Point2D(orig.Tx, orig.Ty));
-                    s.Transform = new Matrix2D(orig.M11, 0, 0, orig.M22, pt.X, pt.Y);
-                    continue;
-                }
-                if (s is EllipseShape ell)
-                {
-                    ell.LocalWidth = Math.Max(0.1, sz.W * sx);
-                    ell.LocalHeight = Math.Max(0.1, sz.H * sy);
-                    var pt = scaleMat.TransformPoint(new Point2D(orig.Tx, orig.Ty));
-                    s.Transform = new Matrix2D(orig.M11, 0, 0, orig.M22, pt.X, pt.Y);
-                    continue;
-                }
+                sized.ResizeAxisAligned(sz.W * sx, sz.H * sy, orig, scaleMat);
+                continue;
             }
 
             s.Transform = Matrix2D.Multiply(scaleMat, orig);

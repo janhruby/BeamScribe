@@ -26,40 +26,46 @@ public static class PathOptimizer
         }
 
         var remainingOpen = openPolylines.Where(p => p.Points.Count >= 2).Select(p => p.Clone()).ToList();
-        while (remainingOpen.Count > 0)
+        int openCount = remainingOpen.Count;
+        if (openCount > 0)
         {
-            int bestIdx = 0;
-            bool reverse = false;
-            double bestDistSq = double.PositiveInfinity;
-
-            for (int i = 0; i < remainingOpen.Count; i++)
+            var used = new bool[openCount];
+            for (int remaining = openCount; remaining > 0; remaining--)
             {
-                var pts = remainingOpen[i].Points;
-                double dStart = head.DistanceSquaredTo(pts[0]);
-                if (dStart < bestDistSq)
+                int bestIdx = -1;
+                bool reverse = false;
+                double bestDistSq = double.PositiveInfinity;
+
+                for (int i = 0; i < openCount; i++)
                 {
-                    bestDistSq = dStart;
-                    bestIdx = i;
-                    reverse = false;
+                    if (used[i]) continue;
+                    var pts = remainingOpen[i].Points;
+                    double dStart = head.DistanceSquaredTo(pts[0]);
+                    if (dStart < bestDistSq)
+                    {
+                        bestDistSq = dStart;
+                        bestIdx = i;
+                        reverse = false;
+                    }
+
+                    double dEnd = head.DistanceSquaredTo(pts[^1]);
+                    if (dEnd < bestDistSq)
+                    {
+                        bestDistSq = dEnd;
+                        bestIdx = i;
+                        reverse = true;
+                    }
                 }
 
-                double dEnd = head.DistanceSquaredTo(pts[^1]);
-                if (dEnd < bestDistSq)
+                used[bestIdx] = true;
+                var chosen = remainingOpen[bestIdx];
+                if (reverse)
                 {
-                    bestDistSq = dEnd;
-                    bestIdx = i;
-                    reverse = true;
+                    chosen.Points.Reverse();
                 }
+                ordered.Add(chosen);
+                head = chosen.Points[^1];
             }
-
-            var chosen = remainingOpen[bestIdx];
-            remainingOpen.RemoveAt(bestIdx);
-            if (reverse)
-            {
-                chosen.Points.Reverse();
-            }
-            ordered.Add(chosen);
-            head = chosen.Points[^1];
         }
 
         return ordered;
@@ -67,23 +73,31 @@ public static class PathOptimizer
 
     private static Point2D EmitTreeChildrenNearestFirst(PolyPath64 parentNode, Point2D head, List<Polyline2D> output)
     {
-        // First order sibling subtrees greedily by entry point
-        var pending = new List<PolyPath64>(parentNode.Count);
-        for (int i = 0; i < parentNode.Count; i++)
+        int count = parentNode.Count;
+        if (count == 0) return head;
+
+        if (count == 1)
         {
-            pending.Add(parentNode[i]);
+            return EmitTreeNodePostOrder(parentNode[0], head, output);
         }
 
-        while (pending.Count > 0)
+        // First order sibling subtrees greedily by entry point without RemoveAt list shifts
+        var repPoints = new Point2D[count];
+        for (int i = 0; i < count; i++)
         {
-            int bestIdx = 0;
+            repPoints[i] = GetRepresentativePoint(parentNode[i]);
+        }
+
+        var used = new bool[count];
+        for (int remaining = count; remaining > 0; remaining--)
+        {
+            int bestIdx = -1;
             double bestDistSq = double.PositiveInfinity;
 
-            for (int i = 0; i < pending.Count; i++)
+            for (int i = 0; i < count; i++)
             {
-                var cand = pending[i];
-                var pt = GetRepresentativePoint(cand);
-                double d = head.DistanceSquaredTo(pt);
+                if (used[i]) continue;
+                double d = head.DistanceSquaredTo(repPoints[i]);
                 if (d < bestDistSq)
                 {
                     bestDistSq = d;
@@ -91,22 +105,27 @@ public static class PathOptimizer
                 }
             }
 
-            var chosen = pending[bestIdx];
-            pending.RemoveAt(bestIdx);
+            used[bestIdx] = true;
+            head = EmitTreeNodePostOrder(parentNode[bestIdx], head, output);
+        }
 
-            // Post-order: emit all children (holes / inner islands) BEFORE this node's polygon
-            if (chosen.Count > 0)
-            {
-                head = EmitTreeChildrenNearestFirst(chosen, head, output);
-            }
+        return head;
+    }
 
-            if (chosen.Polygon is { Count: >= 3 })
-            {
-                var poly = Clipper2Helper.ToPolyline2D(chosen.Polygon, isClosed: true);
-                RotateStartVertexNearest(poly.Points, head);
-                output.Add(poly);
-                head = poly.Points[0]; // closed loop ends back at its start vertex
-            }
+    private static Point2D EmitTreeNodePostOrder(PolyPath64 node, Point2D head, List<Polyline2D> output)
+    {
+        // Post-order: emit all children (holes / inner islands) BEFORE this node's polygon
+        if (node.Count > 0)
+        {
+            head = EmitTreeChildrenNearestFirst(node, head, output);
+        }
+
+        if (node.Polygon is { Count: >= 3 })
+        {
+            var poly = Clipper2Helper.ToPolyline2D(node.Polygon, isClosed: true);
+            RotateStartVertexNearest(poly.Points, head);
+            output.Add(poly);
+            head = poly.Points[0]; // closed loop ends back at its start vertex
         }
 
         return head;

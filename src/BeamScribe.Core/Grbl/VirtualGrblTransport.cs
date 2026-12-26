@@ -279,13 +279,13 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
                 return;
             }
 
-            if (Regex.IsMatch(cmd, @"(?:^|[^A-Z0-9])G90(?![0-9])", RegexOptions.IgnoreCase)) _isAbsolute = true;
-            if (Regex.IsMatch(cmd, @"(?:^|[^A-Z0-9])G91(?![0-9])", RegexOptions.IgnoreCase)) _isAbsolute = false;
-            if (Regex.IsMatch(cmd, @"(?:^|[^A-Z0-9])M3(?![0-9])", RegexOptions.IgnoreCase)) _laserMode = 3;
-            if (Regex.IsMatch(cmd, @"(?:^|[^A-Z0-9])M4(?![0-9])", RegexOptions.IgnoreCase)) _laserMode = 4;
-            if (Regex.IsMatch(cmd, @"(?:^|[^A-Z0-9])M5(?![0-9])", RegexOptions.IgnoreCase)) { _laserMode = 0; _modalS = 0; }
-            if (Regex.IsMatch(cmd, @"(?:^|[^A-Z0-9])G0(?![0-9])", RegexOptions.IgnoreCase)) _modalIsRapid = true;
-            if (Regex.IsMatch(cmd, @"(?:^|[^A-Z0-9])G1(?![0-9])", RegexOptions.IgnoreCase)) _modalIsRapid = false;
+            if (G90Regex().IsMatch(cmd)) _isAbsolute = true;
+            if (G91Regex().IsMatch(cmd)) _isAbsolute = false;
+            if (M3Regex().IsMatch(cmd)) _laserMode = 3;
+            if (M4Regex().IsMatch(cmd)) _laserMode = 4;
+            if (M5Regex().IsMatch(cmd)) { _laserMode = 0; _modalS = 0; }
+            if (G0Regex().IsMatch(cmd)) _modalIsRapid = true;
+            if (G1Regex().IsMatch(cmd)) _modalIsRapid = false;
 
             if (TryGetWord(cmd, 'F', out double f)) _modalFeed = Math.Max(1.0, f);
             if (TryGetWord(cmd, 'S', out double s)) _modalS = Math.Max(0, (int)Math.Round(s));
@@ -318,8 +318,8 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
     {
         lock (_stateLock)
         {
-            bool abs = Regex.IsMatch(body, @"\bG90\b", RegexOptions.IgnoreCase);
-            bool rel = Regex.IsMatch(body, @"\bG91\b", RegexOptions.IgnoreCase);
+            bool abs = JogG90Regex().IsMatch(body);
+            bool rel = JogG91Regex().IsMatch(body);
             bool useAbs = abs || (!rel && _isAbsolute);
             double feed = TryGetWord(body, 'F', out double f) ? Math.Max(10, f) : 2000;
             bool hasX = TryGetWord(body, 'X', out double rx);
@@ -433,7 +433,16 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
     private static bool TryGetWord(string cmd, char letter, out double value)
     {
         value = 0;
-        var m = Regex.Match(cmd, $@"{letter}\s*([+-]?(?:\d+\.?\d*|\.\d+))", RegexOptions.IgnoreCase);
+        Regex? regex = char.ToUpperInvariant(letter) switch
+        {
+            'X' => WordXRegex(),
+            'Y' => WordYRegex(),
+            'F' => WordFRegex(),
+            'S' => WordSRegex(),
+            _ => null
+        };
+        if (regex is null) return false;
+        Match m = regex.Match(cmd);
         return m.Success && double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
     }
 
@@ -442,4 +451,43 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
         _simCts?.Cancel();
         _simCts?.Dispose();
     }
+
+    [GeneratedRegex(@"(?:^|[^A-Z0-9])G90(?![0-9])", RegexOptions.IgnoreCase, 2000)]
+    private static partial Regex G90Regex();
+
+    [GeneratedRegex(@"(?:^|[^A-Z0-9])G91(?![0-9])", RegexOptions.IgnoreCase, 2000)]
+    private static partial Regex G91Regex();
+
+    [GeneratedRegex(@"(?:^|[^A-Z0-9])M3(?![0-9])", RegexOptions.IgnoreCase, 2000)]
+    private static partial Regex M3Regex();
+
+    [GeneratedRegex(@"(?:^|[^A-Z0-9])M4(?![0-9])", RegexOptions.IgnoreCase, 2000)]
+    private static partial Regex M4Regex();
+
+    [GeneratedRegex(@"(?:^|[^A-Z0-9])M5(?![0-9])", RegexOptions.IgnoreCase, 2000)]
+    private static partial Regex M5Regex();
+
+    [GeneratedRegex(@"(?:^|[^A-Z0-9])G0(?![0-9])", RegexOptions.IgnoreCase, 2000)]
+    private static partial Regex G0Regex();
+
+    [GeneratedRegex(@"(?:^|[^A-Z0-9])G1(?![0-9])", RegexOptions.IgnoreCase, 2000)]
+    private static partial Regex G1Regex();
+
+    [GeneratedRegex(@"\bG90\b", RegexOptions.IgnoreCase, 2000)]
+    private static partial Regex JogG90Regex();
+
+    [GeneratedRegex(@"\bG91\b", RegexOptions.IgnoreCase, 2000)]
+    private static partial Regex JogG91Regex();
+
+    [GeneratedRegex(@"X\s*([+-]?(?:\d+\.?\d*|\.\d+))", RegexOptions.IgnoreCase, 2000)]
+    private static partial Regex WordXRegex();
+
+    [GeneratedRegex(@"Y\s*([+-]?(?:\d+\.?\d*|\.\d+))", RegexOptions.IgnoreCase, 2000)]
+    private static partial Regex WordYRegex();
+
+    [GeneratedRegex(@"F\s*([+-]?(?:\d+\.?\d*|\.\d+))", RegexOptions.IgnoreCase, 2000)]
+    private static partial Regex WordFRegex();
+
+    [GeneratedRegex(@"S\s*([+-]?(?:\d+\.?\d*|\.\d+))", RegexOptions.IgnoreCase, 2000)]
+    private static partial Regex WordSRegex();
 }

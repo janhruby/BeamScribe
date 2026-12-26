@@ -71,7 +71,17 @@ public static class Clipper2Helper
 
         // Normalize first so outer rings are CCW/positive and holes are opposite winding
         var normalized = Clipper.Union(closedPolygons, FillRule.EvenOdd);
-        return Clipper.InflatePaths(normalized, kerfMm * Scale, JoinType.Round, EndType.Polygon);
+        return ApplyKerfOffsetNormalized(normalized, kerfMm);
+    }
+
+    internal static Paths64 ApplyKerfOffsetNormalized(Paths64 normalizedPolygons, double kerfMm)
+    {
+        if (normalizedPolygons.Count == 0 || Math.Abs(kerfMm) < 1e-5)
+        {
+            return normalizedPolygons;
+        }
+
+        return Clipper.InflatePaths(normalizedPolygons, kerfMm * Scale, JoinType.Round, EndType.Polygon);
     }
 
     public static PolyTree64 BuildContainmentTree(Paths64 closedPolygons)
