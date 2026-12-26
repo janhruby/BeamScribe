@@ -60,7 +60,7 @@ public sealed class ToolpathGenerator
                 continue;
 
             _limits.ValidateLayerForToolpath(layer);
-            _limits.ValidatePolylines(layerPolys);
+            _limits.ValidatePolylines(layerPolys, cancellationToken);
 
             int passes = Math.Max(ToolpathLimits.MinPasses, layer.Passes);
             int powerS = (int)Math.Round(Math.Clamp(layer.PowerPercent, 0, 100) / 100.0 * profile.MaxSValue);
@@ -100,8 +100,14 @@ public sealed class ToolpathGenerator
 
                 if (layer.Mode == LaserOperationMode.Dashed)
                 {
+                    ValidateOpenPolylinesMoveLowerBound(open, job.Moves.Count, passes, isDashed: true, _limits, cancellationToken);
                     cancellationToken.ThrowIfCancellationRequested();
-                    var optimized = PathOptimizer.OptimizeLineOrder(closed, open, headPos);
+                    var optimized = PathOptimizer.OptimizeLineOrder(
+                        closed,
+                        open,
+                        headPos,
+                        cancellationToken,
+                        _limits.MaxExactNearestNeighborPolylines);
                     var dashedPolys = new List<Polyline2D>();
                     foreach (var poly in optimized)
                     {
@@ -123,8 +129,14 @@ public sealed class ToolpathGenerator
                 }
                 else
                 {
+                    ValidateOpenPolylinesMoveLowerBound(open, job.Moves.Count, passes, isDashed: false, _limits, cancellationToken);
                     cancellationToken.ThrowIfCancellationRequested();
-                    var optimized = PathOptimizer.OptimizeLineOrder(closed, open, headPos);
+                    var optimized = PathOptimizer.OptimizeLineOrder(
+                        closed,
+                        open,
+                        headPos,
+                        cancellationToken,
+                        _limits.MaxExactNearestNeighborPolylines);
                     for (int pass = 0; pass < passes; pass++)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -182,6 +194,61 @@ public sealed class ToolpathGenerator
         }
 
         return job;
+    }
+
+    private static void ValidateOpenPolylinesMoveLowerBound(
+        List<Polyline2D> openPolylines,
+        int existingMoveCount,
+        int passes,
+        bool isDashed,
+        ToolpathLimits limits,
+        CancellationToken cancellationToken)
+    {
+        if (openPolylines.Count == 0)
+        {
+            return;
+        }
+
+        long minBurnMovesPerPass = 0;
+        for (int i = 0; i < openPolylines.Count; i++)
+        {
+            if ((i & 1023) == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            var pts = openPolylines[i].Points;
+            if (pts.Count < 2)
+            {
+                continue;
+            }
+
+            if (isDashed)
+            {
+                double totalLen = 0;
+                for (int j = 1; j < pts.Count; j++)
+                {
+                    totalLen += pts[j - 1].DistanceTo(pts[j]);
+                    if (totalLen > 1e-4)
+                    {
+                        minBurnMovesPerPass++;
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                for (int j = 1; j < pts.Count; j++)
+                {
+                    if (pts[j - 1].DistanceTo(pts[j]) > 1e-5)
+                    {
+                        minBurnMovesPerPass++;
+                    }
+                }
+            }
+
+            limits.ValidateMoveCount(existingMoveCount + minBurnMovesPerPass * passes);
+        }
     }
 
     private static void EmitPolylineMoves(

@@ -1,3 +1,4 @@
+using System.Threading;
 using BeamScribe.Core.Geometry;
 using BeamScribe.Core.Models;
 
@@ -23,6 +24,7 @@ public sealed class ToolpathLimits
     public const int DefaultMaxScanlinesPerLayer = 50_000;
     public const int DefaultMaxDashesPerPolyline = 50_000;
     public const int DefaultMaxTotalMovesPerJob = 1_000_000;
+    public const int DefaultMaxExactNearestNeighborPolylines = 4_000;
 
     public const double MinHatchIntervalMm = 0.02;
     public const double DefaultMaxHatchIntervalMm = DefaultMaxCoordinateMm;
@@ -48,6 +50,7 @@ public sealed class ToolpathLimits
     public int MaxScanlinesPerLayer { get; init; } = DefaultMaxScanlinesPerLayer;
     public int MaxDashesPerPolyline { get; init; } = DefaultMaxDashesPerPolyline;
     public int MaxTotalMovesPerJob { get; init; } = DefaultMaxTotalMovesPerJob;
+    public int MaxExactNearestNeighborPolylines { get; init; } = DefaultMaxExactNearestNeighborPolylines;
     public double MaxHatchIntervalMm { get; init; } = DefaultMaxHatchIntervalMm;
     public double MaxDashLengthMm { get; init; } = DefaultMaxDashLengthMm;
     public double MaxDashGapMm { get; init; } = DefaultMaxDashGapMm;
@@ -118,11 +121,16 @@ public sealed class ToolpathLimits
         }
     }
 
-    public void ValidatePolylines(IEnumerable<Polyline2D> polylines)
+    public void ValidatePolylines(IEnumerable<Polyline2D> polylines, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(polylines);
+        int count = 0;
         foreach (var poly in polylines)
         {
+            if ((count++ & 1023) == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
             ValidatePolyline(poly);
         }
     }
