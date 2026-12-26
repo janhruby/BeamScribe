@@ -26,6 +26,11 @@ internal static class ImportPipelineHelpers
         {
             double dx = options.PlaceAtOriginMm.X - totalBounds.MinX;
             double dy = options.PlaceAtOriginMm.Y - totalBounds.MinY;
+            if (dx == 0 && dy == 0)
+            {
+                return;
+            }
+
             var shift = Matrix2D.CreateTranslation(dx, dy);
             foreach (var item in shapes)
             {

@@ -342,6 +342,32 @@ public sealed class Polyline2D
         return Rect2D.FromMinMax(minX, minY, maxX, maxY);
     }
 
+    public Rect2D GetTransformedBounds(Matrix2D m)
+    {
+        if (m == Matrix2D.Identity)
+        {
+            return GetBounds();
+        }
+
+        var src = _points;
+        if (src is null || src.Length == 0) return Rect2D.Empty;
+        double minX = double.PositiveInfinity;
+        double minY = double.PositiveInfinity;
+        double maxX = double.NegativeInfinity;
+        double maxY = double.NegativeInfinity;
+        for (int i = 0; i < src.Length; i++)
+        {
+            var p = src[i];
+            double tx = m.M11 * p.X + m.M12 * p.Y + m.Tx;
+            double ty = m.M21 * p.X + m.M22 * p.Y + m.Ty;
+            if (tx < minX) minX = tx;
+            if (ty < minY) minY = ty;
+            if (tx > maxX) maxX = tx;
+            if (ty > maxY) maxY = ty;
+        }
+        return Rect2D.FromMinMax(minX, minY, maxX, maxY);
+    }
+
     public double Length()
     {
         var src = _points;
