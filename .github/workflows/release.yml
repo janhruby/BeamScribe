@@ -174,7 +174,7 @@ jobs:
           $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
           [System.IO.File]::WriteAllText($manifestPath, $content, $utf8NoBom)
 
-          Write-Host "Generated $manifestPath:"
+          Write-Host "Generated ${manifestPath}:"
           Get-Content -Path $manifestPath
 
       - name: Upload workflow release artifacts
