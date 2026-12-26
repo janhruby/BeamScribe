@@ -18,7 +18,6 @@ public partial class GCodePreviewViewModel : ObservableObject
     public IReadOnlyList<string> GCodeLines { get; }
 
     [ObservableProperty] public partial int ScrubMoveIndex { get; set; }
-    [ObservableProperty] public partial bool IsPlaying { get; set; }
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ExportGCodeCommand))]
     public partial bool IsExporting { get; set; }

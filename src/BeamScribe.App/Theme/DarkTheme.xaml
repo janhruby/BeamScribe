@@ -188,12 +188,6 @@
         <Setter Property="Height" Value="26"/>
     </Style>
 
-    <Style x:Key="ToolStripButtonStyle" TargetType="Button" BasedOn="{StaticResource CompactButtonStyle}">
-        <Setter Property="Padding" Value="2,5"/>
-        <Setter Property="HorizontalAlignment" Value="Stretch"/>
-        <Setter Property="Margin" Value="0,0,0,3"/>
-    </Style>
-
     <Style x:Key="CompactToggleButtonStyle" TargetType="ToggleButton" BasedOn="{StaticResource {x:Type ToggleButton}}">
         <Setter Property="MinWidth" Value="0"/>
         <Setter Property="MinHeight" Value="26"/>
