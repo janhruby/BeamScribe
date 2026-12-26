@@ -3,7 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace BeamScribe.App.ViewModels;
 
-public partial class GridArrayDialogViewModel : ObservableValidator
+public partial class GridArrayDialogViewModel : ValidatedViewModelBase
 {
     private static readonly string[] FieldOrder =
     [
@@ -33,17 +33,13 @@ public partial class GridArrayDialogViewModel : ObservableValidator
     [ObservableProperty] public partial string RowsError { get; set; }
     [ObservableProperty] public partial string XGapError { get; set; }
     [ObservableProperty] public partial string YGapError { get; set; }
-    [ObservableProperty] public partial string ValidationSummary { get; set; }
 
     public int Columns { get; private set; } = 3;
     public int Rows { get; private set; } = 2;
     public double XGapMm { get; private set; } = 5.0;
     public double YGapMm { get; private set; } = 5.0;
 
-    public bool HasValidationErrors => HasErrors;
-
-    public string? FirstInvalidPropertyName =>
-        FieldOrder.FirstOrDefault(prop => GetErrors(prop).Any());
+    protected override IReadOnlyList<string> ValidationFieldOrder => FieldOrder;
 
     public GridArrayDialogViewModel()
     {
@@ -55,9 +51,6 @@ public partial class GridArrayDialogViewModel : ObservableValidator
         RowsError = string.Empty;
         XGapError = string.Empty;
         YGapError = string.Empty;
-        ValidationSummary = string.Empty;
-
-        ErrorsChanged += (_, _) => UpdateErrorProperties();
     }
 
     partial void OnColumnsTextChanged(string value) => RevalidateIfInvalid(value, nameof(ColumnsText));
@@ -78,10 +71,8 @@ public partial class GridArrayDialogViewModel : ObservableValidator
 
     public bool TrySubmit()
     {
-        ValidateAllProperties();
-        if (HasErrors)
+        if (!ValidateAll())
         {
-            UpdateErrorProperties();
             return false;
         }
 
@@ -101,14 +92,10 @@ public partial class GridArrayDialogViewModel : ObservableValidator
     }
 
     public static ValidationResult? ValidateColumns(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseInt(value, out int cols) && cols is >= 1 and <= 100
-            ? ValidationResult.Success
-            : new ValidationResult("Columns (X) must be an integer between 1 and 100.");
+        ValidationParsing.ValidateIntRange(value, 1, 100, "Columns (X)");
 
     public static ValidationResult? ValidateRows(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseInt(value, out int rows) && rows is >= 1 and <= 100
-            ? ValidationResult.Success
-            : new ValidationResult("Rows (Y) must be an integer between 1 and 100.");
+        ValidationParsing.ValidateIntRange(value, 1, 100, "Rows (Y)");
 
     public static ValidationResult? ValidateXGap(string? value, ValidationContext context) =>
         ValidationParsing.TryParseFiniteDouble(value, out _)
@@ -120,28 +107,11 @@ public partial class GridArrayDialogViewModel : ObservableValidator
             ? ValidationResult.Success
             : new ValidationResult("Y Gap (mm) must be a valid number.");
 
-    private void RevalidateIfInvalid(string value, string propertyName)
-    {
-        if (GetErrors(propertyName).Any())
-        {
-            ValidateProperty(value, propertyName);
-        }
-    }
-
-    private void UpdateErrorProperties()
+    protected override void UpdateFieldErrorProperties()
     {
         ColumnsError = GetFirstError(nameof(ColumnsText));
         RowsError = GetFirstError(nameof(RowsText));
         XGapError = GetFirstError(nameof(XGapText));
         YGapError = GetFirstError(nameof(YGapText));
-
-        var messages = new[] { ColumnsError, RowsError, XGapError, YGapError }
-            .Where(m => !string.IsNullOrEmpty(m));
-        ValidationSummary = string.Join(" ", messages);
-        OnPropertyChanged(nameof(HasValidationErrors));
-        OnPropertyChanged(nameof(FirstInvalidPropertyName));
     }
-
-    private string GetFirstError(string propertyName) =>
-        GetErrors(propertyName).FirstOrDefault()?.ErrorMessage ?? string.Empty;
 }
