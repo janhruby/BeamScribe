@@ -36,7 +36,7 @@ public sealed class ToolpathGenerator
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!shape.IsVisible) continue;
-            foreach (var leaf in shape.EnumerateLeafShapes())
+            foreach (var (leaf, worldTransform) in shape.EnumerateLeafShapesWithTransform())
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!leaf.IsVisible) continue;
@@ -45,7 +45,7 @@ public sealed class ToolpathGenerator
                     list = new List<Polyline2D>();
                     byLayer[leaf.LayerId] = list;
                 }
-                list.AddRange(leaf.GetWorldPolylines(tol));
+                list.AddRange(leaf.GetCachedWorldPolylines(worldTransform, tol));
             }
         }
 
