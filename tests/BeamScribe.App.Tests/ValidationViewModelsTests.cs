@@ -345,4 +345,97 @@ public class ValidationViewModelsTests
             Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    [Fact]
+    public void ValidationParsing_FallbackParsersAndRangeValidators_PreserveInvariantFormattingAndAllowZero()
+    {
+        Assert.Equal(12.5, ValidationParsing.ParseDoubleOrDefault("12,5", 99.0), 3);
+        Assert.Equal(99.0, ValidationParsing.ParseDoubleOrDefault("NaN", 99.0), 3);
+        Assert.Equal(99.0, ValidationParsing.ParseDoubleOrDefault("  ", 99.0), 3);
+
+        Assert.Equal(42, ValidationParsing.ParseIntOrDefault(" 42 ", 7));
+        Assert.Equal(7, ValidationParsing.ParseIntOrDefault("42.5", 7));
+        Assert.Equal(7, ValidationParsing.ParseIntOrDefault(null, 7));
+
+        Assert.Null(ValidationParsing.ValidateDoubleRange("0.1", 0.1, 20.0, "Frame Power (%)"));
+        var doubleWithUnitError = ValidationParsing.ValidateDoubleRange("0.001", 0.005, 10.0, "Curve Tolerance", "mm");
+        Assert.Equal("Curve Tolerance must be a number between 0.005 and 10 mm.", doubleWithUnitError?.ErrorMessage);
+
+        var doubleWithoutUnitError = ValidationParsing.ValidateDoubleRange("25", 0.1, 20.0, "Frame Power (%)");
+        Assert.Equal("Frame Power (%) must be a number between 0.1 and 20.", doubleWithoutUnitError?.ErrorMessage);
+
+        Assert.Null(ValidationParsing.ValidateIntRange("32", 32, 127, "RX Buffer Size", "bytes"));
+        var intError = ValidationParsing.ValidateIntRange("0", 32, 127, "RX Buffer Size", "bytes");
+        Assert.Equal("RX Buffer Size must be an integer between 32 and 127 bytes.", intError?.ErrorMessage);
+
+        Assert.Null(ValidationParsing.ValidateIntRange("0", 100, 5000, "Status Poll Interval", "ms", allowZero: true));
+        Assert.Null(ValidationParsing.ValidateIntRange("250", 100, 5000, "Status Poll Interval", "ms", allowZero: true));
+        var allowZeroError = ValidationParsing.ValidateIntRange("50", 100, 5000, "Status Poll Interval", "ms", allowZero: true);
+        Assert.Equal("Status Poll Interval must be 0 (disabled) or an integer between 100 and 5000 ms.", allowZeroError?.ErrorMessage);
+    }
+
+    [Fact]
+    public void MachineProfileAndPresetEditors_PreserveExactRangeErrorMessages()
+    {
+        var machineEditor = new MachineProfileEditorViewModel(new MachineProfile())
+        {
+            WorkAreaWidthText = "1",
+            MaxSValueText = "0",
+            FramePowerPercentText = "50",
+            FrameSpeedMmPerMinText = "10",
+            StatusPollIntervalMsText = "50",
+            CommandAckTimeoutSecondsText = "2"
+        };
+
+        Assert.False(machineEditor.ValidateAll());
+        Assert.Equal("Work Area Width must be a number between 10 and 10000 mm.", machineEditor.WorkAreaWidthError);
+        Assert.Equal("Max Spindle S ($30) must be an integer between 1 and 10000.", machineEditor.MaxSValueError);
+        Assert.Equal("Frame Power (%) must be a number between 0.1 and 20.", machineEditor.FramePowerError);
+        Assert.Equal("Frame Speed must be a number between 100 and 60000 mm/min.", machineEditor.FrameSpeedError);
+        Assert.Equal("Status Poll Interval must be 0 (disabled) or an integer between 100 and 5000 ms.", machineEditor.StatusPollIntervalError);
+        Assert.Equal("Command ACK Timeout must be 0 (disabled) or an integer between 5 and 600 s.", machineEditor.CommandAckTimeoutError);
+
+        var presetEditor = new CuttingPresetEditorViewModel(new CuttingPreset())
+        {
+            KerfOffsetMmText = "2000",
+            HatchAngleDegText = "400",
+            PassesText = "0",
+            PowerPercentText = "-1"
+        };
+
+        Assert.False(presetEditor.ValidateAll());
+        Assert.Equal("Kerf Offset must be a number between -1000 and 1000 mm.", presetEditor.KerfOffsetError);
+        Assert.Equal("Hatch Angle must be a number between -360 and 360 degrees.", presetEditor.HatchAngleError);
+        Assert.Equal("Passes must be an integer between 1 and 100.", presetEditor.PassesError);
+        Assert.Equal("Power (%) must be a number between 0 and 100.", presetEditor.PowerError);
+    }
+
+    [Fact]
+    public void TransformBar_CollectsMultipleErrorsInFieldOrder_AndDoesNotRevalidateDuringSync()
+    {
+        var (_, _, vm, _) = CreateTransformBarWithRectangle();
+        int validationSummaryChanges = 0;
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ValidatedViewModelBase.ValidationSummary))
+            {
+                validationSummaryChanges++;
+            }
+        };
+
+        vm.NumX = "bad-x";
+        vm.NumW = "0";
+        vm.ApplyPositionOrSize(widthEdited: true, heightEdited: false);
+
+        Assert.True(vm.HasValidationErrors);
+        Assert.Equal(
+            "X must be a valid number (mm). W must be a number of at least 0.1 mm.",
+            vm.ValidationSummary);
+
+        int changesBeforeSync = validationSummaryChanges;
+        vm.SyncFromSelection();
+        Assert.False(vm.HasValidationErrors);
+        Assert.Equal(string.Empty, vm.ValidationSummary);
+        Assert.True(validationSummaryChanges >= changesBeforeSync);
+    }
 }

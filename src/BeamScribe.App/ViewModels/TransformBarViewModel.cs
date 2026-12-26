@@ -7,7 +7,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace BeamScribe.App.ViewModels;
 
-public partial class TransformBarViewModel : ObservableValidator
+public partial class TransformBarViewModel : ValidatedViewModelBase
 {
     private static readonly string[] FieldOrder =
     [
@@ -55,9 +55,10 @@ public partial class TransformBarViewModel : ObservableValidator
     public partial string NumCornerRadius { get; set; }
 
     [ObservableProperty] public partial string SelectionStatusText { get; set; }
-    [ObservableProperty] public partial string ValidationSummary { get; set; }
 
-    public bool HasValidationErrors => HasErrors;
+    protected override IReadOnlyList<string> ValidationFieldOrder => FieldOrder;
+
+    protected override bool SuppressRevalidation => _suppressSync;
 
     public event EventHandler<string>? ValidationAnnouncementRequested;
 
@@ -83,9 +84,6 @@ public partial class TransformBarViewModel : ObservableValidator
         NumRot = "0.0";
         NumCornerRadius = "0.00";
         SelectionStatusText = "No selection";
-        ValidationSummary = string.Empty;
-
-        ErrorsChanged += (_, _) => UpdateValidationSummary();
     }
 
     partial void OnTransformAnchorChanged(AnchorPoint value) => SyncFromSelection();
@@ -310,17 +308,27 @@ public partial class TransformBarViewModel : ObservableValidator
             ? ValidationResult.Success
             : new ValidationResult("R (corner radius) must be a number of at least 0 mm.");
 
-    private void RevalidateIfInvalid(string value, string propertyName)
+    protected override string BuildValidationSummary()
     {
-        if (_suppressSync) return;
-        if (HasPropertyError(propertyName))
+        var messages = new List<string>();
+        foreach (string field in ValidationFieldOrder)
         {
-            ValidateProperty(value, propertyName);
+            foreach (var error in GetErrors(field))
+            {
+                if (!string.IsNullOrWhiteSpace(error.ErrorMessage))
+                {
+                    messages.Add(error.ErrorMessage);
+                }
+            }
         }
+
+        return string.Join(" ", messages);
     }
 
-    private bool HasPropertyError(string propertyName) =>
-        GetErrors(propertyName).Any();
+    protected override void NotifyValidationPropertiesChanged()
+    {
+        OnPropertyChanged(nameof(HasValidationErrors));
+    }
 
     private void RestoreFieldToDefault(string propertyName)
     {
@@ -333,24 +341,6 @@ public partial class TransformBarViewModel : ObservableValidator
             case nameof(NumRot): NumRot = "0.0"; break;
             case nameof(NumCornerRadius): NumCornerRadius = "0.00"; break;
         }
-    }
-
-    private void UpdateValidationSummary()
-    {
-        var messages = new List<string>();
-        foreach (string field in FieldOrder)
-        {
-            foreach (var error in GetErrors(field))
-            {
-                if (!string.IsNullOrWhiteSpace(error.ErrorMessage))
-                {
-                    messages.Add(error.ErrorMessage);
-                }
-            }
-        }
-
-        ValidationSummary = string.Join(" ", messages);
-        OnPropertyChanged(nameof(HasValidationErrors));
     }
 
     private void AnnounceErrors()

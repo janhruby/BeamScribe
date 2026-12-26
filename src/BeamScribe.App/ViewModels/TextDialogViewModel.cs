@@ -4,7 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace BeamScribe.App.ViewModels;
 
-public partial class TextDialogViewModel : ObservableValidator
+public partial class TextDialogViewModel : ValidatedViewModelBase
 {
     private static readonly string[] FieldOrder =
     [
@@ -27,15 +27,11 @@ public partial class TextDialogViewModel : ObservableValidator
 
     [ObservableProperty] public partial string TextError { get; set; }
     [ObservableProperty] public partial string FontSizeError { get; set; }
-    [ObservableProperty] public partial string ValidationSummary { get; set; }
 
     public string ResultText { get; private set; } = "BeamScribe";
     public double ResultFontSizeMm { get; private set; } = 20;
 
-    public bool HasValidationErrors => HasErrors;
-
-    public string? FirstInvalidPropertyName =>
-        FieldOrder.FirstOrDefault(prop => GetErrors(prop).Any());
+    protected override IReadOnlyList<string> ValidationFieldOrder => FieldOrder;
 
     public TextDialogViewModel()
     {
@@ -44,9 +40,6 @@ public partial class TextDialogViewModel : ObservableValidator
         FontSizeText = "20";
         TextError = string.Empty;
         FontSizeError = string.Empty;
-        ValidationSummary = string.Empty;
-
-        ErrorsChanged += (_, _) => UpdateErrorProperties();
     }
 
     partial void OnTextChanged(string value) => RevalidateIfInvalid(value, nameof(Text));
@@ -63,10 +56,8 @@ public partial class TextDialogViewModel : ObservableValidator
 
     public bool TrySubmit()
     {
-        ValidateAllProperties();
-        if (HasErrors)
+        if (!ValidateAll())
         {
-            UpdateErrorProperties();
             return false;
         }
 
@@ -107,26 +98,9 @@ public partial class TextDialogViewModel : ObservableValidator
             ? ValidationResult.Success
             : new ValidationResult($"Height (mm) must be a number between {ToolpathLimits.MinFontSizeMm:0.##} and {ToolpathLimits.DefaultMaxFontSizeMm:N0} mm.");
 
-    private void RevalidateIfInvalid(string value, string propertyName)
-    {
-        if (GetErrors(propertyName).Any())
-        {
-            ValidateProperty(value, propertyName);
-        }
-    }
-
-    private void UpdateErrorProperties()
+    protected override void UpdateFieldErrorProperties()
     {
         TextError = GetFirstError(nameof(Text));
         FontSizeError = GetFirstError(nameof(FontSizeText));
-
-        var messages = new[] { TextError, FontSizeError }
-            .Where(m => !string.IsNullOrEmpty(m));
-        ValidationSummary = string.Join(" ", messages);
-        OnPropertyChanged(nameof(HasValidationErrors));
-        OnPropertyChanged(nameof(FirstInvalidPropertyName));
     }
-
-    private string GetFirstError(string propertyName) =>
-        GetErrors(propertyName).FirstOrDefault()?.ErrorMessage ?? string.Empty;
 }

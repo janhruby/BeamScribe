@@ -12,7 +12,7 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace BeamScribe.App.ViewModels;
 
-public partial class CuttingPresetEditorViewModel : ObservableValidator
+public partial class CuttingPresetEditorViewModel : ValidatedViewModelBase
 {
     private static readonly string[] FieldOrder =
     [
@@ -92,12 +92,8 @@ public partial class CuttingPresetEditorViewModel : ObservableValidator
     [ObservableProperty] public partial string KerfOffsetError { get; set; }
     [ObservableProperty] public partial string DashLengthError { get; set; }
     [ObservableProperty] public partial string DashGapError { get; set; }
-    [ObservableProperty] public partial string ValidationSummary { get; set; }
 
-    public bool HasValidationErrors => HasErrors;
-
-    public string? FirstInvalidPropertyName =>
-        FieldOrder.FirstOrDefault(prop => GetErrors(prop).Any());
+    protected override IReadOnlyList<string> ValidationFieldOrder => FieldOrder;
 
     public CuttingPresetEditorViewModel(CuttingPreset model)
     {
@@ -129,9 +125,6 @@ public partial class CuttingPresetEditorViewModel : ObservableValidator
         KerfOffsetError = string.Empty;
         DashLengthError = string.Empty;
         DashGapError = string.Empty;
-        ValidationSummary = string.Empty;
-
-        ErrorsChanged += (_, _) => UpdateErrorProperties();
     }
 
     partial void OnNameChanged(string value) => RevalidateIfInvalid(value, nameof(Name));
@@ -164,13 +157,6 @@ public partial class CuttingPresetEditorViewModel : ObservableValidator
         }
     }
 
-    public bool ValidateAll()
-    {
-        ValidateAllProperties();
-        UpdateErrorProperties();
-        return !HasErrors;
-    }
-
     public bool ApplyToModel()
     {
         if (!ValidateAll())
@@ -180,17 +166,17 @@ public partial class CuttingPresetEditorViewModel : ObservableValidator
 
         Model.Name = Name.Trim();
         Model.Material = Material ?? string.Empty;
-        Model.ThicknessMm = ParseDoubleOrDefault(ThicknessMmText, Model.ThicknessMm);
+        Model.ThicknessMm = ValidationParsing.ParseDoubleOrDefault(ThicknessMmText, Model.ThicknessMm);
         Model.Mode = Mode;
-        Model.SpeedMmPerMin = ParseDoubleOrDefault(SpeedMmPerMinText, Model.SpeedMmPerMin);
-        Model.PowerPercent = ParseDoubleOrDefault(PowerPercentText, Model.PowerPercent);
-        Model.Passes = ParseIntOrDefault(PassesText, Model.Passes);
-        Model.HatchIntervalMm = ParseDoubleOrDefault(HatchIntervalMmText, Model.HatchIntervalMm);
-        Model.HatchAngleDeg = ParseDoubleOrDefault(HatchAngleDegText, Model.HatchAngleDeg);
-        Model.OverscanMm = ParseDoubleOrDefault(OverscanMmText, Model.OverscanMm);
-        Model.KerfOffsetMm = ParseDoubleOrDefault(KerfOffsetMmText, Model.KerfOffsetMm);
-        Model.DashLengthMm = ParseDoubleOrDefault(DashLengthMmText, Model.DashLengthMm);
-        Model.DashGapMm = ParseDoubleOrDefault(DashGapMmText, Model.DashGapMm);
+        Model.SpeedMmPerMin = ValidationParsing.ParseDoubleOrDefault(SpeedMmPerMinText, Model.SpeedMmPerMin);
+        Model.PowerPercent = ValidationParsing.ParseDoubleOrDefault(PowerPercentText, Model.PowerPercent);
+        Model.Passes = ValidationParsing.ParseIntOrDefault(PassesText, Model.Passes);
+        Model.HatchIntervalMm = ValidationParsing.ParseDoubleOrDefault(HatchIntervalMmText, Model.HatchIntervalMm);
+        Model.HatchAngleDeg = ValidationParsing.ParseDoubleOrDefault(HatchAngleDegText, Model.HatchAngleDeg);
+        Model.OverscanMm = ValidationParsing.ParseDoubleOrDefault(OverscanMmText, Model.OverscanMm);
+        Model.KerfOffsetMm = ValidationParsing.ParseDoubleOrDefault(KerfOffsetMmText, Model.KerfOffsetMm);
+        Model.DashLengthMm = ValidationParsing.ParseDoubleOrDefault(DashLengthMmText, Model.DashLengthMm);
+        Model.DashGapMm = ValidationParsing.ParseDoubleOrDefault(DashGapMmText, Model.DashGapMm);
         Model.Notes = Notes ?? string.Empty;
         return true;
     }
@@ -201,68 +187,36 @@ public partial class CuttingPresetEditorViewModel : ObservableValidator
             : new ValidationResult("Preset Name is required.");
 
     public static ValidationResult? ValidateThicknessMm(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double v) &&
-        v is >= ToolpathLimits.MinThicknessMm and <= ToolpathLimits.MaxThicknessMm
-            ? ValidationResult.Success
-            : new ValidationResult($"Thickness must be a number between {ToolpathLimits.MinThicknessMm.ToString(CultureInfo.InvariantCulture)} and {ToolpathLimits.MaxThicknessMm.ToString(CultureInfo.InvariantCulture)} mm.");
+        ValidationParsing.ValidateDoubleRange(value, ToolpathLimits.MinThicknessMm, ToolpathLimits.MaxThicknessMm, "Thickness", "mm");
 
     public static ValidationResult? ValidateSpeedMmPerMin(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double v) &&
-        v is >= ToolpathLimits.MinSpeedMmPerMin and <= ToolpathLimits.DefaultMaxSpeedMmPerMin
-            ? ValidationResult.Success
-            : new ValidationResult($"Speed must be a number between {ToolpathLimits.MinSpeedMmPerMin.ToString(CultureInfo.InvariantCulture)} and {ToolpathLimits.DefaultMaxSpeedMmPerMin.ToString(CultureInfo.InvariantCulture)} mm/min.");
+        ValidationParsing.ValidateDoubleRange(value, ToolpathLimits.MinSpeedMmPerMin, ToolpathLimits.DefaultMaxSpeedMmPerMin, "Speed", "mm/min");
 
     public static ValidationResult? ValidatePowerPercent(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double v) &&
-        v is >= ToolpathLimits.MinPowerPercent and <= ToolpathLimits.MaxPowerPercent
-            ? ValidationResult.Success
-            : new ValidationResult($"Power (%) must be a number between {ToolpathLimits.MinPowerPercent.ToString(CultureInfo.InvariantCulture)} and {ToolpathLimits.MaxPowerPercent.ToString(CultureInfo.InvariantCulture)}.");
+        ValidationParsing.ValidateDoubleRange(value, ToolpathLimits.MinPowerPercent, ToolpathLimits.MaxPowerPercent, "Power (%)");
 
     public static ValidationResult? ValidatePasses(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseInt(value, out int v) && v is >= ToolpathLimits.MinPasses and <= ToolpathLimits.DefaultMaxPasses
-            ? ValidationResult.Success
-            : new ValidationResult($"Passes must be an integer between {ToolpathLimits.MinPasses} and {ToolpathLimits.DefaultMaxPasses}.");
+        ValidationParsing.ValidateIntRange(value, ToolpathLimits.MinPasses, ToolpathLimits.DefaultMaxPasses, "Passes");
 
     public static ValidationResult? ValidateHatchIntervalMm(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double v) && v is >= ToolpathLimits.MinHatchIntervalMm and <= ToolpathLimits.DefaultMaxHatchIntervalMm
-            ? ValidationResult.Success
-            : new ValidationResult($"Hatch Interval must be a number between {ToolpathLimits.MinHatchIntervalMm.ToString(CultureInfo.InvariantCulture)} and {ToolpathLimits.DefaultMaxHatchIntervalMm.ToString(CultureInfo.InvariantCulture)} mm.");
+        ValidationParsing.ValidateDoubleRange(value, ToolpathLimits.MinHatchIntervalMm, ToolpathLimits.DefaultMaxHatchIntervalMm, "Hatch Interval", "mm");
 
     public static ValidationResult? ValidateHatchAngleDeg(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double v) &&
-        v is >= ToolpathLimits.MinHatchAngleDeg and <= ToolpathLimits.MaxHatchAngleDeg
-            ? ValidationResult.Success
-            : new ValidationResult($"Hatch Angle must be a number between {ToolpathLimits.MinHatchAngleDeg.ToString(CultureInfo.InvariantCulture)} and {ToolpathLimits.MaxHatchAngleDeg.ToString(CultureInfo.InvariantCulture)} degrees.");
+        ValidationParsing.ValidateDoubleRange(value, ToolpathLimits.MinHatchAngleDeg, ToolpathLimits.MaxHatchAngleDeg, "Hatch Angle", "degrees");
 
     public static ValidationResult? ValidateOverscanMm(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double v) && v is >= ToolpathLimits.MinOverscanMm and <= ToolpathLimits.DefaultMaxOverscanMm
-            ? ValidationResult.Success
-            : new ValidationResult($"Overscan must be a number between {ToolpathLimits.MinOverscanMm.ToString(CultureInfo.InvariantCulture)} and {ToolpathLimits.DefaultMaxOverscanMm.ToString(CultureInfo.InvariantCulture)} mm.");
+        ValidationParsing.ValidateDoubleRange(value, ToolpathLimits.MinOverscanMm, ToolpathLimits.DefaultMaxOverscanMm, "Overscan", "mm");
 
     public static ValidationResult? ValidateKerfOffsetMm(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double v) && v is >= -ToolpathLimits.DefaultMaxKerfOffsetMm and <= ToolpathLimits.DefaultMaxKerfOffsetMm
-            ? ValidationResult.Success
-            : new ValidationResult($"Kerf Offset must be a number between -{ToolpathLimits.DefaultMaxKerfOffsetMm.ToString(CultureInfo.InvariantCulture)} and {ToolpathLimits.DefaultMaxKerfOffsetMm.ToString(CultureInfo.InvariantCulture)} mm.");
+        ValidationParsing.ValidateDoubleRange(value, -ToolpathLimits.DefaultMaxKerfOffsetMm, ToolpathLimits.DefaultMaxKerfOffsetMm, "Kerf Offset", "mm");
 
     public static ValidationResult? ValidateDashLengthMm(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double v) && v is >= ToolpathLimits.MinDashLengthMm and <= ToolpathLimits.DefaultMaxDashLengthMm
-            ? ValidationResult.Success
-            : new ValidationResult($"Dash Length must be a number between {ToolpathLimits.MinDashLengthMm.ToString(CultureInfo.InvariantCulture)} and {ToolpathLimits.DefaultMaxDashLengthMm.ToString(CultureInfo.InvariantCulture)} mm.");
+        ValidationParsing.ValidateDoubleRange(value, ToolpathLimits.MinDashLengthMm, ToolpathLimits.DefaultMaxDashLengthMm, "Dash Length", "mm");
 
     public static ValidationResult? ValidateDashGapMm(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double v) && v is >= ToolpathLimits.MinDashGapMm and <= ToolpathLimits.DefaultMaxDashGapMm
-            ? ValidationResult.Success
-            : new ValidationResult($"Dash Gap must be a number between {ToolpathLimits.MinDashGapMm.ToString(CultureInfo.InvariantCulture)} and {ToolpathLimits.DefaultMaxDashGapMm.ToString(CultureInfo.InvariantCulture)} mm.");
+        ValidationParsing.ValidateDoubleRange(value, ToolpathLimits.MinDashGapMm, ToolpathLimits.DefaultMaxDashGapMm, "Dash Gap", "mm");
 
-    private void RevalidateIfInvalid(string value, string propertyName)
-    {
-        if (GetErrors(propertyName).Any())
-        {
-            ValidateProperty(value, propertyName);
-        }
-    }
-
-    private void UpdateErrorProperties()
+    protected override void UpdateFieldErrorProperties()
     {
         NameError = GetFirstError(nameof(Name));
         ThicknessError = GetFirstError(nameof(ThicknessMmText));
@@ -275,35 +229,7 @@ public partial class CuttingPresetEditorViewModel : ObservableValidator
         KerfOffsetError = GetFirstError(nameof(KerfOffsetMmText));
         DashLengthError = GetFirstError(nameof(DashLengthMmText));
         DashGapError = GetFirstError(nameof(DashGapMmText));
-
-        var messages = new[]
-        {
-            NameError,
-            ThicknessError,
-            SpeedError,
-            PowerError,
-            PassesError,
-            HatchIntervalError,
-            HatchAngleError,
-            OverscanError,
-            KerfOffsetError,
-            DashLengthError,
-            DashGapError
-        }.Where(m => !string.IsNullOrEmpty(m));
-
-        ValidationSummary = string.Join(" ", messages);
-        OnPropertyChanged(nameof(HasValidationErrors));
-        OnPropertyChanged(nameof(FirstInvalidPropertyName));
     }
-
-    private string GetFirstError(string propertyName) =>
-        GetErrors(propertyName).FirstOrDefault()?.ErrorMessage ?? string.Empty;
-
-    private static double ParseDoubleOrDefault(string raw, double fallback) =>
-        ValidationParsing.TryParseFiniteDouble(raw, out double v) ? v : fallback;
-
-    private static int ParseIntOrDefault(string raw, int fallback) =>
-        ValidationParsing.TryParseInt(raw, out int v) ? v : fallback;
 }
 
 public partial class PresetsViewModel : ObservableObject

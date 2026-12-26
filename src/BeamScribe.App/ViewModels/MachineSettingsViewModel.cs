@@ -11,7 +11,7 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace BeamScribe.App.ViewModels;
 
-public partial class MachineProfileEditorViewModel : ObservableValidator
+public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
 {
     private static readonly string[] FieldOrder =
     [
@@ -102,12 +102,8 @@ public partial class MachineProfileEditorViewModel : ObservableValidator
     [ObservableProperty] public partial string RxBufferSizeError { get; set; }
     [ObservableProperty] public partial string StatusPollIntervalError { get; set; }
     [ObservableProperty] public partial string CommandAckTimeoutError { get; set; }
-    [ObservableProperty] public partial string ValidationSummary { get; set; }
 
-    public bool HasValidationErrors => HasErrors;
-
-    public string? FirstInvalidPropertyName =>
-        FieldOrder.FirstOrDefault(prop => GetErrors(prop).Any());
+    protected override IReadOnlyList<string> ValidationFieldOrder => FieldOrder;
 
     public MachineProfileEditorViewModel(MachineProfile model)
     {
@@ -149,9 +145,6 @@ public partial class MachineProfileEditorViewModel : ObservableValidator
         RxBufferSizeError = string.Empty;
         StatusPollIntervalError = string.Empty;
         CommandAckTimeoutError = string.Empty;
-        ValidationSummary = string.Empty;
-
-        ErrorsChanged += (_, _) => UpdateErrorProperties();
     }
 
     partial void OnNameChanged(string value) => RevalidateIfInvalid(value, nameof(Name));
@@ -184,13 +177,6 @@ public partial class MachineProfileEditorViewModel : ObservableValidator
         }
     }
 
-    public bool ValidateAll()
-    {
-        ValidateAllProperties();
-        UpdateErrorProperties();
-        return !HasErrors;
-    }
-
     public bool ApplyToModel()
     {
         if (!ValidateAll())
@@ -199,24 +185,24 @@ public partial class MachineProfileEditorViewModel : ObservableValidator
         }
 
         Model.Name = Name.Trim();
-        Model.WorkAreaWidthMm = ParseDoubleOrDefault(WorkAreaWidthText, Model.WorkAreaWidthMm);
-        Model.WorkAreaHeightMm = ParseDoubleOrDefault(WorkAreaHeightText, Model.WorkAreaHeightMm);
+        Model.WorkAreaWidthMm = ValidationParsing.ParseDoubleOrDefault(WorkAreaWidthText, Model.WorkAreaWidthMm);
+        Model.WorkAreaHeightMm = ValidationParsing.ParseDoubleOrDefault(WorkAreaHeightText, Model.WorkAreaHeightMm);
         Model.BaudRate = BaudRate;
-        Model.MaxSValue = ParseIntOrDefault(MaxSValueText, Model.MaxSValue);
+        Model.MaxSValue = ValidationParsing.ParseIntOrDefault(MaxSValueText, Model.MaxSValue);
         Model.LaserCommandMode = LaserCommandMode;
         Model.DefaultOriginMode = DefaultOriginMode;
         Model.HasHoming = HasHoming;
         Model.HomeBeforeStart = HomeBeforeStart;
         Model.ReturnToOriginOnFinish = ReturnToOriginOnFinish;
-        Model.FramePowerPercent = ParseDoubleOrDefault(FramePowerPercentText, Model.FramePowerPercent);
-        Model.FrameSpeedMmPerMin = ParseDoubleOrDefault(FrameSpeedMmPerMinText, Model.FrameSpeedMmPerMin);
-        Model.FirePowerPercent = ParseDoubleOrDefault(FirePowerPercentText, Model.FirePowerPercent);
-        Model.CurveToleranceMm = ParseDoubleOrDefault(CurveToleranceMmText, Model.CurveToleranceMm);
+        Model.FramePowerPercent = ValidationParsing.ParseDoubleOrDefault(FramePowerPercentText, Model.FramePowerPercent);
+        Model.FrameSpeedMmPerMin = ValidationParsing.ParseDoubleOrDefault(FrameSpeedMmPerMinText, Model.FrameSpeedMmPerMin);
+        Model.FirePowerPercent = ValidationParsing.ParseDoubleOrDefault(FirePowerPercentText, Model.FirePowerPercent);
+        Model.CurveToleranceMm = ValidationParsing.ParseDoubleOrDefault(CurveToleranceMmText, Model.CurveToleranceMm);
         Model.AutoConnectOnStartup = AutoConnectOnStartup;
         Model.StreamingMode = StreamingMode;
-        Model.RxBufferSizeBytes = ParseIntOrDefault(RxBufferSizeBytesText, Model.RxBufferSizeBytes);
-        Model.StatusPollIntervalMs = ParseIntOrDefault(StatusPollIntervalMsText, Model.StatusPollIntervalMs);
-        Model.CommandAckTimeoutSeconds = ParseIntOrDefault(CommandAckTimeoutSecondsText, Model.CommandAckTimeoutSeconds);
+        Model.RxBufferSizeBytes = ValidationParsing.ParseIntOrDefault(RxBufferSizeBytesText, Model.RxBufferSizeBytes);
+        Model.StatusPollIntervalMs = ValidationParsing.ParseIntOrDefault(StatusPollIntervalMsText, Model.StatusPollIntervalMs);
+        Model.CommandAckTimeoutSeconds = ValidationParsing.ParseIntOrDefault(CommandAckTimeoutSecondsText, Model.CommandAckTimeoutSeconds);
         Model.PollStatusDuringJob = PollStatusDuringJob;
         Model.DtrEnable = DtrEnable;
         Model.RtsEnable = RtsEnable;
@@ -231,74 +217,36 @@ public partial class MachineProfileEditorViewModel : ObservableValidator
             : new ValidationResult("Profile Name is required.");
 
     public static ValidationResult? ValidateWorkAreaWidth(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double v) &&
-        v is >= MachineProfileLimits.MinWorkAreaMm and <= MachineProfileLimits.MaxWorkAreaMm
-            ? ValidationResult.Success
-            : new ValidationResult($"Work Area Width must be a number between {MachineProfileLimits.MinWorkAreaMm.ToString(CultureInfo.InvariantCulture)} and {MachineProfileLimits.MaxWorkAreaMm.ToString(CultureInfo.InvariantCulture)} mm.");
+        ValidationParsing.ValidateDoubleRange(value, MachineProfileLimits.MinWorkAreaMm, MachineProfileLimits.MaxWorkAreaMm, "Work Area Width", "mm");
 
     public static ValidationResult? ValidateWorkAreaHeight(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double v) &&
-        v is >= MachineProfileLimits.MinWorkAreaMm and <= MachineProfileLimits.MaxWorkAreaMm
-            ? ValidationResult.Success
-            : new ValidationResult($"Work Area Height must be a number between {MachineProfileLimits.MinWorkAreaMm.ToString(CultureInfo.InvariantCulture)} and {MachineProfileLimits.MaxWorkAreaMm.ToString(CultureInfo.InvariantCulture)} mm.");
+        ValidationParsing.ValidateDoubleRange(value, MachineProfileLimits.MinWorkAreaMm, MachineProfileLimits.MaxWorkAreaMm, "Work Area Height", "mm");
 
     public static ValidationResult? ValidateMaxSValue(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseInt(value, out int v) &&
-        v is >= MachineProfileLimits.MinMaxSValue and <= MachineProfileLimits.MaxMaxSValue
-            ? ValidationResult.Success
-            : new ValidationResult($"Max Spindle S ($30) must be an integer between {MachineProfileLimits.MinMaxSValue} and {MachineProfileLimits.MaxMaxSValue}.");
+        ValidationParsing.ValidateIntRange(value, MachineProfileLimits.MinMaxSValue, MachineProfileLimits.MaxMaxSValue, "Max Spindle S ($30)");
 
     public static ValidationResult? ValidateFramePowerPercent(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double v) &&
-        v is >= MachineProfileLimits.MinSafetyPowerPercent and <= MachineProfileLimits.MaxSafetyPowerPercent
-            ? ValidationResult.Success
-            : new ValidationResult($"Frame Power (%) must be a number between {MachineProfileLimits.MinSafetyPowerPercent.ToString(CultureInfo.InvariantCulture)} and {MachineProfileLimits.MaxSafetyPowerPercent.ToString(CultureInfo.InvariantCulture)}.");
+        ValidationParsing.ValidateDoubleRange(value, MachineProfileLimits.MinSafetyPowerPercent, MachineProfileLimits.MaxSafetyPowerPercent, "Frame Power (%)");
 
     public static ValidationResult? ValidateFrameSpeedMmPerMin(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double v) &&
-        v is >= MachineProfileLimits.MinFrameSpeedMmPerMin and <= MachineProfileLimits.MaxFrameSpeedMmPerMin
-            ? ValidationResult.Success
-            : new ValidationResult($"Frame Speed must be a number between {MachineProfileLimits.MinFrameSpeedMmPerMin.ToString(CultureInfo.InvariantCulture)} and {MachineProfileLimits.MaxFrameSpeedMmPerMin.ToString(CultureInfo.InvariantCulture)} mm/min.");
+        ValidationParsing.ValidateDoubleRange(value, MachineProfileLimits.MinFrameSpeedMmPerMin, MachineProfileLimits.MaxFrameSpeedMmPerMin, "Frame Speed", "mm/min");
 
     public static ValidationResult? ValidateFirePowerPercent(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double v) &&
-        v is >= MachineProfileLimits.MinSafetyPowerPercent and <= MachineProfileLimits.MaxSafetyPowerPercent
-            ? ValidationResult.Success
-            : new ValidationResult($"Fire Focus Power (%) must be a number between {MachineProfileLimits.MinSafetyPowerPercent.ToString(CultureInfo.InvariantCulture)} and {MachineProfileLimits.MaxSafetyPowerPercent.ToString(CultureInfo.InvariantCulture)}.");
+        ValidationParsing.ValidateDoubleRange(value, MachineProfileLimits.MinSafetyPowerPercent, MachineProfileLimits.MaxSafetyPowerPercent, "Fire Focus Power (%)");
 
     public static ValidationResult? ValidateCurveToleranceMm(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double v) &&
-        v is >= MachineProfileLimits.MinCurveToleranceMm and <= MachineProfileLimits.MaxCurveToleranceMm
-            ? ValidationResult.Success
-            : new ValidationResult($"Curve Tolerance must be a number between {MachineProfileLimits.MinCurveToleranceMm.ToString(CultureInfo.InvariantCulture)} and {MachineProfileLimits.MaxCurveToleranceMm.ToString(CultureInfo.InvariantCulture)} mm.");
+        ValidationParsing.ValidateDoubleRange(value, MachineProfileLimits.MinCurveToleranceMm, MachineProfileLimits.MaxCurveToleranceMm, "Curve Tolerance", "mm");
 
     public static ValidationResult? ValidateRxBufferSizeBytes(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseInt(value, out int v) &&
-        v is >= MachineProfileLimits.MinRxBufferSizeBytes and <= MachineProfileLimits.MaxRxBufferSizeBytes
-            ? ValidationResult.Success
-            : new ValidationResult($"RX Buffer Size must be an integer between {MachineProfileLimits.MinRxBufferSizeBytes} and {MachineProfileLimits.MaxRxBufferSizeBytes} bytes.");
+        ValidationParsing.ValidateIntRange(value, MachineProfileLimits.MinRxBufferSizeBytes, MachineProfileLimits.MaxRxBufferSizeBytes, "RX Buffer Size", "bytes");
 
     public static ValidationResult? ValidateStatusPollIntervalMs(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseInt(value, out int v) &&
-        (v == 0 || v is >= MachineProfileLimits.MinStatusPollIntervalMs and <= MachineProfileLimits.MaxStatusPollIntervalMs)
-            ? ValidationResult.Success
-            : new ValidationResult($"Status Poll Interval must be 0 (disabled) or an integer between {MachineProfileLimits.MinStatusPollIntervalMs} and {MachineProfileLimits.MaxStatusPollIntervalMs} ms.");
+        ValidationParsing.ValidateIntRange(value, MachineProfileLimits.MinStatusPollIntervalMs, MachineProfileLimits.MaxStatusPollIntervalMs, "Status Poll Interval", "ms", allowZero: true);
 
     public static ValidationResult? ValidateCommandAckTimeoutSeconds(string? value, ValidationContext _) =>
-        ValidationParsing.TryParseInt(value, out int v) &&
-        (v == 0 || v is >= MachineProfileLimits.MinCommandAckTimeoutSeconds and <= MachineProfileLimits.MaxCommandAckTimeoutSeconds)
-            ? ValidationResult.Success
-            : new ValidationResult($"Command ACK Timeout must be 0 (disabled) or an integer between {MachineProfileLimits.MinCommandAckTimeoutSeconds} and {MachineProfileLimits.MaxCommandAckTimeoutSeconds} s.");
+        ValidationParsing.ValidateIntRange(value, MachineProfileLimits.MinCommandAckTimeoutSeconds, MachineProfileLimits.MaxCommandAckTimeoutSeconds, "Command ACK Timeout", "s", allowZero: true);
 
-    private void RevalidateIfInvalid(string value, string propertyName)
-    {
-        if (GetErrors(propertyName).Any())
-        {
-            ValidateProperty(value, propertyName);
-        }
-    }
-
-    private void UpdateErrorProperties()
+    protected override void UpdateFieldErrorProperties()
     {
         NameError = GetFirstError(nameof(Name));
         WorkAreaWidthError = GetFirstError(nameof(WorkAreaWidthText));
@@ -311,35 +259,7 @@ public partial class MachineProfileEditorViewModel : ObservableValidator
         RxBufferSizeError = GetFirstError(nameof(RxBufferSizeBytesText));
         StatusPollIntervalError = GetFirstError(nameof(StatusPollIntervalMsText));
         CommandAckTimeoutError = GetFirstError(nameof(CommandAckTimeoutSecondsText));
-
-        var messages = new[]
-        {
-            NameError,
-            WorkAreaWidthError,
-            WorkAreaHeightError,
-            MaxSValueError,
-            FramePowerError,
-            FrameSpeedError,
-            FirePowerError,
-            CurveToleranceError,
-            RxBufferSizeError,
-            StatusPollIntervalError,
-            CommandAckTimeoutError
-        }.Where(m => !string.IsNullOrEmpty(m));
-
-        ValidationSummary = string.Join(" ", messages);
-        OnPropertyChanged(nameof(HasValidationErrors));
-        OnPropertyChanged(nameof(FirstInvalidPropertyName));
     }
-
-    private string GetFirstError(string propertyName) =>
-        GetErrors(propertyName).FirstOrDefault()?.ErrorMessage ?? string.Empty;
-
-    private static double ParseDoubleOrDefault(string raw, double fallback) =>
-        ValidationParsing.TryParseFiniteDouble(raw, out double v) ? v : fallback;
-
-    private static int ParseIntOrDefault(string raw, int fallback) =>
-        ValidationParsing.TryParseInt(raw, out int v) ? v : fallback;
 }
 
 public partial class MachineSettingsViewModel : ObservableObject
