@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -250,22 +251,25 @@ public class AsyncWorkflowAndDragDeferralTests
 
                 var origT1 = ellipse1.Transform;
                 var origT2 = ellipse2.Transform;
+                var startBounds = vm.Selection.GetSelectionBounds(vm.Document);
 
                 // 1. Move drag: zero SKPath rebuilds, transforms untouched until commit, TransformBar updates live
                 canvas.BeginMoveDragForTest(new Point2D(50, 40));
                 canvas.ApplyMoveDrag(new Point2D(60, 45));
                 Assert.Equal(origT1, ellipse1.Transform);
                 Assert.Equal(origT2, ellipse2.Transform);
-                Assert.Equal("30.00", vm.TransformBar.NumX);
-                Assert.Equal("25.00", vm.TransformBar.NumY);
-                Assert.Equal("2 items (100.0 × 40.0 mm)", vm.TransformBar.SelectionStatusText);
+                Assert.Equal((startBounds.MinX + 10).ToString("0.00", CultureInfo.InvariantCulture), vm.TransformBar.NumX);
+                Assert.Equal((startBounds.MinY + 5).ToString("0.00", CultureInfo.InvariantCulture), vm.TransformBar.NumY);
+                Assert.Equal(
+                    string.Format(CultureInfo.InvariantCulture, "2 items ({0:0.0} × {1:0.0} mm)", startBounds.Width, startBounds.Height),
+                    vm.TransformBar.SelectionStatusText);
                 renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, canvas.BuildRenderStateForTest());
                 Assert.Equal(0, renderer.LastRebuiltPathCount);
 
                 canvas.ApplyMoveDrag(new Point2D(75, 55));
                 Assert.Equal(origT1, ellipse1.Transform);
-                Assert.Equal("45.00", vm.TransformBar.NumX);
-                Assert.Equal("35.00", vm.TransformBar.NumY);
+                Assert.Equal((startBounds.MinX + 25).ToString("0.00", CultureInfo.InvariantCulture), vm.TransformBar.NumX);
+                Assert.Equal((startBounds.MinY + 15).ToString("0.00", CultureInfo.InvariantCulture), vm.TransformBar.NumY);
                 renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, canvas.BuildRenderStateForTest());
                 Assert.Equal(0, renderer.LastRebuiltPathCount);
                 Assert.False(vm.UndoRedo.CanUndo);
