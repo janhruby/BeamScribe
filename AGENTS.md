@@ -67,6 +67,8 @@ dotnet build BeamScribe.slnx -c Release
 dotnet test BeamScribe.slnx -c Release --no-build
 ```
 
+> **Note (CI build parity):** CI (`.github/workflows/ci.yml`) runs with `ContinuousIntegrationBuild=true`, which enforces `NU1900` (unreachable NuGet audit feeds) as an error and emits deterministic `/_/` source paths. Default local commands omit this flag so offline local builds stay unblocked; pass `-p:ContinuousIntegrationBuild=true` (for example, `dotnet restore BeamScribe.slnx -p:ContinuousIntegrationBuild=true` or `dotnet build BeamScribe.slnx -c Release -p:ContinuousIntegrationBuild=true`) to reproduce strict CI enforcement locally.
+
 ## 4. Style & Line-Ending Conventions
 
 - Follow `.editorconfig` (4-space indentation for C# and XAML, 2-space indentation for `.csproj`, `.slnx`, `.json`, and `.yml`).
