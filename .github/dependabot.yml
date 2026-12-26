@@ -4,3 +4,24 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+
+  - package-ecosystem: "nuget"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      skiasharp:
+        patterns:
+          - "SkiaSharp*"
+      velopack:
+        patterns:
+          - "Velopack"
+          - "Velopack.*"
+          - "vpk"
+      testing:
+        patterns:
+          - "coverlet.collector"
+          - "Microsoft.NET.Test.Sdk"
+          - "xunit"
+          - "xunit.*"
