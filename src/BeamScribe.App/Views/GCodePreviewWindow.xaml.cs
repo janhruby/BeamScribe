@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Threading;
+using BeamScribe.App.Theme;
 using BeamScribe.App.ViewModels;
 using BeamScribe.Core.Toolpath;
 using SkiaSharp;
@@ -10,20 +11,20 @@ namespace BeamScribe.App.Views;
 
 public partial class GCodePreviewWindow : Window
 {
-    internal static readonly SKColor DefaultCutColor = new(0x25, 0x63, 0xEB);
+    internal static readonly SKColor DefaultCutColor = ToolpathPalette.DefaultCutColor;
 
     private readonly GCodePreviewViewModel _vm;
     private readonly DispatcherTimer _playTimer;
     private readonly Dictionary<Guid, SKColor> _layerColors;
     private readonly ToolpathPreviewPathCache _pathCache = new();
 
-    private readonly SKPaint _bedFill = new() { Color = new SKColor(0xF4, 0xF5, 0xF7), Style = SKPaintStyle.Fill };
+    private readonly SKPaint _bedFill = new() { Color = ToolpathPalette.BedFillColor, Style = SKPaintStyle.Fill };
     private readonly SKPaint _bedStroke = new() { Color = new SKColor(0x6B, 0x72, 0x80), StrokeWidth = 1f, Style = SKPaintStyle.Stroke };
-    private readonly SKPathEffect _travelDashEffect = SKPathEffect.CreateDash(new[] { 4f, 4f }, 0);
+    private readonly SKPathEffect _travelDashEffect = ToolpathPalette.CreateTravelDashEffect();
     private readonly SKPaint _travelPaint;
     private readonly SKPaint _overscanPaint = new()
     {
-        Color = new SKColor(0x9C, 0xA3, 0xAF, 170),
+        Color = ToolpathPalette.OverscanColor,
         StrokeWidth = 1f,
         Style = SKPaintStyle.Stroke,
         IsAntialias = true
@@ -52,7 +53,7 @@ public partial class GCodePreviewWindow : Window
         _layerColors = ParseLayerColors(vm.LayerColors);
         _travelPaint = new SKPaint
         {
-            Color = new SKColor(0xDC, 0x26, 0x26, 140),
+            Color = ToolpathPalette.TravelColor,
             StrokeWidth = 1f,
             Style = SKPaintStyle.Stroke,
             PathEffect = _travelDashEffect,
