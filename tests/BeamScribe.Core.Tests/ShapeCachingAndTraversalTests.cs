@@ -373,4 +373,104 @@ public class ShapeCachingAndTraversalTests
         Assert.Equal(13.0, bounds.MaxX, 6);
         Assert.Equal(14.0, bounds.MaxY, 6);
     }
+
+    private sealed class DummyCacheEntry
+    {
+        public int Value { get; set; }
+    }
+
+    [Fact]
+    public void ToleranceCache_PrimarySlotReuse_HandlesDefaultZeroAndStandardTolerances()
+    {
+        ToleranceCache<DummyCacheEntry> cache = default;
+
+        // Default-initialized struct must not falsely match 0.0 before first populate.
+        Assert.False(cache.TryGetValue(0.0, out _));
+
+        var zeroEntry = cache.GetOrCreate(0.0);
+        zeroEntry.Value = 42;
+
+        Assert.Same(zeroEntry, cache.GetOrCreate(0.0));
+        Assert.True(cache.TryGetValue(0.0, out var foundZero));
+        Assert.Same(zeroEntry, foundZero);
+        Assert.Equal(42, foundZero.Value);
+    }
+
+    [Fact]
+    public void ToleranceCache_MultiToleranceOverflow_StoresAndReusesIndependentEntries()
+    {
+        ToleranceCache<DummyCacheEntry> cache = default;
+
+        var primary = cache.GetOrCreate(0.05);
+        var secondary = cache.GetOrCreate(0.08);
+        var tertiary = cache.GetOrCreate(0.25);
+
+        Assert.NotSame(primary, secondary);
+        Assert.NotSame(primary, tertiary);
+        Assert.NotSame(secondary, tertiary);
+
+        Assert.Same(primary, cache.GetOrCreate(0.05));
+        Assert.Same(secondary, cache.GetOrCreate(0.08));
+        Assert.Same(tertiary, cache.GetOrCreate(0.25));
+
+        Assert.True(cache.TryGetValue(0.05, out var foundPrimary));
+        Assert.Same(primary, foundPrimary);
+        Assert.True(cache.TryGetValue(0.08, out var foundSecondary));
+        Assert.Same(secondary, foundSecondary);
+        Assert.True(cache.TryGetValue(0.25, out var foundTertiary));
+        Assert.Same(tertiary, foundTertiary);
+        Assert.False(cache.TryGetValue(1.0, out _));
+    }
+
+    [Fact]
+    public void ToleranceCache_NaNLookup_HandlesPrimaryAndOverflowWithoutThrowing()
+    {
+        // When primary slot is already populated with a finite tolerance, NaN goes to overflow and is reused.
+        ToleranceCache<DummyCacheEntry> populatedCache = default;
+        var primary = populatedCache.GetOrCreate(0.05);
+        var nanOverflow1 = populatedCache.GetOrCreate(double.NaN);
+        var nanOverflow2 = populatedCache.GetOrCreate(double.NaN);
+
+        Assert.NotSame(primary, nanOverflow1);
+        Assert.Same(nanOverflow1, nanOverflow2);
+        Assert.True(populatedCache.TryGetValue(double.NaN, out var foundNan));
+        Assert.Same(nanOverflow1, foundNan);
+
+        // When NaN is the very first lookup on an empty cache, primary slot does not match NaN == NaN,
+        // so the second lookup populates the overflow slot and subsequent lookups reuse it.
+        ToleranceCache<DummyCacheEntry> emptyCache = default;
+        var firstNan = emptyCache.GetOrCreate(double.NaN);
+        var secondNan = emptyCache.GetOrCreate(double.NaN);
+        var thirdNan = emptyCache.GetOrCreate(double.NaN);
+
+        Assert.NotSame(firstNan, secondNan);
+        Assert.Same(secondNan, thirdNan);
+    }
+
+    [Fact]
+    public void ToleranceCache_Clear_ResetsPrimaryAndOverflowEntries()
+    {
+        ToleranceCache<DummyCacheEntry> cache = default;
+
+        var primaryBefore = cache.GetOrCreate(0.05);
+        var overflowBefore = cache.GetOrCreate(0.08);
+        Assert.NotSame(primaryBefore, overflowBefore);
+
+        cache.Clear();
+
+        Assert.False(cache.TryGetValue(0.05, out _));
+        Assert.False(cache.TryGetValue(0.08, out _));
+
+        // After Clear(), new entries must be allocated for both primary and overflow tolerances.
+        var primaryAfter = cache.GetOrCreate(0.08);
+        var overflowAfter = cache.GetOrCreate(0.05);
+
+        Assert.NotSame(primaryBefore, primaryAfter);
+        Assert.NotSame(overflowBefore, primaryAfter);
+        Assert.NotSame(primaryBefore, overflowAfter);
+        Assert.NotSame(overflowBefore, overflowAfter);
+
+        Assert.Same(primaryAfter, cache.GetOrCreate(0.08));
+        Assert.Same(overflowAfter, cache.GetOrCreate(0.05));
+    }
 }

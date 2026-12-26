@@ -1,8 +1,64 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Serialization;
 using BeamScribe.Core.Geometry;
 using SkiaSharp;
 
 namespace BeamScribe.Core.Models;
+
+internal struct ToleranceCache<T> where T : class, new()
+{
+    private double _primaryTol;
+    private T? _primaryEntry;
+    private Dictionary<double, T>? _overflow;
+
+    public T GetOrCreate(double tolerance)
+    {
+        if (_primaryEntry != null && _primaryTol == tolerance)
+        {
+            return _primaryEntry;
+        }
+
+        if (_primaryEntry == null)
+        {
+            _primaryTol = tolerance;
+            _primaryEntry = new T();
+            return _primaryEntry;
+        }
+
+        _overflow ??= new Dictionary<double, T>(2);
+        if (!_overflow.TryGetValue(tolerance, out var entry))
+        {
+            entry = new T();
+            _overflow[tolerance] = entry;
+        }
+
+        return entry;
+    }
+
+    public readonly bool TryGetValue(double tolerance, [NotNullWhen(true)] out T? entry)
+    {
+        if (_primaryEntry != null && _primaryTol == tolerance)
+        {
+            entry = _primaryEntry;
+            return true;
+        }
+
+        if (_overflow != null && _overflow.TryGetValue(tolerance, out entry))
+        {
+            return true;
+        }
+
+        entry = null;
+        return false;
+    }
+
+    public void Clear()
+    {
+        _primaryTol = double.NaN;
+        _primaryEntry = null;
+        _overflow?.Clear();
+    }
+}
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "$type")]
 [JsonDerivedType(typeof(LineShape), "line")]
@@ -25,9 +81,7 @@ public abstract class ShapeItem
     private Matrix2D _transform = Matrix2D.Identity;
     private bool _isVisible = true;
     private long _geometryVersion;
-    private double _primaryCacheTol = double.NaN;
-    private CachedWorldGeometry? _primaryCacheEntry;
-    private Dictionary<double, CachedWorldGeometry>? _worldCache;
+    private ToleranceCache<CachedWorldGeometry> _worldCache;
 
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = string.Empty;
@@ -65,9 +119,7 @@ public abstract class ShapeItem
     public void InvalidateCache()
     {
         _geometryVersion++;
-        _primaryCacheTol = double.NaN;
-        _primaryCacheEntry = null;
-        _worldCache?.Clear();
+        _worldCache.Clear();
         OnCacheInvalidated();
         Parent?.InvalidateCache();
     }
@@ -162,36 +214,11 @@ public abstract class ShapeItem
     internal bool HasCachedWorldPolylines(double toleranceMm = 0.05)
     {
         double cacheTol = LocalGeometryDependsOnTolerance ? toleranceMm : 0.0;
-        if (_primaryCacheEntry != null && _primaryCacheTol == cacheTol)
-        {
-            return _primaryCacheEntry.Polylines != null;
-        }
-
-        return _worldCache != null && _worldCache.TryGetValue(cacheTol, out var entry) && entry.Polylines != null;
+        return _worldCache.TryGetValue(cacheTol, out var entry) && entry.Polylines != null;
     }
 
     private CachedWorldGeometry GetOrCreateCacheEntry(double cacheTol)
-    {
-        if (_primaryCacheEntry != null && _primaryCacheTol == cacheTol)
-        {
-            return _primaryCacheEntry;
-        }
-
-        if (_primaryCacheEntry == null)
-        {
-            _primaryCacheTol = cacheTol;
-            _primaryCacheEntry = new CachedWorldGeometry();
-            return _primaryCacheEntry;
-        }
-
-        _worldCache ??= new Dictionary<double, CachedWorldGeometry>(2);
-        if (!_worldCache.TryGetValue(cacheTol, out var entry))
-        {
-            entry = new CachedWorldGeometry();
-            _worldCache[cacheTol] = entry;
-        }
-        return entry;
-    }
+        => _worldCache.GetOrCreate(cacheTol);
 
     public virtual bool HitTest(Point2D worldPoint, double toleranceMm = 2.0)
         => HitTestWithTransform(worldPoint, toleranceMm, Transform);
@@ -772,11 +799,9 @@ public sealed class GroupShape : ShapeItem
     }
 
     private List<ShapeItem> _children = new();
-    private double _primaryGroupTol = double.NaN;
-    private CachedGroupBounds? _primaryGroupEntry;
     private long _cachedGeometryStamp;
     private bool _geometryStampValid;
-    private Dictionary<double, CachedGroupBounds>? _groupBoundsCache;
+    private ToleranceCache<CachedGroupBounds> _groupBoundsCache;
 
     public List<ShapeItem> Children
     {
@@ -802,9 +827,7 @@ public sealed class GroupShape : ShapeItem
 
     protected override void OnCacheInvalidated()
     {
-        _primaryGroupTol = double.NaN;
-        _primaryGroupEntry = null;
-        _groupBoundsCache?.Clear();
+        _groupBoundsCache.Clear();
         _geometryStampValid = false;
     }
 
@@ -832,27 +855,7 @@ public sealed class GroupShape : ShapeItem
     }
 
     private CachedGroupBounds GetOrCreateGroupEntry(double toleranceMm)
-    {
-        if (_primaryGroupEntry != null && _primaryGroupTol == toleranceMm)
-        {
-            return _primaryGroupEntry;
-        }
-
-        if (_primaryGroupEntry == null)
-        {
-            _primaryGroupTol = toleranceMm;
-            _primaryGroupEntry = new CachedGroupBounds();
-            return _primaryGroupEntry;
-        }
-
-        _groupBoundsCache ??= new Dictionary<double, CachedGroupBounds>(2);
-        if (!_groupBoundsCache.TryGetValue(toleranceMm, out var entry))
-        {
-            entry = new CachedGroupBounds();
-            _groupBoundsCache[toleranceMm] = entry;
-        }
-        return entry;
-    }
+        => _groupBoundsCache.GetOrCreate(toleranceMm);
 
     private CachedGroupBounds GetValidatedGroupBoundsEntry(Matrix2D worldTransform, double toleranceMm)
     {
