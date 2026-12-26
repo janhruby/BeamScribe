@@ -566,8 +566,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private bool CanGenerateToolpath() => !IsGeneratingToolpath;
 
-    [RelayCommand(CanExecute = nameof(CanGenerateToolpath))]
-    private async Task ExportGCodeAsync()
+    private async Task RunToolpathGenerationAsync(
+        bool skipEmitWhenEmpty,
+        string limitWarningPrefix,
+        Func<ToolpathJob, List<string>, LaserDocument, MachineProfile, Task> onCompleted)
     {
         if (IsGeneratingToolpath) return;
         IsGeneratingToolpath = true;
@@ -584,7 +586,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 result = await Task.Run(() =>
                 {
                     var job = _generateToolpath(docSnapshot, machineSnapshot, CancellationToken.None);
-                    var gcode = job.Moves.Count > 0
+                    var gcode = !skipEmitWhenEmpty || job.Moves.Count > 0
                         ? GCodeEmitter.Emit(job, machineSnapshot, originMode, jobAnchor)
                         : new List<string>();
                     return (job, gcode);
@@ -592,35 +594,47 @@ public partial class MainViewModel : ObservableObject, IDisposable
             }
             catch (ToolpathLimitExceededException ex)
             {
-                Machine.AppendConsole($"[WARN] Export G-Code blocked: {ex.Message}");
+                Machine.AppendConsole($"[WARN] {limitWarningPrefix}: {ex.Message}");
                 _dialogs.ShowError(ex.Message, "Toolpath Limit Exceeded");
                 return;
             }
 
-            if (result.Job.Moves.Count == 0)
-            {
-                _dialogs.ShowInfo("Nothing to export (no enabled shapes or layers).", "Export G-Code");
-                return;
-            }
-
-            string? path = _dialogs.SaveFile("G-Code Files (*.gcode;*.nc)|*.gcode;*.nc", ".gcode", "laser_job.gcode");
-            if (path != null)
-            {
-                try
-                {
-                    await _writeAllLinesAsync(path, result.GCode);
-                    Machine.AppendConsole($"Exported {result.GCode.Count} G-code lines to {path}");
-                }
-                catch (Exception ex)
-                {
-                    _dialogs.ShowError($"Failed to export G-code:\n{ex.Message}", "Export G-Code Error");
-                }
-            }
+            await onCompleted(result.Job, result.GCode, docSnapshot, machineSnapshot);
         }
         finally
         {
             IsGeneratingToolpath = false;
         }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanGenerateToolpath))]
+    private Task ExportGCodeAsync()
+    {
+        return RunToolpathGenerationAsync(
+            skipEmitWhenEmpty: true,
+            limitWarningPrefix: "Export G-Code blocked",
+            async (job, gcode, _, _) =>
+            {
+                if (job.Moves.Count == 0)
+                {
+                    _dialogs.ShowInfo("Nothing to export (no enabled shapes or layers).", "Export G-Code");
+                    return;
+                }
+
+                string? path = _dialogs.SaveFile("G-Code Files (*.gcode;*.nc)|*.gcode;*.nc", ".gcode", "laser_job.gcode");
+                if (path != null)
+                {
+                    try
+                    {
+                        await _writeAllLinesAsync(path, gcode);
+                        Machine.AppendConsole($"Exported {gcode.Count} G-code lines to {path}");
+                    }
+                    catch (Exception ex)
+                    {
+                        _dialogs.ShowError($"Failed to export G-code:\n{ex.Message}", "Export G-Code Error");
+                    }
+                }
+            });
     }
 
     // --- Edit & Arrange ---
@@ -795,40 +809,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand(CanExecute = nameof(CanGenerateToolpath))]
-    private async Task PreviewToolpathAsync()
+    private Task PreviewToolpathAsync()
     {
-        if (IsGeneratingToolpath) return;
-        IsGeneratingToolpath = true;
-        try
-        {
-            var docSnapshot = Document.Clone();
-            var machineSnapshot = ActiveMachine.Clone();
-            var originMode = OriginMode;
-            var jobAnchor = JobAnchor;
-
-            (ToolpathJob Job, List<string> GCode) result;
-            try
+        return RunToolpathGenerationAsync(
+            skipEmitWhenEmpty: false,
+            limitWarningPrefix: "Toolpath preview blocked",
+            (job, gcode, docSnapshot, machineSnapshot) =>
             {
-                result = await Task.Run(() =>
-                {
-                    var job = _generateToolpath(docSnapshot, machineSnapshot, CancellationToken.None);
-                    var gcode = GCodeEmitter.Emit(job, machineSnapshot, originMode, jobAnchor);
-                    return (job, gcode);
-                });
-            }
-            catch (ToolpathLimitExceededException ex)
-            {
-                Machine.AppendConsole($"[WARN] Toolpath preview blocked: {ex.Message}");
-                _dialogs.ShowError(ex.Message, "Toolpath Limit Exceeded");
-                return;
-            }
-
-            _dialogs.ShowGCodePreview(result.Job, machineSnapshot, docSnapshot.Layers, result.GCode);
-        }
-        finally
-        {
-            IsGeneratingToolpath = false;
-        }
+                _dialogs.ShowGCodePreview(job, machineSnapshot, docSnapshot.Layers, gcode);
+                return Task.CompletedTask;
+            });
     }
 
     private bool CanCheckForUpdates() => !IsCheckingForUpdates && !IsDownloadingUpdate;
