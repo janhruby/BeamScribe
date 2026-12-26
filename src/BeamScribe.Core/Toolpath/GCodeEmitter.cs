@@ -373,11 +373,6 @@ public static class GCodeEmitter
             {
                 _lines.Add(new string(lineBuf[..pos]));
             }
-
-            if (ok)
-            {
-                _lines.Add(new string(lineBuf[..pos]));
-            }
             else
             {
                 var sb = new StringBuilder(xWord.Length + yWord.Length + 32);
