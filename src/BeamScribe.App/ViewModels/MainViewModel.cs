@@ -34,6 +34,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private readonly Func<string, LaserDocument, ImportOptions, ImportResult> _importDxf;
     private readonly Func<string, LaserDocument, ImportOptions, ImportResult> _importSvg;
     private readonly Action<Uri> _openExternalUri;
+    private readonly Func<IReadOnlyList<ShapeItem>, IReadOnlySet<Guid>, Guid, double, OffsetCornerStyle, double, List<ShapeItem>> _computeOffsetShapes;
+    private readonly Func<IReadOnlyList<ShapeItem>, Rect2D, int, int, double, double, List<ShapeItem>> _computeGridArray;
     private readonly ToolpathOverlayCoordinator _overlayCoordinator;
 
     private LaserCanvasControl? _canvas;
@@ -85,7 +87,52 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [NotifyCanExecuteChangedFor(nameof(SaveProjectCommand))]
     [NotifyCanExecuteChangedFor(nameof(SaveProjectAsCommand))]
     [NotifyCanExecuteChangedFor(nameof(ImportFileCommand))]
+    [NotifyCanExecuteChangedFor(nameof(UndoCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RedoCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DeleteSelectedCommand))]
+    [NotifyCanExecuteChangedFor(nameof(PasteCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DuplicateSelectedCommand))]
+    [NotifyCanExecuteChangedFor(nameof(GroupSelectedCommand))]
+    [NotifyCanExecuteChangedFor(nameof(UngroupSelectedCommand))]
+    [NotifyCanExecuteChangedFor(nameof(GridArrayCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OffsetSelectedCommand))]
+    [NotifyCanExecuteChangedFor(nameof(AlignLeftCommand))]
+    [NotifyCanExecuteChangedFor(nameof(AlignRightCommand))]
+    [NotifyCanExecuteChangedFor(nameof(AlignCenterXCommand))]
+    [NotifyCanExecuteChangedFor(nameof(AlignTopCommand))]
+    [NotifyCanExecuteChangedFor(nameof(AlignBottomCommand))]
+    [NotifyCanExecuteChangedFor(nameof(AlignCenterYCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CenterOnBedCommand))]
+    [NotifyCanExecuteChangedFor(nameof(FlipHorizontalCommand))]
+    [NotifyCanExecuteChangedFor(nameof(FlipVerticalCommand))]
+    [NotifyCanExecuteChangedFor(nameof(NudgeCommand))]
     public partial bool IsFileOperationBusy { get; set; }
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(NewProjectCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenProjectCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveProjectCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveProjectAsCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ImportFileCommand))]
+    [NotifyCanExecuteChangedFor(nameof(UndoCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RedoCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DeleteSelectedCommand))]
+    [NotifyCanExecuteChangedFor(nameof(PasteCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DuplicateSelectedCommand))]
+    [NotifyCanExecuteChangedFor(nameof(GroupSelectedCommand))]
+    [NotifyCanExecuteChangedFor(nameof(UngroupSelectedCommand))]
+    [NotifyCanExecuteChangedFor(nameof(GridArrayCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OffsetSelectedCommand))]
+    [NotifyCanExecuteChangedFor(nameof(AlignLeftCommand))]
+    [NotifyCanExecuteChangedFor(nameof(AlignRightCommand))]
+    [NotifyCanExecuteChangedFor(nameof(AlignCenterXCommand))]
+    [NotifyCanExecuteChangedFor(nameof(AlignTopCommand))]
+    [NotifyCanExecuteChangedFor(nameof(AlignBottomCommand))]
+    [NotifyCanExecuteChangedFor(nameof(AlignCenterYCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CenterOnBedCommand))]
+    [NotifyCanExecuteChangedFor(nameof(FlipHorizontalCommand))]
+    [NotifyCanExecuteChangedFor(nameof(FlipVerticalCommand))]
+    [NotifyCanExecuteChangedFor(nameof(NudgeCommand))]
+    public partial bool IsEditOperationBusy { get; set; }
 
     public string? CurrentProjectPath { get; private set; }
     public Array OriginModes => Enum.GetValues<OriginMode>();
@@ -110,7 +157,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         Func<string, LaserDocument>? deserializeProject = null,
         Func<string, LaserDocument, ImportOptions, ImportResult>? importDxf = null,
         Func<string, LaserDocument, ImportOptions, ImportResult>? importSvg = null,
-        Action<Uri>? openExternalUri = null)
+        Action<Uri>? openExternalUri = null,
+        Func<IReadOnlyList<ShapeItem>, IReadOnlySet<Guid>, Guid, double, OffsetCornerStyle, double, List<ShapeItem>>? computeOffsetShapes = null,
+        Func<IReadOnlyList<ShapeItem>, Rect2D, int, int, double, double, List<ShapeItem>>? computeGridArray = null)
     {
         _store = store ?? new JsonStore();
         _dialogs = dialogs ?? new WpfDialogService();
@@ -125,6 +174,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _importDxf = importDxf ?? ((path, doc, options) => _dxfImporter.ImportFile(path, doc, options));
         _importSvg = importSvg ?? ((path, doc, options) => _svgImporter.ImportFile(path, doc, options));
         _openExternalUri = openExternalUri ?? LaunchExternalUri;
+        _computeOffsetShapes = computeOffsetShapes ?? DocumentEditor.ComputeOffsetShapes;
+        _computeGridArray = computeGridArray ?? DocumentEditor.ComputeGridArray;
         _overlayCoordinator = new ToolpathOverlayCoordinator(
             _generateToolpath,
             DispatchToUiThread,
@@ -329,6 +380,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private void OnTextToolRequested(Point2D worldPt)
     {
+        if (!CanExecuteEditOperation()) return;
         var result = _dialogs.ShowTextDialog();
         if (result == null) return;
 
@@ -354,12 +406,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     // --- File & Import ---
 
-    private bool CanExecuteFileOperation() => !IsFileOperationBusy;
+    private bool CanExecuteFileOperation() => !IsFileOperationBusy && !IsEditOperationBusy;
+
+    private bool CanExecuteEditOperation() => !IsEditOperationBusy && !IsFileOperationBusy;
 
     [RelayCommand(CanExecute = nameof(CanExecuteFileOperation))]
     private void NewProject()
     {
-        if (IsFileOperationBusy) return;
+        if (!CanExecuteFileOperation()) return;
         Document = LaserDocument.CreateDefault();
         Document.OriginMode = ActiveMachine.DefaultOriginMode;
         OriginMode = Document.OriginMode;
@@ -376,7 +430,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanExecuteFileOperation))]
     private async Task OpenProjectAsync()
     {
-        if (IsFileOperationBusy) return;
+        if (!CanExecuteFileOperation()) return;
         IsFileOperationBusy = true;
         try
         {
@@ -417,7 +471,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanExecuteFileOperation))]
     private async Task SaveProjectAsync()
     {
-        if (IsFileOperationBusy) return;
+        if (!CanExecuteFileOperation()) return;
         if (string.IsNullOrEmpty(CurrentProjectPath))
         {
             await SaveProjectAsAsync();
@@ -438,7 +492,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanExecuteFileOperation))]
     private async Task SaveProjectAsAsync()
     {
-        if (IsFileOperationBusy) return;
+        if (!CanExecuteFileOperation()) return;
         IsFileOperationBusy = true;
         try
         {
@@ -472,7 +526,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanExecuteFileOperation))]
     private async Task ImportFileAsync()
     {
-        if (IsFileOperationBusy) return;
+        if (!CanExecuteFileOperation()) return;
         IsFileOperationBusy = true;
         try
         {
@@ -644,26 +698,29 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanUndo))]
     private void Undo()
     {
+        if (!CanUndo()) return;
         if (!UndoRedo.Undo(Document)) return;
         Selection.Clear();
         Layers.SyncFromDocument();
         RefreshCanvas();
     }
-    private bool CanUndo() => UndoRedo.CanUndo;
+    private bool CanUndo() => CanExecuteEditOperation() && UndoRedo.CanUndo;
 
     [RelayCommand(CanExecute = nameof(CanRedo))]
     private void Redo()
     {
+        if (!CanRedo()) return;
         if (!UndoRedo.Redo(Document)) return;
         Selection.Clear();
         Layers.SyncFromDocument();
         RefreshCanvas();
     }
-    private bool CanRedo() => UndoRedo.CanRedo;
+    private bool CanRedo() => CanExecuteEditOperation() && UndoRedo.CanRedo;
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanExecuteEditOperation))]
     private void DeleteSelected()
     {
+        if (!CanExecuteEditOperation()) return;
         if (!DocumentEditor.DeleteShapes(Document, Selection.SelectedIds, UndoRedo)) return;
         Selection.Clear();
         RefreshCanvas();
@@ -677,9 +734,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _clipboard = selected.Select(s => s.CloneWithNewIds()).ToList();
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanExecuteEditOperation))]
     private void Paste()
     {
+        if (!CanExecuteEditOperation()) return;
         if (_clipboard.Count == 0) return;
         UndoRedo.PushCheckpoint("Paste", Document);
         var pastedIds = new List<Guid>(_clipboard.Count);
@@ -694,119 +752,195 @@ public partial class MainViewModel : ObservableObject, IDisposable
         RefreshCanvas();
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanExecuteEditOperation))]
     private void DuplicateSelected()
     {
+        if (!CanExecuteEditOperation()) return;
         CopySelected();
         Paste();
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanExecuteEditOperation))]
     private void GroupSelected()
     {
+        if (!CanExecuteEditOperation()) return;
         var group = DocumentEditor.GroupShapes(Document, Selection.SelectedIds, UndoRedo);
         if (group == null) return;
         Selection.SelectSingle(group.Id);
         RefreshCanvas();
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanExecuteEditOperation))]
     private void UngroupSelected()
     {
+        if (!CanExecuteEditOperation()) return;
         var children = DocumentEditor.UngroupShapes(Document, Selection.SelectedIds, UndoRedo);
         if (children.Count == 0) return;
         Selection.SetSelection(children.Select(c => c.Id));
         RefreshCanvas();
     }
 
-    [RelayCommand]
-    private void GridArray()
+    [RelayCommand(CanExecute = nameof(CanExecuteEditOperation))]
+    private async Task GridArrayAsync()
     {
+        if (!CanExecuteEditOperation()) return;
         if (Selection.SelectedIds.Count == 0) return;
-        var dlg = _dialogs.ShowGridArrayDialog();
-        if (dlg == null) return;
 
-        var created = DocumentEditor.CreateGridArray(Document, Selection.SelectedIds, dlg.Rows, dlg.Columns, dlg.XGapMm, dlg.YGapMm, UndoRedo);
-        if (created.Count > 0)
+        IsEditOperationBusy = true;
+        try
         {
+            var dlg = _dialogs.ShowGridArrayDialog();
+            if (dlg == null) return;
+
+            var targetDocument = Document;
+            var selectedShapes = DocumentEditor.GetSelectedShapes(targetDocument, Selection.SelectedIds);
+            if (selectedShapes.Count == 0) return;
+
+            var clonedSelection = selectedShapes.Select(s => s.CloneWithNewIds(preserveIds: true)).ToList();
+            var selectionBounds = Rect2D.Empty;
+            foreach (var shape in selectedShapes)
+            {
+                selectionBounds = selectionBounds.Union(shape.GetWorldBounds());
+            }
+
+            int rows = dlg.Rows;
+            int columns = dlg.Columns;
+            double xGapMm = dlg.XGapMm;
+            double yGapMm = dlg.YGapMm;
+
+            var created = await Task.Run(() =>
+                _computeGridArray(clonedSelection, selectionBounds, rows, columns, xGapMm, yGapMm));
+
+            if (!ReferenceEquals(Document, targetDocument) || created.Count == 0)
+            {
+                return;
+            }
+
+            UndoRedo.PushCheckpoint("Grid Array", targetDocument);
+            targetDocument.Shapes.AddRange(created);
             Selection.AddRange(created.Select(c => c.Id));
             RefreshCanvas();
         }
+        catch (Exception ex)
+        {
+            _dialogs.ShowError($"Failed to create grid array:\n{ex.Message}", "Grid Array Error");
+        }
+        finally
+        {
+            IsEditOperationBusy = false;
+        }
     }
 
-    private bool CanOffsetSelected() => DocumentEditor.HasClosedGeometry(Document, Selection.SelectedIds);
+    private bool CanOffsetSelected() => CanExecuteEditOperation() && DocumentEditor.HasClosedGeometry(Document, Selection.SelectedIds);
 
     [RelayCommand(CanExecute = nameof(CanOffsetSelected))]
-    private void OffsetSelected()
+    private async Task OffsetSelectedAsync()
     {
         if (!CanOffsetSelected()) return;
-        var dlg = _dialogs.ShowOffsetDialog();
-        if (dlg == null) return;
 
-        var created = DocumentEditor.OffsetShapes(
-            Document,
-            Selection.SelectedIds,
-            dlg.OffsetMm,
-            UndoRedo,
-            dlg.CornerStyle,
-            ActiveMachine.CurveToleranceMm);
-        if (created.Count == 0)
+        IsEditOperationBusy = true;
+        try
         {
-            _dialogs.ShowInfo(
-                "The offset distance collapsed the selected geometry completely; no new shape was created.",
-                "Offset Geometry");
-            return;
-        }
+            var dlg = _dialogs.ShowOffsetDialog();
+            if (dlg == null) return;
 
-        Selection.SetSelection(created.Select(s => s.Id));
-        RefreshCanvas();
+            var targetDocument = Document;
+            var selectedShapes = DocumentEditor.GetSelectedShapes(targetDocument, Selection.SelectedIds);
+            if (selectedShapes.Count == 0) return;
+
+            var clonedSelection = selectedShapes.Select(s => s.CloneWithNewIds(preserveIds: true)).ToList();
+            var validLayerIds = new HashSet<Guid>(targetDocument.Layers.Count);
+            foreach (var layer in targetDocument.Layers)
+            {
+                validLayerIds.Add(layer.Id);
+            }
+
+            Guid defaultLayerId = targetDocument.EnsureDefaultLayer().Id;
+            double offsetMm = dlg.OffsetMm;
+            OffsetCornerStyle cornerStyle = dlg.CornerStyle;
+            double curveToleranceMm = ActiveMachine.CurveToleranceMm;
+
+            var created = await Task.Run(() =>
+                _computeOffsetShapes(clonedSelection, validLayerIds, defaultLayerId, offsetMm, cornerStyle, curveToleranceMm));
+
+            if (!ReferenceEquals(Document, targetDocument))
+            {
+                return;
+            }
+
+            if (created.Count == 0)
+            {
+                _dialogs.ShowInfo(
+                    "The offset distance collapsed the selected geometry completely; no new shape was created.",
+                    "Offset Geometry");
+                return;
+            }
+
+            UndoRedo.PushCheckpoint("Offset", targetDocument);
+            targetDocument.Shapes.AddRange(created);
+            Selection.SetSelection(created.Select(s => s.Id));
+            RefreshCanvas();
+        }
+        catch (Exception ex)
+        {
+            _dialogs.ShowError($"Failed to offset geometry:\n{ex.Message}", "Offset Geometry Error");
+        }
+        finally
+        {
+            IsEditOperationBusy = false;
+        }
     }
 
-    [RelayCommand] private void AlignLeft() => Align(AlignMode.Left);
-    [RelayCommand] private void AlignRight() => Align(AlignMode.Right);
-    [RelayCommand] private void AlignCenterX() => Align(AlignMode.CenterX);
-    [RelayCommand] private void AlignTop() => Align(AlignMode.Top);
-    [RelayCommand] private void AlignBottom() => Align(AlignMode.Bottom);
-    [RelayCommand] private void AlignCenterY() => Align(AlignMode.CenterY);
+    [RelayCommand(CanExecute = nameof(CanExecuteEditOperation))] private void AlignLeft() => Align(AlignMode.Left);
+    [RelayCommand(CanExecute = nameof(CanExecuteEditOperation))] private void AlignRight() => Align(AlignMode.Right);
+    [RelayCommand(CanExecute = nameof(CanExecuteEditOperation))] private void AlignCenterX() => Align(AlignMode.CenterX);
+    [RelayCommand(CanExecute = nameof(CanExecuteEditOperation))] private void AlignTop() => Align(AlignMode.Top);
+    [RelayCommand(CanExecute = nameof(CanExecuteEditOperation))] private void AlignBottom() => Align(AlignMode.Bottom);
+    [RelayCommand(CanExecute = nameof(CanExecuteEditOperation))] private void AlignCenterY() => Align(AlignMode.CenterY);
 
     private void Align(AlignMode mode)
     {
+        if (!CanExecuteEditOperation()) return;
         if (DocumentEditor.AlignShapes(Document, Selection.SelectedIds, mode, UndoRedo))
         {
             RefreshCanvas();
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanExecuteEditOperation))]
     private void CenterOnBed()
     {
+        if (!CanExecuteEditOperation()) return;
         if (DocumentEditor.CenterOnBed(Document, Selection.SelectedIds, ActiveMachine, UndoRedo))
         {
             RefreshCanvas();
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanExecuteEditOperation))]
     private void FlipHorizontal()
     {
+        if (!CanExecuteEditOperation()) return;
         if (DocumentEditor.FlipShapes(Document, Selection.SelectedIds, horizontal: true, UndoRedo))
         {
             RefreshCanvas();
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanExecuteEditOperation))]
     private void FlipVertical()
     {
+        if (!CanExecuteEditOperation()) return;
         if (DocumentEditor.FlipShapes(Document, Selection.SelectedIds, horizontal: false, UndoRedo))
         {
             RefreshCanvas();
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanExecuteEditOperation))]
     private void Nudge(string direction)
     {
+        if (!CanExecuteEditOperation()) return;
         double step = SnapToGrid && GridSpacingMm > 0 ? Math.Min(GridSpacingMm, 5.0) : 1.0;
         var (dx, dy) = direction switch
         {

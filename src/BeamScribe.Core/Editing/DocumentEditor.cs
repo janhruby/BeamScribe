@@ -104,26 +104,28 @@ public static class DocumentEditor
     public static bool HasClosedGeometry(LaserDocument doc, IReadOnlyCollection<Guid> selectedIds)
         => GetSelectedShapes(doc, selectedIds).Any(HasClosedGeometry);
 
-    public static List<ShapeItem> OffsetShapes(
-        LaserDocument doc,
-        IReadOnlyCollection<Guid> selectedIds,
+    public static List<ShapeItem> ComputeOffsetShapes(
+        IReadOnlyList<ShapeItem> selectedShapes,
+        IReadOnlySet<Guid> validLayerIds,
+        Guid defaultLayerId,
         double offsetMm,
-        UndoRedoManager undo,
         OffsetCornerStyle cornerStyle = OffsetCornerStyle.Round,
         double curveToleranceMm = MachineProfileLimits.DefaultCurveToleranceMm)
     {
+        ArgumentNullException.ThrowIfNull(selectedShapes);
+        ArgumentNullException.ThrowIfNull(validLayerIds);
+
         var created = new List<ShapeItem>();
         if (!double.IsFinite(offsetMm) || Math.Abs(offsetMm) < 1e-4 || Math.Abs(offsetMm) > MaxOffsetMm)
         {
             return created;
         }
 
-        var selected = GetSelectedShapes(doc, selectedIds);
-        if (selected.Count == 0) return created;
+        if (selectedShapes.Count == 0) return created;
 
         double tol = MachineProfileLimits.ClampCurveToleranceMm(curveToleranceMm);
 
-        foreach (var shape in selected)
+        foreach (var shape in selectedShapes)
         {
             if (!shape.IsVisible) continue;
 
@@ -135,7 +137,7 @@ public static class DocumentEditor
             var offsetPolys = Clipper2Helper.OffsetClosedPolylines(closedPolys, offsetMm, cornerStyle, tol);
             if (offsetPolys.Count == 0) continue;
 
-            Guid layerId = ResolveOffsetLayerId(doc, shape);
+            Guid layerId = ResolveOffsetLayerId(shape, validLayerIds, defaultLayerId);
             string baseName = string.IsNullOrWhiteSpace(shape.Name) ? "Shape" : shape.Name;
             created.Add(new PathShape
             {
@@ -146,29 +148,121 @@ public static class DocumentEditor
             });
         }
 
+        return created;
+    }
+
+    public static List<ShapeItem> OffsetShapes(
+        LaserDocument doc,
+        IReadOnlyCollection<Guid> selectedIds,
+        double offsetMm,
+        UndoRedoManager undo,
+        OffsetCornerStyle cornerStyle = OffsetCornerStyle.Round,
+        double curveToleranceMm = MachineProfileLimits.DefaultCurveToleranceMm)
+    {
+        if (!double.IsFinite(offsetMm) || Math.Abs(offsetMm) < 1e-4 || Math.Abs(offsetMm) > MaxOffsetMm)
+        {
+            return new List<ShapeItem>();
+        }
+
+        var selected = GetSelectedShapes(doc, selectedIds);
+        if (selected.Count == 0) return new List<ShapeItem>();
+
+        var validLayerIds = new HashSet<Guid>(doc.Layers.Count);
+        foreach (var layer in doc.Layers)
+        {
+            validLayerIds.Add(layer.Id);
+        }
+
+        Guid defaultLayerId = doc.Layers.Count > 0 ? doc.Layers[0].Id : Guid.Empty;
+        var created = ComputeOffsetShapes(selected, validLayerIds, defaultLayerId, offsetMm, cornerStyle, curveToleranceMm);
         if (created.Count == 0) return created;
+
+        if (defaultLayerId == Guid.Empty)
+        {
+            Guid fallbackLayerId = doc.EnsureDefaultLayer().Id;
+            foreach (var item in created)
+            {
+                if (item.LayerId == Guid.Empty)
+                {
+                    item.LayerId = fallbackLayerId;
+                }
+            }
+        }
 
         undo.PushCheckpoint("Offset", doc);
         doc.Shapes.AddRange(created);
         return created;
     }
 
-    private static Guid ResolveOffsetLayerId(LaserDocument doc, ShapeItem shape)
+    private static Guid ResolveOffsetLayerId(ShapeItem shape, IReadOnlySet<Guid> validLayerIds, Guid defaultLayerId)
     {
-        if (shape.LayerId != Guid.Empty && doc.GetLayer(shape.LayerId) != null)
+        if (shape.LayerId != Guid.Empty && validLayerIds.Contains(shape.LayerId))
         {
             return shape.LayerId;
         }
 
-        foreach (var leaf in shape.EnumerateLeafShapes())
+        return FindFirstValidLeafLayerId(shape, validLayerIds) ?? defaultLayerId;
+    }
+
+    private static Guid? FindFirstValidLeafLayerId(ShapeItem shape, IReadOnlySet<Guid> validLayerIds)
+    {
+        if (shape is GroupShape group)
         {
-            if (leaf.LayerId != Guid.Empty && doc.GetLayer(leaf.LayerId) != null)
+            foreach (var child in group.Children)
             {
-                return leaf.LayerId;
+                if (!child.IsVisible) continue;
+                var resolved = FindFirstValidLeafLayerId(child, validLayerIds);
+                if (resolved.HasValue)
+                {
+                    return resolved;
+                }
+            }
+
+            return null;
+        }
+
+        return shape.LayerId != Guid.Empty && validLayerIds.Contains(shape.LayerId)
+            ? shape.LayerId
+            : null;
+    }
+
+    public static List<ShapeItem> ComputeGridArray(
+        IReadOnlyList<ShapeItem> selectedShapes,
+        Rect2D selectionBounds,
+        int rows,
+        int columns,
+        double xGapMm,
+        double yGapMm)
+    {
+        ArgumentNullException.ThrowIfNull(selectedShapes);
+
+        var created = new List<ShapeItem>();
+        if (selectedShapes.Count == 0 || rows < 1 || columns < 1) return created;
+
+        int totalCopies = checked(((rows * columns) - 1) * selectedShapes.Count);
+        if (totalCopies == 0) return created;
+
+        created.Capacity = totalCopies;
+        double stepX = selectionBounds.Width + xGapMm;
+        double stepY = selectionBounds.Height + yGapMm;
+
+        for (int r = 0; r < rows; r++)
+        {
+            for (int c = 0; c < columns; c++)
+            {
+                if (r == 0 && c == 0) continue;
+                double dx = c * stepX;
+                double dy = r * stepY;
+                foreach (var src in selectedShapes)
+                {
+                    var copy = src.CloneWithNewIds();
+                    copy.TranslateWorld(dx, dy);
+                    created.Add(copy);
+                }
             }
         }
 
-        return doc.EnsureDefaultLayer().Id;
+        return created;
     }
 
     public static List<ShapeItem> CreateGridArray(
@@ -181,28 +275,14 @@ public static class DocumentEditor
         UndoRedoManager undo)
     {
         var selected = GetSelectedShapes(doc, selectedIds);
-        var created = new List<ShapeItem>();
-        if (selected.Count == 0 || rows < 1 || columns < 1) return created;
+        if (selected.Count == 0 || rows < 1 || columns < 1) return new List<ShapeItem>();
 
         var bounds = GetSelectionBounds(doc, selectedIds);
-        double stepX = bounds.Width + xGapMm;
-        double stepY = bounds.Height + yGapMm;
+        var created = ComputeGridArray(selected, bounds, rows, columns, xGapMm, yGapMm);
+        if (created.Count == 0) return created;
 
         undo.PushCheckpoint("Grid Array", doc);
-        for (int r = 0; r < rows; r++)
-        {
-            for (int c = 0; c < columns; c++)
-            {
-                if (r == 0 && c == 0) continue;
-                foreach (var src in selected)
-                {
-                    var copy = src.CloneWithNewIds();
-                    copy.TranslateWorld(c * stepX, r * stepY);
-                    doc.Shapes.Add(copy);
-                    created.Add(copy);
-                }
-            }
-        }
+        doc.Shapes.AddRange(created);
         return created;
     }
 
