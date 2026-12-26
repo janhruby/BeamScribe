@@ -140,17 +140,17 @@
                 <TextBlock Text="X:" Margin="0,2,3,2" Foreground="{StaticResource TextMutedBrush}" FontSize="12"/>
                 <TextBox x:Name="NumXBox" Text="{Binding TransformBar.NumX, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" IsEnabled="{Binding TransformBar.HasSelection}"
                          AutomationProperties.Name="X position (mm)"
-                         Style="{StaticResource CompactTextBoxStyle}" Width="56" Margin="0,2,5,2" KeyDown="OnPositionBoxKeyDown" LostFocus="OnPositionBoxLostFocus"/>
+                         Style="{StaticResource CompactTextBoxStyle}" Width="68" Margin="0,2,5,2" KeyDown="OnPositionBoxKeyDown" LostFocus="OnPositionBoxLostFocus"/>
 
                 <TextBlock Text="Y:" Margin="0,2,3,2" Foreground="{StaticResource TextMutedBrush}" FontSize="12"/>
                 <TextBox x:Name="NumYBox" Text="{Binding TransformBar.NumY, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" IsEnabled="{Binding TransformBar.HasSelection}"
                          AutomationProperties.Name="Y position (mm)"
-                         Style="{StaticResource CompactTextBoxStyle}" Width="56" Margin="0,2,6,2" KeyDown="OnPositionBoxKeyDown" LostFocus="OnPositionBoxLostFocus"/>
+                         Style="{StaticResource CompactTextBoxStyle}" Width="68" Margin="0,2,6,2" KeyDown="OnPositionBoxKeyDown" LostFocus="OnPositionBoxLostFocus"/>
 
                 <TextBlock Text="W:" Margin="0,2,3,2" Foreground="{StaticResource TextMutedBrush}" FontSize="12"/>
                 <TextBox x:Name="NumWBox" Text="{Binding TransformBar.NumW, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" IsEnabled="{Binding TransformBar.HasSelection}"
                          AutomationProperties.Name="Width (mm)"
-                         Style="{StaticResource CompactTextBoxStyle}" Width="56" Margin="0,2,4,2" KeyDown="OnWidthBoxKeyDown" LostFocus="OnWidthBoxLostFocus"/>
+                         Style="{StaticResource CompactTextBoxStyle}" Width="68" Margin="0,2,4,2" KeyDown="OnWidthBoxKeyDown" LostFocus="OnWidthBoxLostFocus"/>
 
                 <ToggleButton Content="Lock" IsChecked="{Binding TransformBar.LockAspectRatio}" ToolTip="Lock Aspect Ratio"
                               Style="{StaticResource CompactToggleButtonStyle}" Margin="0,2,4,2" Padding="6,3"/>
@@ -158,20 +158,19 @@
                 <TextBlock Text="H:" Margin="0,2,3,2" Foreground="{StaticResource TextMutedBrush}" FontSize="12"/>
                 <TextBox x:Name="NumHBox" Text="{Binding TransformBar.NumH, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" IsEnabled="{Binding TransformBar.HasSelection}"
                          AutomationProperties.Name="Height (mm)"
-                         Style="{StaticResource CompactTextBoxStyle}" Width="56" Margin="0,2,6,2" KeyDown="OnHeightBoxKeyDown" LostFocus="OnHeightBoxLostFocus"/>
+                         Style="{StaticResource CompactTextBoxStyle}" Width="68" Margin="0,2,6,2" KeyDown="OnHeightBoxKeyDown" LostFocus="OnHeightBoxLostFocus"/>
 
                 <TextBlock Text="Rot°:" Margin="0,2,3,2" Foreground="{StaticResource TextMutedBrush}" FontSize="12"/>
                 <TextBox x:Name="NumRotBox" Text="{Binding TransformBar.NumRot, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" IsEnabled="{Binding TransformBar.HasSelection}"
                          AutomationProperties.Name="Rotation (degrees)"
-                         Style="{StaticResource CompactTextBoxStyle}" Width="46" Margin="0,2,6,2" KeyDown="OnRotBoxKeyDown" LostFocus="OnRotBoxLostFocus"/>
+                         Style="{StaticResource CompactTextBoxStyle}" Width="68" Margin="0,2,6,2" KeyDown="OnRotBoxKeyDown" LostFocus="OnRotBoxLostFocus"/>
 
                 <Label Content="Radius:" Target="{Binding ElementName=NumCornerBox}" Style="{StaticResource FormFieldLabelStyle}"
                        ToolTip="Corner Radius (mm)" Margin="0,2,3,2"/>
                 <TextBox x:Name="NumCornerBox" Text="{Binding TransformBar.NumCornerRadius, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" IsEnabled="{Binding TransformBar.CanEditCornerRadius}"
                          AutomationProperties.Name="Corner radius (mm)"
-                         controls:InputAssist.UnitSuffix="mm"
                          ToolTip="Corner Radius (mm)"
-                         Style="{StaticResource CompactTextBoxStyle}" Width="60" Margin="0,2,4,2" KeyDown="OnCornerBoxKeyDown" LostFocus="OnCornerBoxLostFocus"/>
+                         Style="{StaticResource CompactTextBoxStyle}" Width="68" Margin="0,2,4,2" KeyDown="OnCornerBoxKeyDown" LostFocus="OnCornerBoxLostFocus"/>
 
                 <Rectangle Width="1" Height="18" Fill="{StaticResource BorderBrushDark}" Margin="4,2"/>
 
@@ -179,9 +178,8 @@
                 <Label Content="Grid:" Target="{Binding ElementName=GridSpacingBox}" Style="{StaticResource FormFieldLabelStyle}"
                        ToolTip="Grid spacing (mm)" Margin="0,2,3,2"/>
                 <TextBox x:Name="GridSpacingBox" Text="{Binding GridSpacingMm, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}"
-                         controls:InputAssist.UnitSuffix="mm"
                          controls:InputAssist.HelperText="Grid spacing in millimeters (mm)."
-                         Width="58" ToolTip="Grid spacing (mm)" Margin="0,2,4,2"/>
+                         Width="68" ToolTip="Grid spacing (mm)" Margin="0,2,4,2"/>
 
                 <Rectangle Width="1" Height="18" Fill="{StaticResource BorderBrushDark}" Margin="4,2"/>
 
@@ -189,7 +187,6 @@
                 <Button Content="Flip H" Command="{Binding FlipHorizontalCommand}" Style="{StaticResource CompactButtonStyle}" Margin="0,2,3,2"/>
                 <Button Content="Flip V" Command="{Binding FlipVerticalCommand}" Style="{StaticResource CompactButtonStyle}" Margin="0,2,3,2"/>
                 <Button Content="Array" Command="{Binding GridArrayCommand}" Style="{StaticResource CompactButtonStyle}" Margin="0,2,3,2"/>
-                <Button Content="Fit" Command="{Binding ZoomToFitCommand}" Style="{StaticResource CompactButtonStyle}" Margin="0,2,0,2"/>
             </WrapPanel>
         </Border>
 
