@@ -77,6 +77,7 @@
                             <MenuItem Header="_Group" Command="{Binding GroupSelectedCommand}" InputGestureText="Ctrl+G"/>
                             <MenuItem Header="_Ungroup" Command="{Binding UngroupSelectedCommand}" InputGestureText="Ctrl+Shift+G"/>
                             <MenuItem Header="Grid _Array Duplicate..." Command="{Binding GridArrayCommand}"/>
+                            <MenuItem Header="_Offset..." Command="{Binding OffsetSelectedCommand}"/>
                         </MenuItem>
                         <MenuItem Header="_Arrange" Style="{StaticResource ChromeTopMenuItemStyle}">
                             <MenuItem Header="Align Left" Command="{Binding AlignLeftCommand}"/>
@@ -305,6 +306,16 @@
                 </RadioButton>
 
                 <Rectangle Height="1" Fill="{StaticResource BorderBrushDark}" Margin="2,5,2,7"/>
+
+                <Button x:Name="OffsetToolButton" Style="{StaticResource ToolStripActionButtonStyle}" ToolTip="Offset Closed Geometry..." Command="{Binding OffsetSelectedCommand}">
+                    <StackPanel HorizontalAlignment="Center">
+                        <Path Width="16" Height="16" Stretch="None" HorizontalAlignment="Center"
+                              Data="M 5,5 L 11,5 L 11,11 L 5,11 Z M 2,2 L 14,2 L 14,14 L 2,14 Z"
+                              Stroke="{Binding Path=(TextElement.Foreground), RelativeSource={RelativeSource Self}}"
+                              StrokeThickness="1.35" StrokeLineJoin="Round"/>
+                        <TextBlock Text="Offset" FontSize="9.5" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                    </StackPanel>
+                </Button>
 
                 <Button Style="{StaticResource ToolStripActionButtonStyle}" ToolTip="Group (Ctrl+G)" Command="{Binding GroupSelectedCommand}">
                     <StackPanel HorizontalAlignment="Center">
