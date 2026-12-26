@@ -14,7 +14,7 @@ public sealed class GrblUiFlushBatcher : IProgress<JobProgress>, IDisposable
     private readonly Action<IReadOnlyList<string>, JobProgress?> _onFlush;
     private readonly TimeSpan _flushInterval;
     private readonly ConcurrentQueue<string> _logQueue = new();
-    private readonly object _timerLock = new();
+    private readonly Lock _timerLock = new();
 
     private ITimer? _timer;
     private bool _timerRunning;
