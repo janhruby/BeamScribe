@@ -108,8 +108,8 @@ public sealed class ToolpathGenerator
                         closed,
                         open,
                         headPos,
-                        cancellationToken,
-                        _limits.MaxExactNearestNeighborPolylines);
+                        _limits.MaxExactNearestNeighborPolylines,
+                        cancellationToken);
                     var dashedPolys = new List<Polyline2D>();
                     foreach (var poly in optimized)
                     {
@@ -137,8 +137,8 @@ public sealed class ToolpathGenerator
                         closed,
                         open,
                         headPos,
-                        cancellationToken,
-                        _limits.MaxExactNearestNeighborPolylines);
+                        _limits.MaxExactNearestNeighborPolylines,
+                        cancellationToken);
                     for (int pass = 0; pass < passes; pass++)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
