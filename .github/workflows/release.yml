@@ -142,18 +142,34 @@ jobs:
             Remove-Item -Path $manifestPath -Force
           }
 
+          if ([string]::IsNullOrWhiteSpace($env:VERSION)) {
+            throw "VERSION environment variable is not set."
+          }
+
+          $fullPackageName = "BeamScribe-$($env:VERSION)-full.nupkg"
+          $deltaPackageName = "BeamScribe-$($env:VERSION)-delta.nupkg"
+          $hasFullPackage = $false
+
           $files = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
           foreach ($item in Get-ChildItem -Path $releasesDir -File) {
             if (
               $item.Name -ne "SHA256SUMS.txt" -and (
                 $item.Name -eq "BeamScribe-win-Setup.exe" -or
-                $item.Extension -ieq ".nupkg" -or
+                $item.Name -eq $fullPackageName -or
+                $item.Name -eq $deltaPackageName -or
                 $item.Name -eq "RELEASES" -or
                 $item.Name -eq "releases.win.json"
               )
             ) {
+              if ($item.Name -eq $fullPackageName) {
+                $hasFullPackage = $true
+              }
               $files.Add($item)
             }
+          }
+
+          if (-not $hasFullPackage) {
+            throw "Expected current full package '$fullPackageName' was not found in '$releasesDir'."
           }
 
           if ($files.Count -eq 0) {
@@ -255,5 +271,6 @@ jobs:
         with:
           subject-path: |
             Releases/BeamScribe-win-Setup.exe
-            Releases/*.nupkg
+            Releases/BeamScribe-${{ needs.build-and-pack.outputs.version }}-full.nupkg
+            Releases/BeamScribe-${{ needs.build-and-pack.outputs.version }}-delta.nupkg
             Releases/SHA256SUMS.txt
