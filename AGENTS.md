@@ -73,3 +73,115 @@ dotnet test BeamScribe.slnx -c Release --no-build
 - Follow `.editorconfig` (4-space indentation for C# and XAML, 2-space indentation for `.csproj`, `.slnx`, `.json`, and `.yml`).
 - Respect `.gitattributes`: `*.xaml`, `*.csproj`, `*.props`, and `*.slnx` use `CRLF` line endings; `.githooks/*` scripts use `LF` line endings.
 - Do not add `continue-on-error` or suppress formatting/analyzer warnings to bypass CI checks.
+
+## 5. Branch Governance & Required Status Checks
+
+Merges into `main` are governed by GitHub repository ruleset **`Main`** (`id 30359000`, targeting `~DEFAULT_BRANCH`, `enforcement: "active"`). Before opening or updating a pull request, run the matching local format, build, and test commands in Sections 2 and 3.
+
+### Required Status Checks
+
+Both checks are bound to GitHub Actions (`integration_id: 15368`) with non-strict mode (`strict_required_status_checks_policy: false`), `required_approving_review_count: 0`, and `require_extra_approval_for_unattributed_changes: true`:
+
+| Required check (`context`) | Integration ID | Workflow | Local equivalent |
+| --- | --- | --- | --- |
+| `Build and Test` | `15368` (GitHub Actions) | `.github/workflows/ci.yml` | `dotnet restore BeamScribe.slnx && dotnet build BeamScribe.slnx -c Release --no-restore && dotnet test BeamScribe.slnx -c Release --no-build` |
+| `Verify dotnet format` | `15368` (GitHub Actions) | `.github/workflows/format.yml` | `dotnet format BeamScribe.slnx --verify-no-changes` |
+
+### Workflow & Governance Guardrails
+
+- Do **not** add `paths` or `paths-ignore` filters to `.github/workflows/ci.yml` or `.github/workflows/format.yml`; skipped workflows leave required checks stuck in a pending state.
+- Do **not** rename the `Build and Test` or `Verify dotnet format` job display names without updating ruleset `Main` (`id 30359000`) and [`.github/rulesets/main.json`](.github/rulesets/main.json) in the same change.
+- Keep both required checks bound to `integration_id: 15368` (GitHub Actions) so untrusted third-party apps cannot spoof a passing status check.
+- Do **not** enable legacy branch protection on `main` alongside ruleset `Main` (`id 30359000`).
+
+### Ruleset Payload (`.github/rulesets/main.json`)
+
+The canonical payload for ruleset `Main` (`id 30359000`) is stored in [`.github/rulesets/main.json`](.github/rulesets/main.json) (`bypass_actors` is intentionally omitted so existing admin-configured bypass actors are preserved on update):
+
+```json
+{
+  "name": "Main",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": {
+    "ref_name": {
+      "include": [
+        "~DEFAULT_BRANCH"
+      ],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {
+      "type": "deletion"
+    },
+    {
+      "type": "non_fast_forward"
+    },
+    {
+      "type": "pull_request",
+      "parameters": {
+        "required_approving_review_count": 0,
+        "dismiss_stale_reviews_on_push": false,
+        "required_reviewers": [],
+        "require_code_owner_review": false,
+        "require_last_push_approval": false,
+        "required_review_thread_resolution": false,
+        "require_extra_approval_for_unattributed_changes": true,
+        "allowed_merge_methods": [
+          "merge",
+          "squash",
+          "rebase"
+        ]
+      }
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": false,
+        "do_not_enforce_on_create": false,
+        "required_status_checks": [
+          {
+            "context": "Build and Test",
+            "integration_id": 15368
+          },
+          {
+            "context": "Verify dotnet format",
+            "integration_id": 15368
+          }
+        ]
+      }
+    }
+  ]
+}
+```
+
+### Applying & Verifying via `gh api`
+
+A repository administrator can apply or reapply ruleset `Main` (`id 30359000`) directly from the checked-in payload:
+
+```sh
+gh api --method PUT \
+  -H "Accept: application/vnd.github+json" \
+  -H "X-GitHub-Api-Version: 2022-11-28" \
+  repos/janhruby/BeamScribe/rulesets/30359000 \
+  --input .github/rulesets/main.json
+```
+
+Verify that ruleset `Main` (`id 30359000`) and the effective rules on `main` enforce both required status checks:
+
+```sh
+# Inspect ruleset Main (id 30359000)
+gh api \
+  -H "Accept: application/vnd.github+json" \
+  -H "X-GitHub-Api-Version: 2022-11-28" \
+  repos/janhruby/BeamScribe/rulesets/30359000 \
+  --jq '.rules[] | select(.type == "required_status_checks")'
+
+# Confirm effective rules active on main
+gh api \
+  -H "Accept: application/vnd.github+json" \
+  -H "X-GitHub-Api-Version: 2022-11-28" \
+  repos/janhruby/BeamScribe/rules/branches/main \
+  --jq '.[] | select(.type == "required_status_checks")'
+```
