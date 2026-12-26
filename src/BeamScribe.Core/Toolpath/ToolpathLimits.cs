@@ -1,4 +1,3 @@
-using System.Threading;
 using BeamScribe.Core.Geometry;
 using BeamScribe.Core.Models;
 

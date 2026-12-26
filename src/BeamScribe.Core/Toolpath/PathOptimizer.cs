@@ -1,4 +1,3 @@
-using System.Threading;
 using Clipper2Lib;
 using BeamScribe.Core.Geometry;
 

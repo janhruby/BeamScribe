@@ -1,6 +1,3 @@
-using System;
-using System.Threading;
-using System.Threading.Tasks;
 using BeamScribe.Core.Models;
 
 namespace BeamScribe.Core.Toolpath;
