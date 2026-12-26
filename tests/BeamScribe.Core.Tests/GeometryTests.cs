@@ -285,4 +285,31 @@ public class GeometryTests
             PathFlattener.FlattenSKPath(path, toleranceMm: 0.01, maxVertices: 25));
         Assert.Equal(nameof(ToolpathLimits.MaxFlattenedVertices), ex.LimitName);
     }
+
+    [Fact]
+    public void Matrix2D_TransformBounds_TransformsEmptyIdentityTranslateScaleAndRotate()
+    {
+        var rect = new Rect2D(10, 20, 30, 10);
+
+        Assert.True(Matrix2D.CreateTranslation(5, 5).TransformBounds(Rect2D.Empty).IsEmpty);
+        Assert.Equal(rect, Matrix2D.Identity.TransformBounds(rect));
+
+        var translated = Matrix2D.CreateTranslation(15, -5).TransformBounds(rect);
+        Assert.Equal(25, translated.MinX, 6);
+        Assert.Equal(15, translated.MinY, 6);
+        Assert.Equal(30, translated.Width, 6);
+        Assert.Equal(10, translated.Height, 6);
+
+        var scaled = Matrix2D.CreateScale(2.0, 3.0, 10, 20).TransformBounds(rect);
+        Assert.Equal(10, scaled.MinX, 6);
+        Assert.Equal(20, scaled.MinY, 6);
+        Assert.Equal(60, scaled.Width, 6);
+        Assert.Equal(30, scaled.Height, 6);
+
+        var rotated = Matrix2D.CreateRotationDegrees(90, rect.Center.X, rect.Center.Y).TransformBounds(rect);
+        Assert.Equal(rect.Center.X, rotated.Center.X, 6);
+        Assert.Equal(rect.Center.Y, rotated.Center.Y, 6);
+        Assert.Equal(10, rotated.Width, 6);
+        Assert.Equal(30, rotated.Height, 6);
+    }
 }

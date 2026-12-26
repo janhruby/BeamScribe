@@ -12,5 +12,6 @@
                     MouseRightButtonUp="OnCanvasMouseRightButtonUp"
                     MouseLeave="OnCanvasMouseLeave"
                     MouseWheel="OnCanvasMouseWheel"
+                    LostMouseCapture="OnCanvasLostMouseCapture"
                     SizeChanged="OnCanvasSizeChanged"/>
 </UserControl>

@@ -248,7 +248,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _canvas.ShowToolpathOverlay = ShowToolpathOverlay;
 
         _canvas.AboutToMutateDocument += desc => UndoRedo.PushCheckpoint(desc, Document);
-        _canvas.InteractiveTransformChanged += () => TransformBar.SyncFromSelection();
+        _canvas.InteractiveTransformChanged += preview => TransformBar.SyncFromInteractivePreview(preview);
         _canvas.DocumentMutated += () =>
         {
             TransformBar.SyncFromSelection();

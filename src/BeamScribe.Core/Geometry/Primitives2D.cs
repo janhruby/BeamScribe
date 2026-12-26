@@ -193,6 +193,23 @@ public readonly record struct Matrix2D(double M11, double M12, double M21, doubl
             M21 * p.X + M22 * p.Y + Ty);
     }
 
+    public Rect2D TransformBounds(Rect2D rect)
+    {
+        if (rect.IsEmpty) return Rect2D.Empty;
+        if (this == Identity) return rect;
+
+        var p0 = TransformPoint(new Point2D(rect.MinX, rect.MinY));
+        var p1 = TransformPoint(new Point2D(rect.MaxX, rect.MinY));
+        var p2 = TransformPoint(new Point2D(rect.MaxX, rect.MaxY));
+        var p3 = TransformPoint(new Point2D(rect.MinX, rect.MaxY));
+
+        double minX = Math.Min(Math.Min(p0.X, p1.X), Math.Min(p2.X, p3.X));
+        double minY = Math.Min(Math.Min(p0.Y, p1.Y), Math.Min(p2.Y, p3.Y));
+        double maxX = Math.Max(Math.Max(p0.X, p1.X), Math.Max(p2.X, p3.X));
+        double maxY = Math.Max(Math.Max(p0.Y, p1.Y), Math.Max(p2.Y, p3.Y));
+        return Rect2D.FromMinMax(minX, minY, maxX, maxY);
+    }
+
     public bool TryInvert(out Matrix2D inverse)
     {
         double det = M11 * M22 - M12 * M21;

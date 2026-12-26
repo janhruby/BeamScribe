@@ -847,4 +847,162 @@ public class CanvasPerformanceAndGatingTests
                 Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    [Fact]
+    public void CanvasRenderer_Render_AppliesDragDeltaPreviewWithZeroRebuildsAndUpdatedCulling()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var layerId = doc.Layers[0].Id;
+
+        var selectedEllipse = new EllipseShape
+        {
+            LayerId = layerId,
+            LocalWidth = 40,
+            LocalHeight = 40,
+            Transform = Matrix2D.CreateTranslation(50, 50)
+        };
+        var selectedGroup = new GroupShape
+        {
+            LayerId = layerId,
+            Transform = Matrix2D.CreateTranslation(120, 60),
+            Children = new List<ShapeItem>
+            {
+                new RectangleShape { LayerId = layerId, LocalWidth = 20, LocalHeight = 20 }
+            }
+        };
+        var unselectedRect = new RectangleShape
+        {
+            LayerId = layerId,
+            LocalWidth = 30,
+            LocalHeight = 20,
+            Transform = Matrix2D.CreateTranslation(220, 80)
+        };
+        var offscreenSelected = new RectangleShape
+        {
+            LayerId = layerId,
+            LocalWidth = 20,
+            LocalHeight = 20,
+            Transform = Matrix2D.CreateTranslation(2000, 2000)
+        };
+
+        doc.Shapes.Add(selectedEllipse);
+        doc.Shapes.Add(selectedGroup);
+        doc.Shapes.Add(unselectedRect);
+        doc.Shapes.Add(offscreenSelected);
+
+        var selectedIds = new HashSet<Guid> { selectedEllipse.Id, selectedGroup.Id };
+        var machine = new MachineProfile { WorkAreaWidthMm = 400, WorkAreaHeightMm = 400 };
+        var viewport = new CanvasViewport();
+        viewport.ZoomToFit(824, 624, 400, 400);
+
+        using var surface = SKSurface.Create(new SKImageInfo(824, 624));
+        using var renderer = new CanvasRenderer();
+
+        // Initial warm render
+        var baseState = CreateRenderState(doc, machine, selectedIds);
+        renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, baseState);
+        Assert.Equal(3, renderer.LastDrawnLeafCount);
+        Assert.Equal(1, renderer.LastCulledShapeCount);
+        Assert.Equal(3, renderer.LastRebuiltPathCount);
+
+        // Repeated move, rotate, and scale drag previews must perform zero SKPath rebuilds
+        Matrix2D[] dragDeltas =
+        [
+            Matrix2D.CreateTranslation(15, 10),
+            Matrix2D.CreateTranslation(45, -20),
+            Matrix2D.CreateRotationDegrees(30, 100, 70),
+            Matrix2D.CreateRotationDegrees(75, 100, 70),
+            Matrix2D.CreateScale(1.5, 1.5, 50, 50),
+            Matrix2D.CreateScale(0.75, 1.25, 50, 50)
+        ];
+
+        foreach (var delta in dragDeltas)
+        {
+            var dragState = baseState with { DragDeltaMatrix = delta };
+            renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, dragState);
+            Assert.Equal(3, renderer.LastDrawnLeafCount);
+            Assert.Equal(0, renderer.LastRebuiltPathCount);
+        }
+
+        // Dragging selected shapes off-screen must cull them using preview-transformed bounds
+        var offscreenDeltaState = baseState with { DragDeltaMatrix = Matrix2D.CreateTranslation(5000, 5000) };
+        renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, offscreenDeltaState);
+        Assert.Equal(1, renderer.LastDrawnLeafCount);
+        Assert.Equal(3, renderer.LastCulledShapeCount);
+        Assert.Equal(0, renderer.LastRebuiltPathCount);
+
+        // Dragging an initially off-screen selected shape into the viewport must draw it
+        var offscreenOnlyIds = new HashSet<Guid> { offscreenSelected.Id };
+        var pullIntoViewState = CreateRenderState(doc, machine, offscreenOnlyIds) with
+        {
+            DragDeltaMatrix = Matrix2D.CreateTranslation(-1900, -1900)
+        };
+        renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, pullIntoViewState);
+        Assert.Equal(4, renderer.LastDrawnLeafCount);
+        Assert.Equal(0, renderer.LastCulledShapeCount);
+        Assert.Equal(1, renderer.LastRebuiltPathCount);
+
+        // Subsequent drag frames for the newly cached shape also perform zero rebuilds
+        var pullFurtherState = pullIntoViewState with
+        {
+            DragDeltaMatrix = Matrix2D.CreateTranslation(-1880, -1890)
+        };
+        renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, pullFurtherState);
+        Assert.Equal(4, renderer.LastDrawnLeafCount);
+        Assert.Equal(0, renderer.LastRebuiltPathCount);
+    }
+
+    [Fact]
+    public void TransformBarViewModel_SyncFromInteractivePreview_UpdatesFieldsWithoutScanningDocument()
+    {
+        int documentAccesses = 0;
+        var selection = new SelectionState();
+        var undoRedo = new BeamScribe.Core.Editing.UndoRedoManager();
+        var vm = new TransformBarViewModel(
+            () =>
+            {
+                documentAccesses++;
+                throw new InvalidOperationException("Document must not be scanned during interactive drag preview.");
+            },
+            selection,
+            undoRedo,
+            () => { });
+
+        // Single rounded rectangle move/resize/rotate preview
+        vm.SyncFromInteractivePreview(new InteractiveTransformPreview(
+            Bounds: new Rect2D(25.5, 40.25, 80.0, 30.5),
+            SelectedCount: 1,
+            SingleShapeName: "Rounded Rect",
+            SingleRotationDegrees: 45.0,
+            SingleCornerRadius: 6.25));
+
+        Assert.Equal(0, documentAccesses);
+        Assert.True(vm.HasSelection);
+        Assert.True(vm.CanEditCornerRadius);
+        Assert.Equal("25.50", vm.NumX);
+        Assert.Equal("40.25", vm.NumY);
+        Assert.Equal("80.00", vm.NumW);
+        Assert.Equal("30.50", vm.NumH);
+        Assert.Equal("45.0", vm.NumRot);
+        Assert.Equal("6.25", vm.NumCornerRadius);
+        Assert.Equal("Rounded Rect (80.0 × 30.5 mm)", vm.SelectionStatusText);
+
+        // Multi-shape preview
+        vm.SyncFromInteractivePreview(new InteractiveTransformPreview(
+            Bounds: new Rect2D(10.0, 20.0, 120.0, 90.0),
+            SelectedCount: 5,
+            SingleShapeName: null,
+            SingleRotationDegrees: null,
+            SingleCornerRadius: null));
+
+        Assert.Equal(0, documentAccesses);
+        Assert.True(vm.HasSelection);
+        Assert.False(vm.CanEditCornerRadius);
+        Assert.Equal("10.00", vm.NumX);
+        Assert.Equal("20.00", vm.NumY);
+        Assert.Equal("120.00", vm.NumW);
+        Assert.Equal("90.00", vm.NumH);
+        Assert.Equal("0.0", vm.NumRot);
+        Assert.Equal("5 items (120.0 × 90.0 mm)", vm.SelectionStatusText);
+    }
 }
