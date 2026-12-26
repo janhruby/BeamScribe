@@ -2,8 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading.Tasks;
+using BeamScribe.Core.Editing;
 using BeamScribe.Core.Geometry;
 using BeamScribe.Core.Models;
+using BeamScribe.Core.Toolpath;
 using Xunit;
 
 namespace BeamScribe.Core.Tests;
@@ -273,6 +276,435 @@ public class ShapeCachingAndTraversalTests
     }
 
     [Fact]
+    public void CloneWithNewIds_PreservesWarmWorldAndBoundsCaches_AcrossAllShapeTypes()
+    {
+        var line = new LineShape { X1 = 1, Y1 = 2, X2 = 25, Y2 = 14, Transform = Matrix2D.CreateTranslation(3, 4) };
+        var rect = new RectangleShape { LocalWidth = 30, LocalHeight = 20, CornerRadius = 4, Transform = Matrix2D.CreateTranslation(5, 6) };
+        var ellipse = new EllipseShape { LocalWidth = 24, LocalHeight = 16, Transform = Matrix2D.CreateTranslation(7, 8) };
+        var path = new PathShape
+        {
+            Transform = Matrix2D.CreateTranslation(9, 10),
+            SubPaths = new List<Polyline2D>
+            {
+                new(new[] { new Point2D(0, 0), new Point2D(15, 0), new Point2D(15, 12) }, isClosed: true)
+            }
+        };
+        var text = new TextShape
+        {
+            Text = "CACHE",
+            FontFamily = "Arial",
+            FontSizeMm = 18,
+            Transform = Matrix2D.CreateTranslation(11, 12)
+        };
+
+        // Warm primary (0.05) and secondary (0.08) tolerance caches on originals
+        var linePolys = line.GetCachedWorldPolylines(line.Transform, 0.05);
+        var rectPolys05 = rect.GetCachedWorldPolylines(rect.Transform, 0.05);
+        var rectPolys08 = rect.GetCachedWorldPolylines(rect.Transform, 0.08);
+        var ellipsePolys05 = ellipse.GetCachedWorldPolylines(ellipse.Transform, 0.05);
+        var ellipsePolys08 = ellipse.GetCachedWorldPolylines(ellipse.Transform, 0.08);
+        var pathPolys = path.GetCachedWorldPolylines(path.Transform, 0.05);
+        var textPolys05 = text.GetCachedWorldPolylines(text.Transform, 0.05);
+        var textPolys08 = text.GetCachedWorldPolylines(text.Transform, 0.08);
+        Assert.Equal(2, text.LocalOutlineBuildCount);
+
+        // Cached world polyline collections must be immutable
+        Assert.Throws<NotSupportedException>(() => ((IList<Polyline2D>)pathPolys).Add(pathPolys[0]));
+
+        // Clone each leaf shape and verify warm cache reuse (reference equality)
+        var clonedLine = (LineShape)line.CloneWithNewIds(preserveIds: true);
+        Assert.Same(linePolys, clonedLine.GetCachedWorldPolylines(clonedLine.Transform, 0.05));
+        Assert.Equal(line.GetWorldBounds(0.05), clonedLine.GetWorldBounds(0.05));
+
+        var clonedRect = (RectangleShape)rect.CloneWithNewIds(preserveIds: true);
+        Assert.Same(rectPolys05, clonedRect.GetCachedWorldPolylines(clonedRect.Transform, 0.05));
+        Assert.Same(rectPolys08, clonedRect.GetCachedWorldPolylines(clonedRect.Transform, 0.08));
+        Assert.Equal(rect.GetWorldBounds(0.05), clonedRect.GetWorldBounds(0.05));
+
+        var clonedEllipse = (EllipseShape)ellipse.CloneWithNewIds(preserveIds: true);
+        Assert.Same(ellipsePolys05, clonedEllipse.GetCachedWorldPolylines(clonedEllipse.Transform, 0.05));
+        Assert.Same(ellipsePolys08, clonedEllipse.GetCachedWorldPolylines(clonedEllipse.Transform, 0.08));
+        Assert.Equal(ellipse.GetWorldBounds(0.05), clonedEllipse.GetWorldBounds(0.05));
+
+        var clonedPath = (PathShape)path.CloneWithNewIds(preserveIds: true);
+        Assert.Same(pathPolys, clonedPath.GetCachedWorldPolylines(clonedPath.Transform, 0.05));
+        Assert.Equal(path.GetWorldBounds(0.05), clonedPath.GetWorldBounds(0.05));
+
+        var clonedText = (TextShape)text.CloneWithNewIds(preserveIds: true);
+        Assert.Same(textPolys05, clonedText.GetCachedWorldPolylines(clonedText.Transform, 0.05));
+        Assert.Same(textPolys08, clonedText.GetCachedWorldPolylines(clonedText.Transform, 0.08));
+        Assert.Equal(text.GetWorldBounds(0.05), clonedText.GetWorldBounds(0.05));
+        Assert.Equal(0, clonedText.LocalOutlineBuildCount);
+
+        // GroupShape: warm group and verify cloned children reuse warm caches without sharing child lists
+        var groupChildRect = new RectangleShape { LocalWidth = 10, LocalHeight = 10, Transform = Matrix2D.CreateTranslation(2, 3) };
+        var groupChildText = new TextShape { Text = "GRP", FontFamily = "Arial", FontSizeMm = 14, Transform = Matrix2D.CreateTranslation(20, 5) };
+        var group = new GroupShape
+        {
+            Transform = Matrix2D.CreateTranslation(50, 40),
+            Children = new List<ShapeItem> { groupChildRect, groupChildText }
+        };
+        var origGroupBounds = group.GetWorldBounds(0.05);
+        var origGroupPolys = group.GetCachedWorldPolylines(group.Transform, 0.05);
+        Assert.Equal(1, groupChildText.LocalOutlineBuildCount);
+
+        var clonedGroup = (GroupShape)group.CloneWithNewIds(preserveIds: true);
+        Assert.NotSame(group.Children, clonedGroup.Children);
+        Assert.Equal(origGroupBounds, clonedGroup.GetWorldBounds(0.05));
+        var clonedGroupPolys = clonedGroup.GetCachedWorldPolylines(clonedGroup.Transform, 0.05);
+        Assert.Equal(origGroupPolys.Count, clonedGroupPolys.Count);
+        for (int i = 0; i < origGroupPolys.Count; i++)
+        {
+            Assert.Same(origGroupPolys[i], clonedGroupPolys[i]);
+        }
+
+        var clonedGroupText = Assert.IsType<TextShape>(clonedGroup.Children[1]);
+        Assert.Equal(0, clonedGroupText.LocalOutlineBuildCount);
+    }
+
+    [Fact]
+    public void CloneWithNewIds_BidirectionalMutationIsolation_InvalidatesOnlyMutatedInstance()
+    {
+        static void AssertIsolatedMutation<T>(
+            Func<T> factory,
+            Action<T> mutate,
+            Action<T, Rect2D, Rect2D> assertMutated) where T : ShapeItem
+        {
+            // Direction 1: mutate clone, original stays warm and unchanged
+            var original = factory();
+            var origPolys = original.GetCachedWorldPolylines(original.Transform, 0.05);
+            var origBounds = original.GetWorldBounds(0.05);
+
+            var clone = (T)original.CloneWithNewIds(preserveIds: true);
+            Assert.Same(origPolys, clone.GetCachedWorldPolylines(clone.Transform, 0.05));
+
+            mutate(clone);
+            Assert.Same(origPolys, original.GetCachedWorldPolylines(original.Transform, 0.05));
+            Assert.Equal(origBounds, original.GetWorldBounds(0.05));
+            var clonePolysAfter = clone.GetCachedWorldPolylines(clone.Transform, 0.05);
+            var cloneBoundsAfter = clone.GetWorldBounds(0.05);
+            Assert.NotSame(origPolys, clonePolysAfter);
+            assertMutated(clone, origBounds, cloneBoundsAfter);
+
+            // Direction 2: mutate original, clone stays warm and unchanged
+            var original2 = factory();
+            var orig2Polys = original2.GetCachedWorldPolylines(original2.Transform, 0.05);
+            var orig2Bounds = original2.GetWorldBounds(0.05);
+
+            var clone2 = (T)original2.CloneWithNewIds(preserveIds: true);
+            Assert.Same(orig2Polys, clone2.GetCachedWorldPolylines(clone2.Transform, 0.05));
+
+            mutate(original2);
+            Assert.Same(orig2Polys, clone2.GetCachedWorldPolylines(clone2.Transform, 0.05));
+            Assert.Equal(orig2Bounds, clone2.GetWorldBounds(0.05));
+            var orig2PolysAfter = original2.GetCachedWorldPolylines(original2.Transform, 0.05);
+            var orig2BoundsAfter = original2.GetWorldBounds(0.05);
+            Assert.NotSame(orig2Polys, orig2PolysAfter);
+            assertMutated(original2, orig2Bounds, orig2BoundsAfter);
+        }
+
+        // LineShape properties
+        AssertIsolatedMutation(
+            () => new LineShape { X1 = 0, Y1 = 0, X2 = 10, Y2 = 5 },
+            s => s.X2 = 40,
+            (_, _, after) => Assert.Equal(40, after.MaxX, 4));
+        AssertIsolatedMutation(
+            () => new LineShape { X1 = 0, Y1 = 0, X2 = 10, Y2 = 5 },
+            s => s.Y1 = -10,
+            (_, _, after) => Assert.Equal(-10, after.MinY, 4));
+        AssertIsolatedMutation(
+            () => new LineShape { X1 = 0, Y1 = 0, X2 = 10, Y2 = 5 },
+            s => s.TranslateWorld(20, 15),
+            (_, _, after) => Assert.Equal(30, after.MaxX, 4));
+        AssertIsolatedMutation(
+            () => new LineShape { X1 = 0, Y1 = 0, X2 = 10, Y2 = 5 },
+            s => s.IsVisible = false,
+            (s, _, _) => Assert.False(s.IsVisible));
+
+        // RectangleShape properties
+        AssertIsolatedMutation(
+            () => new RectangleShape { LocalWidth = 20, LocalHeight = 10, CornerRadius = 0 },
+            s => s.LocalWidth = 50,
+            (_, _, after) => Assert.Equal(50, after.Width, 4));
+        AssertIsolatedMutation(
+            () => new RectangleShape { LocalWidth = 20, LocalHeight = 10, CornerRadius = 0 },
+            s => s.LocalHeight = 35,
+            (_, _, after) => Assert.Equal(35, after.Height, 4));
+        AssertIsolatedMutation(
+            () => new RectangleShape { LocalWidth = 20, LocalHeight = 10, CornerRadius = 0 },
+            s => s.CornerRadius = 3,
+            (s, _, _) => Assert.True(s.GetCachedWorldPolylines(s.Transform, 0.05)[0].Points.Count > 4));
+
+        // EllipseShape properties
+        AssertIsolatedMutation(
+            () => new EllipseShape { LocalWidth = 20, LocalHeight = 10 },
+            s => s.LocalWidth = 44,
+            (_, _, after) => Assert.InRange(after.Width, 43.5, 44.0));
+        AssertIsolatedMutation(
+            () => new EllipseShape { LocalWidth = 20, LocalHeight = 10 },
+            s => s.LocalHeight = 36,
+            (_, _, after) => Assert.InRange(after.Height, 35.5, 36.0));
+
+        // PathShape reassignment
+        AssertIsolatedMutation(
+            () => new PathShape
+            {
+                SubPaths = new List<Polyline2D>
+                {
+                    new(new[] { new Point2D(0, 0), new Point2D(10, 0) }, isClosed: false)
+                }
+            },
+            s => s.SubPaths = new List<Polyline2D>
+            {
+                new(new[] { new Point2D(0, 0), new Point2D(80, 30) }, isClosed: false)
+            },
+            (_, _, after) => Assert.Equal(80, after.MaxX, 4));
+
+        // TextShape properties
+        AssertIsolatedMutation(
+            () => new TextShape { Text = "BEAM", FontFamily = "Arial", FontSizeMm = 20 },
+            s => s.Text = "A",
+            (_, before, after) => Assert.True(after.Width < before.Width * 0.5));
+        AssertIsolatedMutation(
+            () => new TextShape { Text = "BEAM", FontFamily = "Arial", FontSizeMm = 20 },
+            s => s.FontSizeMm = 40,
+            (_, before, after) => Assert.True(after.Height > before.Height * 1.5));
+        AssertIsolatedMutation(
+            () => new TextShape { Text = "BEAM", FontFamily = "Arial", FontSizeMm = 20 },
+            s => s.IsBold = true,
+            (s, _, _) => Assert.Equal(1, s.LocalOutlineBuildCount - (s.LocalOutlineBuildCount > 1 ? 1 : 0)));
+        AssertIsolatedMutation(
+            () => new TextShape { Text = "BEAM", FontFamily = "Arial", FontSizeMm = 20 },
+            s => s.IsItalic = true,
+            (s, _, _) => Assert.True(s.IsItalic));
+        AssertIsolatedMutation(
+            () => new TextShape { Text = "BEAM", FontFamily = "Arial", FontSizeMm = 20 },
+            s => s.FontFamily = "Times New Roman",
+            (s, _, _) => Assert.Equal("Times New Roman", s.FontFamily));
+
+        // GroupShape child mutation & Children reassignment
+        var group = new GroupShape
+        {
+            Children = new List<ShapeItem>
+            {
+                new RectangleShape { LocalWidth = 10, LocalHeight = 10 }
+            }
+        };
+        var groupOrigBounds = group.GetWorldBounds(0.05);
+        var clonedGroup = (GroupShape)group.CloneWithNewIds(preserveIds: true);
+        Assert.Equal(groupOrigBounds, clonedGroup.GetWorldBounds(0.05));
+
+        clonedGroup.Children[0].TranslateWorld(50, 0);
+        Assert.Equal(10, group.GetWorldBounds(0.05).MaxX, 4);
+        Assert.Equal(60, clonedGroup.GetWorldBounds(0.05).MaxX, 4);
+
+        group.Children = new List<ShapeItem>
+        {
+            new RectangleShape { LocalWidth = 5, LocalHeight = 5 }
+        };
+        Assert.Equal(5, group.GetWorldBounds(0.05).MaxX, 4);
+        Assert.Equal(60, clonedGroup.GetWorldBounds(0.05).MaxX, 4);
+    }
+
+    [Fact]
+    public void PathShape_CloneWithNewIds_InPlaceSubPathsMutation_InvalidatesOnlyCloneViaGeometryStamp()
+    {
+        var original = new PathShape
+        {
+            SubPaths = new List<Polyline2D>
+            {
+                new(new[] { new Point2D(0, 0), new Point2D(10, 0) }, isClosed: false)
+            }
+        };
+        var origPolys = original.GetCachedWorldPolylines(original.Transform, 0.05);
+        var origBounds = original.GetWorldBounds(0.05);
+
+        var clone = (PathShape)original.CloneWithNewIds(preserveIds: true);
+        Assert.Same(origPolys, clone.GetCachedWorldPolylines(clone.Transform, 0.05));
+
+        // Mutate clone.SubPaths in place without calling the setter
+        clone.SubPaths.Add(new Polyline2D(new[] { new Point2D(0, 0), new Point2D(75, 25) }, isClosed: false));
+
+        var clonePolys = clone.GetCachedWorldPolylines(clone.Transform, 0.05);
+        var cloneBounds = clone.GetWorldBounds(0.05);
+        Assert.NotSame(origPolys, clonePolys);
+        Assert.Equal(2, clonePolys.Count);
+        Assert.Equal(75, cloneBounds.MaxX, 4);
+        Assert.Equal(25, cloneBounds.MaxY, 4);
+
+        // Original remains completely untouched and warm
+        Assert.Single(original.SubPaths);
+        Assert.Same(origPolys, original.GetCachedWorldPolylines(original.Transform, 0.05));
+        Assert.Equal(origBounds, original.GetWorldBounds(0.05));
+    }
+
+    [Fact]
+    public void TextShape_AndPathShape_PreserveCachesAcrossCloneUndoGridArrayAndUngroup()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var layerId = doc.Layers[0].Id;
+
+        var text = new TextShape
+        {
+            Name = "Title",
+            LayerId = layerId,
+            Text = "LASER",
+            FontFamily = "Arial",
+            FontSizeMm = 18,
+            Transform = Matrix2D.CreateTranslation(5, 5)
+        };
+        var path = new PathShape
+        {
+            Name = "Square",
+            LayerId = layerId,
+            SubPaths = new List<Polyline2D>
+            {
+                new(new[] { new Point2D(0, 0), new Point2D(10, 0), new Point2D(10, 10), new Point2D(0, 10) }, isClosed: true)
+            }
+        };
+        doc.Shapes.Add(text);
+        doc.Shapes.Add(path);
+
+        // Warm caches once
+        var origTextPolys = text.GetCachedWorldPolylines(text.Transform, 0.05);
+        var origPathPolys = path.GetCachedWorldPolylines(path.Transform, 0.05);
+        Assert.Equal(1, text.LocalOutlineBuildCount);
+
+        // 1. LaserDocument.Clone preserves world caches and text local outlines
+        var docClone = doc.Clone();
+        var clonedText = Assert.IsType<TextShape>(docClone.Shapes[0]);
+        var clonedPath = Assert.IsType<PathShape>(docClone.Shapes[1]);
+        Assert.Same(origTextPolys, clonedText.GetCachedWorldPolylines(clonedText.Transform, 0.05));
+        Assert.Same(origPathPolys, clonedPath.GetCachedWorldPolylines(clonedPath.Transform, 0.05));
+        Assert.Equal(0, clonedText.LocalOutlineBuildCount);
+
+        // 2. Translating a cloned TextShape recomputes world transform without rebuilding local outlines
+        var origBounds = clonedText.GetWorldBounds(0.05);
+        clonedText.TranslateWorld(40, 25);
+        var movedBounds = clonedText.GetWorldBounds(0.05);
+        Assert.Equal(origBounds.MinX + 40, movedBounds.MinX, 4);
+        Assert.Equal(origBounds.MinY + 25, movedBounds.MinY, 4);
+        Assert.Equal(0, clonedText.LocalOutlineBuildCount);
+
+        // 3. UndoRedoManager PushCheckpoint + Undo restores warm shapes without rebuilding caches
+        var undo = new UndoRedoManager();
+        undo.PushCheckpoint("MovePath", doc);
+        path.TranslateWorld(100, 0);
+        text.TranslateWorld(100, 0);
+        Assert.True(undo.Undo(doc));
+
+        var restoredText = Assert.IsType<TextShape>(doc.Shapes[0]);
+        var restoredPath = Assert.IsType<PathShape>(doc.Shapes[1]);
+        Assert.Same(origTextPolys, restoredText.GetCachedWorldPolylines(restoredText.Transform, 0.05));
+        Assert.Same(origPathPolys, restoredPath.GetCachedWorldPolylines(restoredPath.Transform, 0.05));
+        Assert.Equal(0, restoredText.LocalOutlineBuildCount);
+
+        // 4. DocumentEditor.CreateGridArray reuses flattened Skia glyphs across all grid cells
+        var created = DocumentEditor.CreateGridArray(doc, new[] { restoredText.Id }, rows: 3, columns: 3, xGapMm: 5, yGapMm: 5, undo);
+        Assert.Equal(8, created.Count);
+        foreach (var cell in created)
+        {
+            var cellText = Assert.IsType<TextShape>(cell);
+            Assert.NotEmpty(cellText.GetCachedWorldPolylines(cellText.Transform, 0.05));
+            Assert.False(cellText.GetWorldBounds(0.05).IsEmpty);
+            Assert.Equal(0, cellText.LocalOutlineBuildCount);
+        }
+        Assert.Equal(1, text.LocalOutlineBuildCount);
+        Assert.Equal(0, restoredText.LocalOutlineBuildCount);
+
+        // 5. GroupShape.Ungroup preserves TextShape local outlines after baking group transform
+        var groupedText = (TextShape)text.CloneWithNewIds();
+        var group = new GroupShape
+        {
+            Transform = Matrix2D.CreateTranslation(20, 30),
+            Children = new List<ShapeItem> { groupedText }
+        };
+        var ungrouped = group.Ungroup();
+        var ungroupedText = Assert.IsType<TextShape>(Assert.Single(ungrouped));
+        Assert.NotEmpty(ungroupedText.GetCachedWorldPolylines(ungroupedText.Transform, 0.05));
+        Assert.Equal(0, ungroupedText.LocalOutlineBuildCount);
+    }
+
+    [Fact]
+    public async Task ToolpathGenerator_ConcurrentClonedGenerationWithLiveMutations_PreservesGeometryWithoutExceptions()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var layerId = doc.Layers[0].Id;
+
+        var line = new LineShape { LayerId = layerId, X1 = 0, Y1 = 0, X2 = 30, Y2 = 10 };
+        var rect = new RectangleShape { LayerId = layerId, LocalWidth = 25, LocalHeight = 15, CornerRadius = 3, Transform = Matrix2D.CreateTranslation(40, 0) };
+        var ellipse = new EllipseShape { LayerId = layerId, LocalWidth = 20, LocalHeight = 20, Transform = Matrix2D.CreateTranslation(80, 0) };
+        var path = new PathShape
+        {
+            LayerId = layerId,
+            Transform = Matrix2D.CreateTranslation(120, 0),
+            SubPaths = new List<Polyline2D>
+            {
+                new(new[] { new Point2D(0, 0), new Point2D(15, 0), new Point2D(15, 15), new Point2D(0, 15) }, isClosed: true)
+            }
+        };
+        var text = new TextShape
+        {
+            LayerId = layerId,
+            Text = "BEAM",
+            FontFamily = "Arial",
+            FontSizeMm = 16,
+            Transform = Matrix2D.CreateTranslation(10, 40)
+        };
+        var group = new GroupShape
+        {
+            LayerId = layerId,
+            Transform = Matrix2D.CreateTranslation(0, 80),
+            Children = new List<ShapeItem>
+            {
+                new RectangleShape { LayerId = layerId, LocalWidth = 12, LocalHeight = 12 },
+                new TextShape { LayerId = layerId, Text = "OK", FontFamily = "Arial", FontSizeMm = 12, Transform = Matrix2D.CreateTranslation(20, 0) }
+            }
+        };
+
+        doc.Shapes.AddRange(new ShapeItem[] { line, rect, ellipse, path, text, group });
+
+        var profile = new MachineProfile { CurveToleranceMm = 0.05 };
+        var generator = new ToolpathGenerator();
+        var baseline = generator.Generate(doc, profile);
+
+        // Clone multiple snapshots before starting concurrent reads + live mutations
+        var snapshots = Enumerable.Range(0, 8).Select(_ => doc.Clone()).ToArray();
+
+        var workerTasks = snapshots.Select(snapshot => Task.Run(() =>
+        {
+            var localGenerator = new ToolpathGenerator();
+            for (int iter = 0; iter < 5; iter++)
+            {
+                var job = localGenerator.Generate(snapshot, profile);
+                Assert.Equal(baseline.Moves.Count, job.Moves.Count);
+                Assert.Equal(baseline.Bounds, job.Bounds);
+                Assert.Equal(baseline.TotalCutDistanceMm, job.TotalCutDistanceMm, 6);
+            }
+        })).ToArray();
+
+        // Concurrently mutate and invalidate the live original document on the caller thread
+        for (int i = 0; i < 40; i++)
+        {
+            line.X2 = 30 + i;
+            rect.LocalWidth = 25 + (i % 10);
+            rect.CornerRadius = i % 5;
+            ellipse.LocalHeight = 20 + (i % 7);
+            path.SubPaths.Add(new Polyline2D(new[] { new Point2D(0, 0), new Point2D(i + 1, 5) }, isClosed: false));
+            text.Text = $"LIVE_{i}";
+            text.FontSizeMm = 14 + (i % 6);
+            group.Children[0].TranslateWorld(1, 0);
+            foreach (var s in doc.Shapes)
+            {
+                s.InvalidateCache();
+                _ = s.GetWorldBounds(0.05);
+            }
+        }
+
+        await Task.WhenAll(workerTasks);
+    }
+
+    [Fact]
     public void Polyline2D_GetTransformedBounds_MatchesTransformGetBounds()
     {
         var poly = new Polyline2D(new[]
@@ -472,5 +904,50 @@ public class ShapeCachingAndTraversalTests
 
         Assert.Same(primaryAfter, cache.GetOrCreate(0.08));
         Assert.Same(overflowAfter, cache.GetOrCreate(0.05));
+    }
+
+    [Fact]
+    public void ToleranceCache_SetAndClone_OverwritesInPlaceAndIsolatesOverflowBetweenClones()
+    {
+        ToleranceCache<DummyCacheEntry> original = default;
+        var primary1 = new DummyCacheEntry { Value = 1 };
+        var primary2 = new DummyCacheEntry { Value = 2 };
+        var overflow1 = new DummyCacheEntry { Value = 10 };
+        var overflow2 = new DummyCacheEntry { Value = 20 };
+
+        original.Set(0.05, primary1);
+        Assert.True(original.TryGetValue(0.05, out var found));
+        Assert.Same(primary1, found);
+
+        // Overwriting primary slot at the same tolerance replaces it in place.
+        original.Set(0.05, primary2);
+        Assert.True(original.TryGetValue(0.05, out found));
+        Assert.Same(primary2, found);
+
+        // Adding a secondary tolerance populates overflow.
+        original.Set(0.08, overflow1);
+
+        // Cloning preserves both primary and overflow references while isolating future mutations.
+        var clone = original.Clone();
+        Assert.True(clone.TryGetValue(0.05, out var clonedPrimary));
+        Assert.Same(primary2, clonedPrimary);
+        Assert.True(clone.TryGetValue(0.08, out var clonedOverflow));
+        Assert.Same(overflow1, clonedOverflow);
+
+        // Mutating clone's overflow does not affect original.
+        clone.Set(0.08, overflow2);
+        Assert.True(clone.TryGetValue(0.08, out var updatedCloneOverflow));
+        Assert.Same(overflow2, updatedCloneOverflow);
+        Assert.True(original.TryGetValue(0.08, out var originalOverflowAfter));
+        Assert.Same(overflow1, originalOverflowAfter);
+
+        // Clearing original does not affect clone.
+        original.Clear();
+        Assert.False(original.TryGetValue(0.05, out _));
+        Assert.False(original.TryGetValue(0.08, out _));
+        Assert.True(clone.TryGetValue(0.05, out var clonePrimaryAfterClear));
+        Assert.Same(primary2, clonePrimaryAfterClear);
+        Assert.True(clone.TryGetValue(0.08, out var cloneOverflowAfterClear));
+        Assert.Same(overflow2, cloneOverflowAfterClear);
     }
 }

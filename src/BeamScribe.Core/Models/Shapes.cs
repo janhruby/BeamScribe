@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Serialization;
 using BeamScribe.Core.Geometry;
@@ -5,45 +6,23 @@ using SkiaSharp;
 
 namespace BeamScribe.Core.Models;
 
-internal struct ToleranceCache<T> where T : class, new()
+internal struct ToleranceCache<T> where T : class
 {
     private double _primaryTol;
     private T? _primaryEntry;
     private Dictionary<double, T>? _overflow;
 
-    public T GetOrCreate(double tolerance)
-    {
-        if (_primaryEntry != null && _primaryTol == tolerance)
-        {
-            return _primaryEntry;
-        }
-
-        if (_primaryEntry == null)
-        {
-            _primaryTol = tolerance;
-            _primaryEntry = new T();
-            return _primaryEntry;
-        }
-
-        _overflow ??= new Dictionary<double, T>(2);
-        if (!_overflow.TryGetValue(tolerance, out var entry))
-        {
-            entry = new T();
-            _overflow[tolerance] = entry;
-        }
-
-        return entry;
-    }
-
     public readonly bool TryGetValue(double tolerance, [NotNullWhen(true)] out T? entry)
     {
-        if (_primaryEntry != null && _primaryTol == tolerance)
+        var primary = _primaryEntry;
+        if (primary != null && _primaryTol == tolerance)
         {
-            entry = _primaryEntry;
+            entry = primary;
             return true;
         }
 
-        if (_overflow != null && _overflow.TryGetValue(tolerance, out entry))
+        var overflow = _overflow;
+        if (overflow != null && overflow.TryGetValue(tolerance, out entry))
         {
             return true;
         }
@@ -52,11 +31,48 @@ internal struct ToleranceCache<T> where T : class, new()
         return false;
     }
 
+    public void Set(double tolerance, T entry)
+    {
+        if (_primaryEntry == null || _primaryTol == tolerance)
+        {
+            _primaryTol = tolerance;
+            _primaryEntry = entry;
+            return;
+        }
+
+        _overflow ??= new Dictionary<double, T>(2);
+        _overflow[tolerance] = entry;
+    }
+
     public void Clear()
     {
         _primaryTol = double.NaN;
         _primaryEntry = null;
-        _overflow?.Clear();
+        _overflow = null;
+    }
+
+    public readonly ToleranceCache<T> Clone() => new()
+    {
+        _primaryTol = _primaryTol,
+        _primaryEntry = _primaryEntry,
+        _overflow = _overflow is { Count: > 0 } overflow
+            ? new Dictionary<double, T>(overflow)
+            : null
+    };
+}
+
+internal static class ToleranceCacheExtensions
+{
+    public static T GetOrCreate<T>(ref this ToleranceCache<T> cache, double tolerance) where T : class, new()
+    {
+        if (cache.TryGetValue(tolerance, out var existing))
+        {
+            return existing;
+        }
+
+        var created = new T();
+        cache.Set(tolerance, created);
+        return created;
     }
 }
 
@@ -69,13 +85,26 @@ internal struct ToleranceCache<T> where T : class, new()
 [JsonDerivedType(typeof(GroupShape), "group")]
 public abstract class ShapeItem
 {
+    protected static readonly ReadOnlyCollection<Polyline2D> EmptyPolylines = Array.AsReadOnly(Array.Empty<Polyline2D>());
+
     private sealed class CachedWorldGeometry
     {
-        public Matrix2D WorldTransform;
-        public long Stamp;
-        public List<Polyline2D>? Polylines;
-        public Rect2D Bounds;
-        public bool HasBounds;
+        public Matrix2D WorldTransform { get; }
+        public long Stamp { get; }
+        public ReadOnlyCollection<Polyline2D>? Polylines { get; }
+        public Rect2D Bounds { get; }
+
+        public CachedWorldGeometry(
+            Matrix2D worldTransform,
+            long stamp,
+            ReadOnlyCollection<Polyline2D>? polylines,
+            Rect2D bounds)
+        {
+            WorldTransform = worldTransform;
+            Stamp = stamp;
+            Polylines = polylines;
+            Bounds = bounds;
+        }
     }
 
     private Matrix2D _transform = Matrix2D.Identity;
@@ -148,34 +177,16 @@ public abstract class ShapeItem
     {
         double cacheTol = LocalGeometryDependsOnTolerance ? toleranceMm : 0.0;
         long stamp = GetGeometryStamp();
-        var entry = GetOrCreateCacheEntry(cacheTol);
+        _worldCache.TryGetValue(cacheTol, out var entry);
 
-        if (entry.Polylines != null && entry.WorldTransform == worldTransform && entry.Stamp == stamp)
+        if (entry != null && entry.Polylines != null && entry.WorldTransform == worldTransform && entry.Stamp == stamp)
         {
             return entry.Polylines;
         }
 
-        bool hasExistingBounds = entry.HasBounds && entry.WorldTransform == worldTransform && entry.Stamp == stamp;
-        var local = GetLocalPolylinesInternal(toleranceMm);
-        var result = new List<Polyline2D>(local.Count);
-        var bounds = hasExistingBounds ? entry.Bounds : Rect2D.Empty;
-        bool isIdentity = worldTransform == Matrix2D.Identity;
-        for (int i = 0; i < local.Count; i++)
-        {
-            var poly = isIdentity ? local[i] : local[i].Transform(worldTransform);
-            result.Add(poly);
-            if (!hasExistingBounds)
-            {
-                bounds = bounds.Union(poly.GetBounds());
-            }
-        }
-
-        entry.WorldTransform = worldTransform;
-        entry.Stamp = stamp;
-        entry.Polylines = result;
-        entry.Bounds = bounds;
-        entry.HasBounds = true;
-        return result;
+        bool hasExistingBounds = entry != null && entry.WorldTransform == worldTransform && entry.Stamp == stamp;
+        var existingBounds = hasExistingBounds ? entry!.Bounds : Rect2D.Empty;
+        return ComputeAndStoreCacheEntry(cacheTol, worldTransform, toleranceMm, stamp, hasExistingBounds, existingBounds).Polylines!;
     }
 
     public virtual Rect2D GetWorldBounds(double toleranceMm = 0.05)
@@ -185,16 +196,9 @@ public abstract class ShapeItem
     {
         double cacheTol = LocalGeometryDependsOnTolerance ? toleranceMm : 0.0;
         long stamp = GetGeometryStamp();
-        var entry = GetOrCreateCacheEntry(cacheTol);
-
-        if (entry.HasBounds && entry.WorldTransform == worldTransform && entry.Stamp == stamp)
+        if (_worldCache.TryGetValue(cacheTol, out var entry) && entry.WorldTransform == worldTransform && entry.Stamp == stamp)
         {
             return entry.Bounds;
-        }
-
-        if (entry.WorldTransform != worldTransform || entry.Stamp != stamp)
-        {
-            entry.Polylines = null;
         }
 
         var local = GetLocalPolylinesInternal(toleranceMm);
@@ -204,10 +208,7 @@ public abstract class ShapeItem
             bounds = bounds.Union(local[i].GetTransformedBounds(worldTransform));
         }
 
-        entry.WorldTransform = worldTransform;
-        entry.Stamp = stamp;
-        entry.Bounds = bounds;
-        entry.HasBounds = true;
+        _worldCache.Set(cacheTol, new CachedWorldGeometry(worldTransform, stamp, polylines: null, bounds));
         return bounds;
     }
 
@@ -217,8 +218,47 @@ public abstract class ShapeItem
         return _worldCache.TryGetValue(cacheTol, out var entry) && entry.Polylines != null;
     }
 
-    private CachedWorldGeometry GetOrCreateCacheEntry(double cacheTol)
-        => _worldCache.GetOrCreate(cacheTol);
+    private CachedWorldGeometry ComputeAndStoreCacheEntry(
+        double cacheTol,
+        Matrix2D worldTransform,
+        double toleranceMm,
+        long stamp,
+        bool hasExistingBounds,
+        Rect2D existingBounds)
+    {
+        var local = GetLocalPolylinesInternal(toleranceMm);
+        ReadOnlyCollection<Polyline2D> polylines;
+        var bounds = hasExistingBounds ? existingBounds : Rect2D.Empty;
+        if (local.Count == 0)
+        {
+            polylines = EmptyPolylines;
+        }
+        else
+        {
+            var transformedPolys = new Polyline2D[local.Count];
+            bool isIdentity = worldTransform == Matrix2D.Identity;
+            for (int i = 0; i < local.Count; i++)
+            {
+                var poly = isIdentity ? local[i] : local[i].Transform(worldTransform);
+                transformedPolys[i] = poly;
+                if (!hasExistingBounds)
+                {
+                    bounds = bounds.Union(poly.GetBounds());
+                }
+            }
+            polylines = Array.AsReadOnly(transformedPolys);
+        }
+
+        var entry = new CachedWorldGeometry(worldTransform, stamp, polylines, bounds);
+        _worldCache.Set(cacheTol, entry);
+        return entry;
+    }
+
+    protected void CopyCacheFrom(ShapeItem source)
+    {
+        _geometryVersion = source._geometryVersion;
+        _worldCache = source._worldCache.Clone();
+    }
 
     public virtual bool HitTest(Point2D worldPoint, double toleranceMm = 2.0)
         => HitTestWithTransform(worldPoint, toleranceMm, Transform);
@@ -379,19 +419,24 @@ public sealed class LineShape : ShapeItem
         };
     }
 
-    public override ShapeItem CloneWithNewIds(bool preserveIds = false) => new LineShape
+    public override ShapeItem CloneWithNewIds(bool preserveIds = false)
     {
-        Id = preserveIds ? Id : Guid.NewGuid(),
-        Name = Name,
-        LayerId = LayerId,
-        Transform = Transform,
-        IsVisible = IsVisible,
-        IsLocked = IsLocked,
-        X1 = X1,
-        Y1 = Y1,
-        X2 = X2,
-        Y2 = Y2
-    };
+        var clone = new LineShape
+        {
+            Id = preserveIds ? Id : Guid.NewGuid(),
+            Name = Name,
+            LayerId = LayerId,
+            Transform = Transform,
+            IsVisible = IsVisible,
+            IsLocked = IsLocked,
+            X1 = X1,
+            Y1 = Y1,
+            X2 = X2,
+            Y2 = Y2
+        };
+        clone.CopyCacheFrom(this);
+        return clone;
+    }
 }
 
 public abstract class SizedShape : ShapeItem
@@ -504,18 +549,23 @@ public sealed class RectangleShape : SizedShape
         return PathFlattener.FlattenSKPath(path, toleranceMm);
     }
 
-    public override ShapeItem CloneWithNewIds(bool preserveIds = false) => new RectangleShape
+    public override ShapeItem CloneWithNewIds(bool preserveIds = false)
     {
-        Id = preserveIds ? Id : Guid.NewGuid(),
-        Name = Name,
-        LayerId = LayerId,
-        Transform = Transform,
-        IsVisible = IsVisible,
-        IsLocked = IsLocked,
-        LocalWidth = LocalWidth,
-        LocalHeight = LocalHeight,
-        CornerRadius = CornerRadius
-    };
+        var clone = new RectangleShape
+        {
+            Id = preserveIds ? Id : Guid.NewGuid(),
+            Name = Name,
+            LayerId = LayerId,
+            Transform = Transform,
+            IsVisible = IsVisible,
+            IsLocked = IsLocked,
+            LocalWidth = LocalWidth,
+            LocalHeight = LocalHeight,
+            CornerRadius = CornerRadius
+        };
+        clone.CopyCacheFrom(this);
+        return clone;
+    }
 }
 
 public sealed class EllipseShape : SizedShape
@@ -541,17 +591,22 @@ public sealed class EllipseShape : SizedShape
         return new List<Polyline2D>(1) { new(pts, isClosed: true, takeOwnership: true) };
     }
 
-    public override ShapeItem CloneWithNewIds(bool preserveIds = false) => new EllipseShape
+    public override ShapeItem CloneWithNewIds(bool preserveIds = false)
     {
-        Id = preserveIds ? Id : Guid.NewGuid(),
-        Name = Name,
-        LayerId = LayerId,
-        Transform = Transform,
-        IsVisible = IsVisible,
-        IsLocked = IsLocked,
-        LocalWidth = LocalWidth,
-        LocalHeight = LocalHeight
-    };
+        var clone = new EllipseShape
+        {
+            Id = preserveIds ? Id : Guid.NewGuid(),
+            Name = Name,
+            LayerId = LayerId,
+            Transform = Transform,
+            IsVisible = IsVisible,
+            IsLocked = IsLocked,
+            LocalWidth = LocalWidth,
+            LocalHeight = LocalHeight
+        };
+        clone.CopyCacheFrom(this);
+        return clone;
+    }
 }
 
 public sealed class PathShape : ShapeItem
@@ -598,21 +653,26 @@ public sealed class PathShape : ShapeItem
     protected override IReadOnlyList<Polyline2D> GetLocalPolylinesInternal(double toleranceMm = 0.05)
         => _subPaths;
 
-    public override ShapeItem CloneWithNewIds(bool preserveIds = false) => new PathShape
+    public override ShapeItem CloneWithNewIds(bool preserveIds = false)
     {
-        Id = preserveIds ? Id : Guid.NewGuid(),
-        Name = Name,
-        LayerId = LayerId,
-        Transform = Transform,
-        IsVisible = IsVisible,
-        IsLocked = IsLocked,
-        SubPaths = new List<Polyline2D>(_subPaths)
-    };
+        var clone = new PathShape
+        {
+            Id = preserveIds ? Id : Guid.NewGuid(),
+            Name = Name,
+            LayerId = LayerId,
+            Transform = Transform,
+            IsVisible = IsVisible,
+            IsLocked = IsLocked,
+            SubPaths = new List<Polyline2D>(_subPaths)
+        };
+        clone.CopyCacheFrom(this);
+        return clone;
+    }
 }
 
 public sealed class TextShape : ShapeItem
 {
-    private readonly Dictionary<double, List<Polyline2D>> _localPolylinesByTolerance = new(2);
+    private Dictionary<double, ReadOnlyCollection<Polyline2D>>? _localPolylinesByTolerance;
     private string _text = "Text";
     private string _fontFamily = "Arial";
     private double _fontSizeMm = 20;
@@ -680,7 +740,7 @@ public sealed class TextShape : ShapeItem
 
     private void InvalidateLocalOutlines()
     {
-        _localPolylinesByTolerance.Clear();
+        _localPolylinesByTolerance = null;
         InvalidateCache();
     }
 
@@ -692,9 +752,10 @@ public sealed class TextShape : ShapeItem
 
     protected override IReadOnlyList<Polyline2D> GetLocalPolylinesInternal(double toleranceMm = 0.05)
     {
-        if (string.IsNullOrEmpty(Text)) return Array.Empty<Polyline2D>();
+        if (string.IsNullOrEmpty(Text)) return EmptyPolylines;
 
-        if (_localPolylinesByTolerance.TryGetValue(toleranceMm, out var cached))
+        var localCache = _localPolylinesByTolerance;
+        if (localCache != null && localCache.TryGetValue(toleranceMm, out var cached))
         {
             return cached;
         }
@@ -711,16 +772,15 @@ public sealed class TextShape : ShapeItem
         using var path = font.GetTextPath(boundedText, SKPoint.Empty);
         if (path == null || path.IsEmpty)
         {
-            var empty = new List<Polyline2D>();
-            _localPolylinesByTolerance[toleranceMm] = empty;
-            return empty;
+            StoreLocalPolylines(toleranceMm, EmptyPolylines);
+            return EmptyPolylines;
         }
 
         var raw = PathFlattener.FlattenSKPath(path, toleranceMm);
         if (raw.Count == 0)
         {
-            _localPolylinesByTolerance[toleranceMm] = raw;
-            return raw;
+            StoreLocalPolylines(toleranceMm, EmptyPolylines);
+            return EmptyPolylines;
         }
 
         // Skia text path has Y pointing down (negative Y above baseline).
@@ -739,14 +799,14 @@ public sealed class TextShape : ShapeItem
 
         if (double.IsInfinity(minX))
         {
-            var empty = new List<Polyline2D>();
-            _localPolylinesByTolerance[toleranceMm] = empty;
-            return empty;
+            StoreLocalPolylines(toleranceMm, EmptyPolylines);
+            return EmptyPolylines;
         }
 
-        var flipped = new List<Polyline2D>(raw.Count);
-        foreach (var poly in raw)
+        var flipped = new Polyline2D[raw.Count];
+        for (int pIdx = 0; pIdx < raw.Count; pIdx++)
         {
+            var poly = raw[pIdx];
             var srcPts = poly.Points;
             var pts = new Point2D[srcPts.Count];
             for (int i = 0; i < srcPts.Count; i++)
@@ -754,27 +814,43 @@ public sealed class TextShape : ShapeItem
                 var p = srcPts[i];
                 pts[i] = new Point2D(p.X - minX, -p.Y - minY);
             }
-            flipped.Add(new Polyline2D(pts, poly.IsClosed, takeOwnership: true));
+            flipped[pIdx] = new Polyline2D(pts, poly.IsClosed, takeOwnership: true);
         }
 
-        _localPolylinesByTolerance[toleranceMm] = flipped;
-        return flipped;
+        var result = Array.AsReadOnly(flipped);
+        StoreLocalPolylines(toleranceMm, result);
+        return result;
     }
 
-    public override ShapeItem CloneWithNewIds(bool preserveIds = false) => new TextShape
+    private void StoreLocalPolylines(double toleranceMm, ReadOnlyCollection<Polyline2D> polylines)
     {
-        Id = preserveIds ? Id : Guid.NewGuid(),
-        Name = Name,
-        LayerId = LayerId,
-        Transform = Transform,
-        IsVisible = IsVisible,
-        IsLocked = IsLocked,
-        Text = Text,
-        FontFamily = FontFamily,
-        FontSizeMm = FontSizeMm,
-        IsBold = IsBold,
-        IsItalic = IsItalic
-    };
+        _localPolylinesByTolerance ??= new Dictionary<double, ReadOnlyCollection<Polyline2D>>(2);
+        _localPolylinesByTolerance[toleranceMm] = polylines;
+    }
+
+    public override ShapeItem CloneWithNewIds(bool preserveIds = false)
+    {
+        var clone = new TextShape
+        {
+            Id = preserveIds ? Id : Guid.NewGuid(),
+            Name = Name,
+            LayerId = LayerId,
+            Transform = Transform,
+            IsVisible = IsVisible,
+            IsLocked = IsLocked,
+            Text = Text,
+            FontFamily = FontFamily,
+            FontSizeMm = FontSizeMm,
+            IsBold = IsBold,
+            IsItalic = IsItalic
+        };
+        clone.CopyCacheFrom(this);
+        if (_localPolylinesByTolerance is { Count: > 0 } localCache)
+        {
+            clone._localPolylinesByTolerance = new Dictionary<double, ReadOnlyCollection<Polyline2D>>(localCache);
+        }
+        return clone;
+    }
 }
 
 public sealed class GroupShape : ShapeItem
@@ -1123,14 +1199,19 @@ public sealed class GroupShape : ShapeItem
         return detached;
     }
 
-    public override ShapeItem CloneWithNewIds(bool preserveIds = false) => new GroupShape
+    public override ShapeItem CloneWithNewIds(bool preserveIds = false)
     {
-        Id = preserveIds ? Id : Guid.NewGuid(),
-        Name = Name,
-        LayerId = LayerId,
-        Transform = Transform,
-        IsVisible = IsVisible,
-        IsLocked = IsLocked,
-        Children = Children.Select(c => c.CloneWithNewIds(preserveIds)).ToList()
-    };
+        var clone = new GroupShape
+        {
+            Id = preserveIds ? Id : Guid.NewGuid(),
+            Name = Name,
+            LayerId = LayerId,
+            Transform = Transform,
+            IsVisible = IsVisible,
+            IsLocked = IsLocked,
+            Children = Children.Select(c => c.CloneWithNewIds(preserveIds)).ToList()
+        };
+        clone.CopyCacheFrom(this);
+        return clone;
+    }
 }
