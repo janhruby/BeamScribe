@@ -607,6 +607,120 @@ public class GrblProtocolAndStreamerTests
         Assert.Equal(string.Empty, transport.PortName);
     }
 
+    [Fact]
+    public async Task StreamJob_StripsMultipleCommentsTrailingSemicolonAndHandlesUnclosedParen()
+    {
+        var fake = new FakeGrblTransport();
+        var sentLines = new List<string>();
+        fake.OnSendLine = line =>
+        {
+            sentLines.Add(line);
+            fake.EmitLine("ok");
+        };
+
+        using var grbl = new GrblController(transportFactory: _ => fake);
+        await grbl.ConnectAsync("COM1", 115200, new GrblConnectionOptions(StreamingMode: GrblStreamingMode.Synchronous, StatusPollIntervalMs: 0));
+
+        await grbl.StreamJobAsync(new[]
+        {
+            "",
+            "   ",
+            "; full line comment",
+            "(first comment) (second comment)",
+            " (a) (b) ; trailing comment ",
+            "(lead) G1 X10 (mid X99) Y20 (tail Y88)",
+            "G1 X15 Y25 ; move to target (X99)",
+            "(lead) G1 X12 Y18 (unclosed"
+        });
+
+        Assert.Equal(
+            new[]
+            {
+                "G1 X10  Y20",
+                "G1 X15 Y25",
+                "G1 X12 Y18 (unclosed"
+            },
+            sentLines);
+
+        await grbl.DisconnectAsync();
+    }
+
+    [Fact]
+    public async Task VirtualGrblTransport_StripsMultipleCommentsTrailingSemicolonAndHandlesUnclosedParen()
+    {
+        using var transport = new VirtualGrblTransport(speedMultiplier: 100.0);
+        var parser = new GrblStatusParser();
+        int okCount = 0;
+        GrblStatus? lastStatus = null;
+
+        transport.LineReceived += line =>
+        {
+            if (line.Equals("ok", StringComparison.OrdinalIgnoreCase))
+            {
+                Interlocked.Increment(ref okCount);
+            }
+            else if (parser.TryParse(line, out var status))
+            {
+                lastStatus = status;
+            }
+        };
+
+        await transport.ConnectAsync(SerialGrblTransport.VirtualPortName, 115200);
+
+        await transport.SendLineAsync("G90");
+        await transport.SendLineAsync("M3 S500");
+
+        int okBeforeComments = Volatile.Read(ref okCount);
+        await transport.SendLineAsync("   ");
+        await transport.SendLineAsync("; semicolon comment");
+        await transport.SendLineAsync("(first) (second)");
+        await transport.SendLineAsync(" (a) (b) ; trailing ");
+        Assert.Equal(okBeforeComments + 4, Volatile.Read(ref okCount));
+
+        async Task<GrblStatus> WaitForIdleAtAsync(double expectedX, double expectedY)
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                transport.SendRealtimeByte((byte)'?');
+                var status = lastStatus;
+                if (status != null &&
+                    status.State == GrblState.Idle &&
+                    Math.Abs(status.MachinePos.X - expectedX) < 0.01 &&
+                    Math.Abs(status.MachinePos.Y - expectedY) < 0.01)
+                {
+                    return status;
+                }
+                await Task.Delay(20);
+            }
+
+            transport.SendRealtimeByte((byte)'?');
+            return lastStatus ?? throw new InvalidOperationException("No status report received from simulator.");
+        }
+
+        // Multiple parenthesized comments containing G-code-like tokens must all be stripped
+        await transport.SendLineAsync("(lead) G1 X10 (X99 M5) Y20 (Y88 F100) F6000");
+        var afterMultiComment = await WaitForIdleAtAsync(10.0, 20.0);
+        Assert.Equal(10.0, afterMultiComment.MachinePos.X, 2);
+        Assert.Equal(20.0, afterMultiComment.MachinePos.Y, 2);
+        Assert.Equal(500, afterMultiComment.SpindleS);
+
+        // Trailing semicolon comment must be stripped
+        await transport.SendLineAsync("G1 X15 Y25 F6000 ; X99 Y99 M5");
+        var afterSemicolon = await WaitForIdleAtAsync(15.0, 25.0);
+        Assert.Equal(15.0, afterSemicolon.MachinePos.X, 2);
+        Assert.Equal(25.0, afterSemicolon.MachinePos.Y, 2);
+        Assert.Equal(500, afterSemicolon.SpindleS);
+
+        // Unclosed parenthesis must stop stripping cleanly without throwing or looping forever
+        await transport.SendLineAsync("(lead) G1 X20 Y30 F6000 (unclosed");
+        var afterUnclosed = await WaitForIdleAtAsync(20.0, 30.0);
+        Assert.Equal(20.0, afterUnclosed.MachinePos.X, 2);
+        Assert.Equal(30.0, afterUnclosed.MachinePos.Y, 2);
+        Assert.Equal(500, afterUnclosed.SpindleS);
+
+        await transport.DisconnectAsync();
+    }
+
     private static Task<GrblStatus> WaitForIdleStatusAsync(VirtualGrblTransport sim, Func<GrblStatus?> getLatest)
         => WaitForStatusAsync(sim, getLatest, s => s.State == GrblState.Idle);
 
