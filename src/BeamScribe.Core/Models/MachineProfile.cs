@@ -35,7 +35,6 @@ public sealed class MachineProfile
     public double FramePowerPercent { get; set; } = 1.5;
     public double FrameSpeedMmPerMin { get; set; } = 3000.0;
     public double FirePowerPercent { get; set; } = 1.5;
-    public double DefaultOverscanMm { get; set; } = 2.5;
     public double CurveToleranceMm { get; set; } = 0.05;
     public double TravelSpeedEstimateMmPerMin { get; set; } = 4000.0;
     public bool AutoConnectOnStartup { get; set; } = true;
@@ -65,7 +64,6 @@ public sealed class MachineProfile
         FramePowerPercent = FramePowerPercent,
         FrameSpeedMmPerMin = FrameSpeedMmPerMin,
         FirePowerPercent = FirePowerPercent,
-        DefaultOverscanMm = DefaultOverscanMm,
         CurveToleranceMm = CurveToleranceMm,
         TravelSpeedEstimateMmPerMin = TravelSpeedEstimateMmPerMin,
         AutoConnectOnStartup = AutoConnectOnStartup,

@@ -162,7 +162,6 @@ public sealed class JsonStore
             FramePowerPercent = 1.5,
             FrameSpeedMmPerMin = 3000,
             FirePowerPercent = 1.5,
-            DefaultOverscanMm = 2.5,
             CurveToleranceMm = 0.05,
             AutoConnectOnStartup = true,
             StreamingMode = GrblStreamingMode.Synchronous,
