@@ -96,7 +96,7 @@ public class GCodePreviewTests
     }
 
     [Fact]
-    public void ExportGCodeCommand_WhenConfirmed_WritesLinesAndUsesExpectedDialogArgs()
+    public async Task ExportGCodeCommand_WhenConfirmed_WritesLinesAndUsesExpectedDialogArgs()
     {
         string tempDir = Path.Combine(Path.GetTempPath(), $"BeamScribe_GCodePreview_{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
@@ -107,7 +107,7 @@ public class GCodePreviewTests
             IReadOnlyList<string> lines = ["G21", "G90", "G0 X0 Y0", "M2"];
             var vm = new GCodePreviewViewModel(new ToolpathJob(), new MachineProfile(), Array.Empty<LaserLayer>(), lines, dialogs);
 
-            vm.ExportGCodeCommand.Execute(null);
+            await vm.ExportGCodeCommand.ExecuteAsync(null);
 
             Assert.Equal(1, dialogs.SaveFileCallCount);
             Assert.Equal("G-Code Files (*.gcode;*.nc)|*.gcode;*.nc|All Files (*.*)|*.*", dialogs.LastSaveFilter);
@@ -123,7 +123,7 @@ public class GCodePreviewTests
     }
 
     [Fact]
-    public void ExportGCodeCommand_WhenCanceled_DoesNotWriteFile()
+    public async Task ExportGCodeCommand_WhenCanceled_DoesNotWriteFile()
     {
         string tempDir = Path.Combine(Path.GetTempPath(), $"BeamScribe_GCodePreview_{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
@@ -133,7 +133,7 @@ public class GCodePreviewTests
             IReadOnlyList<string> lines = ["G21", "G90"];
             var vm = new GCodePreviewViewModel(new ToolpathJob(), new MachineProfile(), Array.Empty<LaserLayer>(), lines, dialogs);
 
-            vm.ExportGCodeCommand.Execute(null);
+            await vm.ExportGCodeCommand.ExecuteAsync(null);
 
             Assert.Equal(1, dialogs.SaveFileCallCount);
             Assert.Empty(Directory.GetFiles(tempDir));

@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using BeamScribe.App.Controls;
@@ -20,16 +22,32 @@ public class AsyncWorkflowAndDragDeferralTests
     private sealed class RecordingDialogService : IDialogService
     {
         public int PreviewCalls { get; private set; }
+        public int OpenCalls { get; private set; }
         public int SaveCalls { get; private set; }
         public int InfoCalls { get; private set; }
         public int ErrorCalls { get; private set; }
+        public int ValidationDialogCalls { get; private set; }
+        public int LastErrorThreadId { get; private set; } = -1;
+        public int LastValidationDialogThreadId { get; private set; } = -1;
+        public string? LastErrorMessage { get; private set; }
+        public string? OpenPathToReturn { get; set; }
         public string? SavePathToReturn { get; set; }
+        public bool ValidationDialogResult { get; set; } = true;
 
         public void ShowInfo(string message, string title) => InfoCalls++;
-        public void ShowError(string message, string title) => ErrorCalls++;
+        public void ShowError(string message, string title)
+        {
+            ErrorCalls++;
+            LastErrorMessage = message;
+            LastErrorThreadId = Environment.CurrentManagedThreadId;
+        }
         public bool ConfirmInfo(string message, string title) => true;
         public bool ConfirmWarning(string message, string title) => true;
-        public string? OpenFile(string filter) => null;
+        public string? OpenFile(string filter)
+        {
+            OpenCalls++;
+            return OpenPathToReturn;
+        }
         public string? SaveFile(string filter, string defaultExt, string fileName)
         {
             SaveCalls++;
@@ -40,7 +58,12 @@ public class AsyncWorkflowAndDragDeferralTests
         public void ShowPresetsDialog(JsonStore store, LaserLayer? targetLayer, Action onApplied, Action? onBeforeApply = null) { }
         public MachineProfile? ShowMachineSettingsDialog(JsonStore store, Guid? activeProfileId) => null;
         public void ShowGCodePreview(ToolpathJob job, MachineProfile machine, IEnumerable<LaserLayer> layers, IReadOnlyList<string> gcode) => PreviewCalls++;
-        public bool ShowImportValidationDialog(string fileName, ImportResult result) => true;
+        public bool ShowImportValidationDialog(string fileName, ImportResult result)
+        {
+            ValidationDialogCalls++;
+            LastValidationDialogThreadId = Environment.CurrentManagedThreadId;
+            return ValidationDialogResult;
+        }
         public void ShowAboutDialog(AboutDialogInfo info, Action? onCheckForUpdates = null) { }
     }
 
@@ -319,6 +342,582 @@ public class AsyncWorkflowAndDragDeferralTests
                 Assert.False(vm.IsJobRunning);
                 Assert.False(vm.IsJobPaused);
                 Assert.Equal("E-STOP", vm.JobProgressText);
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+        });
+    }
+
+    [Fact]
+    public Task MainViewModel_OpenProjectCommand_RunsOffCallerThreadBlocksReEntryAndPreservesStateOnError()
+    {
+        return RunOnStaThreadAsync(async () =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeAsyncOpenTest_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            try
+            {
+                var savedDoc = LaserDocument.CreateDefault();
+                savedDoc.Shapes.Add(new RectangleShape
+                {
+                    Name = "LoadedRect",
+                    LayerId = savedDoc.Layers[0].Id,
+                    LocalWidth = 30,
+                    LocalHeight = 15
+                });
+                string projectPath = Path.Combine(tempDir, "valid.bsproj");
+                await File.WriteAllTextAsync(projectPath, savedDoc.SerializeToJson());
+
+                var store = new JsonStore(tempDir);
+                var dialogs = new RecordingDialogService { OpenPathToReturn = projectPath };
+                int workerThreadId = -1;
+                bool workerWasThreadPoolThread = false;
+                int deserializeCount = 0;
+
+                using var vm = new MainViewModel(
+                    dialogs,
+                    store,
+                    new StubUpdateService(),
+                    generateToolpath: null,
+                    deserializeProject: json =>
+                    {
+                        Volatile.Write(ref workerThreadId, Environment.CurrentManagedThreadId);
+                        Volatile.Write(ref workerWasThreadPoolThread, Thread.CurrentThread.IsThreadPoolThread);
+                        Interlocked.Increment(ref deserializeCount);
+                        started.TrySetResult();
+                        release.Task.GetAwaiter().GetResult();
+                        return LaserDocument.DeserializeFromJson(json);
+                    });
+
+                int callerThreadId = Environment.CurrentManagedThreadId;
+                Assert.False(Thread.CurrentThread.IsThreadPoolThread);
+
+                var openTask = vm.OpenProjectCommand.ExecuteAsync(null);
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                Assert.Equal(callerThreadId, Environment.CurrentManagedThreadId);
+                Assert.True(vm.IsFileOperationBusy);
+                Assert.False(vm.NewProjectCommand.CanExecute(null));
+                Assert.False(vm.OpenProjectCommand.CanExecute(null));
+                Assert.False(vm.SaveProjectCommand.CanExecute(null));
+                Assert.False(vm.SaveProjectAsCommand.CanExecute(null));
+                Assert.False(vm.ImportFileCommand.CanExecute(null));
+                Assert.NotEqual(callerThreadId, Volatile.Read(ref workerThreadId));
+                Assert.True(Volatile.Read(ref workerWasThreadPoolThread));
+
+                // Re-entrant calls to all file commands must be ignored while busy
+                vm.NewProjectCommand.Execute(null);
+                await vm.OpenProjectCommand.ExecuteAsync(null);
+                await vm.SaveProjectCommand.ExecuteAsync(null);
+                await vm.SaveProjectAsCommand.ExecuteAsync(null);
+                await vm.ImportFileCommand.ExecuteAsync(null);
+                Assert.Equal(1, dialogs.OpenCalls);
+                Assert.Equal(0, dialogs.SaveCalls);
+                Assert.Equal(1, Volatile.Read(ref deserializeCount));
+
+                release.TrySetResult();
+                await openTask;
+
+                Assert.Equal(callerThreadId, Environment.CurrentManagedThreadId);
+                Assert.False(vm.IsFileOperationBusy);
+                Assert.True(vm.NewProjectCommand.CanExecute(null));
+                Assert.True(vm.OpenProjectCommand.CanExecute(null));
+                Assert.True(vm.SaveProjectCommand.CanExecute(null));
+                Assert.True(vm.SaveProjectAsCommand.CanExecute(null));
+                Assert.True(vm.ImportFileCommand.CanExecute(null));
+                Assert.Equal(projectPath, vm.CurrentProjectPath);
+                Assert.Equal("BeamScribe - valid.bsproj", vm.WindowTitle);
+                var loadedShape = Assert.Single(vm.Document.Shapes);
+                Assert.Equal("LoadedRect", loadedShape.Name);
+
+                // Error during open leaves Document, UndoRedo, CurrentProjectPath, and WindowTitle unchanged
+                vm.UndoRedo.PushCheckpoint("BeforeBadOpen", vm.Document);
+                string badPath = Path.Combine(tempDir, "corrupt.bsproj");
+                await File.WriteAllTextAsync(badPath, "{ invalid json");
+                dialogs.OpenPathToReturn = badPath;
+
+                await vm.OpenProjectCommand.ExecuteAsync(null);
+
+                Assert.False(vm.IsFileOperationBusy);
+                Assert.Equal(1, dialogs.ErrorCalls);
+                Assert.Equal(callerThreadId, dialogs.LastErrorThreadId);
+                Assert.Equal(projectPath, vm.CurrentProjectPath);
+                Assert.Equal("BeamScribe - valid.bsproj", vm.WindowTitle);
+                Assert.True(vm.UndoRedo.CanUndo);
+                Assert.Equal("LoadedRect", Assert.Single(vm.Document.Shapes).Name);
+            }
+            finally
+            {
+                release.TrySetResult();
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+        });
+    }
+
+    [Fact]
+    public Task MainViewModel_SaveProjectCommands_UseSnapshotIsolationRunOffThreadAndPreserveStateOnError()
+    {
+        return RunOnStaThreadAsync(async () =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeAsyncSaveTest_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            try
+            {
+                string savePath = Path.Combine(tempDir, "saved.bsproj");
+                var store = new JsonStore(tempDir);
+                var dialogs = new RecordingDialogService { SavePathToReturn = savePath };
+                int workerThreadId = -1;
+                bool workerWasThreadPoolThread = false;
+                bool failWrite = false;
+
+                using var vm = new MainViewModel(
+                    dialogs,
+                    store,
+                    new StubUpdateService(),
+                    generateToolpath: null,
+                    writeAllTextAsync: (path, content) =>
+                    {
+                        if (failWrite)
+                        {
+                            return Task.FromException(new IOException("Simulated write failure"));
+                        }
+                        return File.WriteAllTextAsync(path, content);
+                    },
+                    serializeProject: doc =>
+                    {
+                        Volatile.Write(ref workerThreadId, Environment.CurrentManagedThreadId);
+                        Volatile.Write(ref workerWasThreadPoolThread, Thread.CurrentThread.IsThreadPoolThread);
+                        started.TrySetResult();
+                        release.Task.GetAwaiter().GetResult();
+                        return doc.SerializeToJson();
+                    });
+
+                var originalShape = new RectangleShape
+                {
+                    Name = "OriginalShape",
+                    LayerId = vm.Document.Layers[0].Id,
+                    LocalWidth = 25,
+                    LocalHeight = 25
+                };
+                vm.Document.Shapes.Add(originalShape);
+
+                int callerThreadId = Environment.CurrentManagedThreadId;
+                var saveTask = vm.SaveProjectCommand.ExecuteAsync(null);
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                Assert.Equal(callerThreadId, Environment.CurrentManagedThreadId);
+                Assert.True(vm.IsFileOperationBusy);
+                Assert.False(vm.SaveProjectCommand.CanExecute(null));
+                Assert.False(vm.SaveProjectAsCommand.CanExecute(null));
+                Assert.NotEqual(callerThreadId, Volatile.Read(ref workerThreadId));
+                Assert.True(Volatile.Read(ref workerWasThreadPoolThread));
+
+                // Mutate live Document while serialization is paused; snapshot must stay isolated
+                originalShape.Name = "MutatedWhileSaving";
+                vm.Document.Shapes.Add(new RectangleShape
+                {
+                    Name = "AddedWhileSaving",
+                    LayerId = vm.Document.Layers[0].Id,
+                    LocalWidth = 10,
+                    LocalHeight = 10
+                });
+
+                // Re-entrant save call while busy must be ignored
+                await vm.SaveProjectAsCommand.ExecuteAsync(null);
+                Assert.Equal(1, dialogs.SaveCalls);
+
+                release.TrySetResult();
+                await saveTask;
+
+                Assert.Equal(callerThreadId, Environment.CurrentManagedThreadId);
+                Assert.False(vm.IsFileOperationBusy);
+                Assert.Equal(savePath, vm.CurrentProjectPath);
+                Assert.Equal("BeamScribe - saved.bsproj", vm.WindowTitle);
+                Assert.True(File.Exists(savePath));
+
+                var persistedDoc = LaserDocument.DeserializeFromJson(await File.ReadAllTextAsync(savePath));
+                var persistedShape = Assert.Single(persistedDoc.Shapes);
+                Assert.Equal("OriginalShape", persistedShape.Name);
+
+                // I/O failure on Save As leaves CurrentProjectPath and WindowTitle unchanged and reports error
+                failWrite = true;
+                string failedPath = Path.Combine(tempDir, "failed.bsproj");
+                dialogs.SavePathToReturn = failedPath;
+                await vm.SaveProjectAsCommand.ExecuteAsync(null);
+
+                Assert.False(vm.IsFileOperationBusy);
+                Assert.True(vm.SaveProjectCommand.CanExecute(null));
+                Assert.Equal(1, dialogs.ErrorCalls);
+                Assert.Equal(callerThreadId, dialogs.LastErrorThreadId);
+                Assert.Equal(savePath, vm.CurrentProjectPath);
+                Assert.Equal("BeamScribe - saved.bsproj", vm.WindowTitle);
+                Assert.False(File.Exists(failedPath));
+            }
+            finally
+            {
+                release.TrySetResult();
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+        });
+    }
+
+    [Fact]
+    public Task MainViewModel_ImportFileCommand_StagesClonedLayersOffThreadAndRespectsValidationCancel()
+    {
+        return RunOnStaThreadAsync(async () =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeAsyncImportTest_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            try
+            {
+                string svgPath = Path.Combine(tempDir, "sample.svg");
+                await File.WriteAllTextAsync(
+                    svgPath,
+                    """
+                    <svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">
+                      <rect x="10" y="10" width="40" height="20" stroke="#000000" fill="none" />
+                    </svg>
+                    """);
+
+                string dxfPath = Path.Combine(tempDir, "sample.dxf");
+                await File.WriteAllTextAsync(
+                    dxfPath,
+                    """
+                    0
+                    SECTION
+                    2
+                    ENTITIES
+                    0
+                    LINE
+                    8
+                    0
+                    10
+                    0.0
+                    20
+                    0.0
+                    11
+                    50.0
+                    21
+                    0.0
+                    0
+                    ENDSEC
+                    0
+                    EOF
+                    """);
+
+                var store = new JsonStore(tempDir);
+                var dialogs = new RecordingDialogService
+                {
+                    OpenPathToReturn = svgPath,
+                    ValidationDialogResult = false
+                };
+
+                var realSvg = new SvgImporter();
+                var realDxf = new DxfImporter();
+                int svgWorkerThreadId = -1;
+                bool svgWorkerWasThreadPool = false;
+                int dxfWorkerThreadId = -1;
+                bool dxfWorkerWasThreadPool = false;
+                LaserLayer? stagedLayerRef = null;
+                string? stagedLayerNameAfterLiveMutation = null;
+
+                using var vm = new MainViewModel(
+                    dialogs,
+                    store,
+                    new StubUpdateService(),
+                    generateToolpath: null,
+                    importDxf: (path, stagingDoc, options) =>
+                    {
+                        Volatile.Write(ref dxfWorkerThreadId, Environment.CurrentManagedThreadId);
+                        Volatile.Write(ref dxfWorkerWasThreadPool, Thread.CurrentThread.IsThreadPoolThread);
+                        return realDxf.ImportFile(path, stagingDoc, options);
+                    },
+                    importSvg: (path, stagingDoc, options) =>
+                    {
+                        Volatile.Write(ref svgWorkerThreadId, Environment.CurrentManagedThreadId);
+                        Volatile.Write(ref svgWorkerWasThreadPool, Thread.CurrentThread.IsThreadPoolThread);
+                        stagedLayerRef = stagingDoc.Layers[0];
+                        started.TrySetResult();
+                        release.Task.GetAwaiter().GetResult();
+                        stagedLayerNameAfterLiveMutation = stagingDoc.Layers[0].Name;
+                        var result = realSvg.ImportFile(path, stagingDoc, options);
+                        result.AddIssue(new ImportIssue(
+                            ImportIssueSeverity.Warning,
+                            "TEST_WARN",
+                            "Test warning",
+                            "Triggers validation dialog.",
+                            "Confirm to proceed."));
+                        return result;
+                    });
+
+                int callerThreadId = Environment.CurrentManagedThreadId;
+                LaserLayer liveLayer = vm.Document.Layers[0];
+                string originalLayerName = liveLayer.Name;
+
+                var importTask = vm.ImportFileCommand.ExecuteAsync(null);
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                Assert.Equal(callerThreadId, Environment.CurrentManagedThreadId);
+                Assert.True(vm.IsFileOperationBusy);
+                Assert.False(vm.ImportFileCommand.CanExecute(null));
+                Assert.False(vm.OpenProjectCommand.CanExecute(null));
+                Assert.NotEqual(callerThreadId, Volatile.Read(ref svgWorkerThreadId));
+                Assert.True(Volatile.Read(ref svgWorkerWasThreadPool));
+
+                // Mutate live layer while import runs off-thread; staged layer must be an isolated clone
+                liveLayer.Name = "MutatedLiveLayer";
+
+                // Re-entrant import call while busy must be ignored
+                await vm.ImportFileCommand.ExecuteAsync(null);
+                Assert.Equal(1, dialogs.OpenCalls);
+
+                release.TrySetResult();
+                await importTask;
+
+                Assert.NotNull(stagedLayerRef);
+                Assert.NotSame(liveLayer, stagedLayerRef);
+                Assert.Equal(liveLayer.Id, stagedLayerRef.Id);
+                Assert.Equal(originalLayerName, stagedLayerNameAfterLiveMutation);
+                Assert.False(vm.IsFileOperationBusy);
+                Assert.Equal(1, dialogs.ValidationDialogCalls);
+                Assert.Equal(callerThreadId, dialogs.LastValidationDialogThreadId);
+                // Canceled validation leaves Document and UndoRedo untouched
+                Assert.Empty(vm.Document.Shapes);
+                Assert.False(vm.UndoRedo.CanUndo);
+
+                // Confirming SVG import commits in a single undo checkpoint
+                dialogs.ValidationDialogResult = true;
+                started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                release.TrySetResult();
+
+                await vm.ImportFileCommand.ExecuteAsync(null);
+                Assert.False(vm.IsFileOperationBusy);
+                Assert.Single(vm.Document.Shapes);
+                Assert.True(vm.UndoRedo.CanUndo);
+
+                // DXF import also executes off the UI thread
+                dialogs.OpenPathToReturn = dxfPath;
+                await vm.ImportFileCommand.ExecuteAsync(null);
+
+                Assert.False(vm.IsFileOperationBusy);
+                Assert.NotEqual(callerThreadId, Volatile.Read(ref dxfWorkerThreadId));
+                Assert.True(Volatile.Read(ref dxfWorkerWasThreadPool));
+                Assert.Equal(2, vm.Document.Shapes.Count);
+            }
+            finally
+            {
+                release.TrySetResult();
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+        });
+    }
+
+    [Fact]
+    public Task GCodePreviewViewModel_ExportGCodeCommand_WritesAsynchronouslyBlocksReEntryAndHandlesErrors()
+    {
+        return RunOnStaThreadAsync(async () =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeAsyncPreviewExportTest_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            try
+            {
+                string outPath = Path.Combine(tempDir, "preview.gcode");
+                var dialogs = new RecordingDialogService { SavePathToReturn = outPath };
+                IReadOnlyList<string> lines = ["G21", "G90", "G0 X0 Y0", "M2"];
+                int writeCalls = 0;
+                bool failWrite = false;
+
+                var vm = new GCodePreviewViewModel(
+                    new ToolpathJob(),
+                    new MachineProfile(),
+                    Array.Empty<LaserLayer>(),
+                    lines,
+                    dialogs,
+                    writeAllLinesAsync: async (path, content) =>
+                    {
+                        Interlocked.Increment(ref writeCalls);
+                        if (failWrite)
+                        {
+                            throw new IOException("Simulated preview export failure");
+                        }
+                        started.TrySetResult();
+                        await release.Task;
+                        await File.WriteAllLinesAsync(path, content);
+                    });
+
+                int callerThreadId = Environment.CurrentManagedThreadId;
+                var exportTask = vm.ExportGCodeCommand.ExecuteAsync(null);
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                Assert.Equal(callerThreadId, Environment.CurrentManagedThreadId);
+                Assert.True(vm.IsExporting);
+                Assert.False(vm.ExportGCodeCommand.CanExecute(null));
+
+                // Re-entrant call while exporting must be ignored
+                await vm.ExportGCodeCommand.ExecuteAsync(null);
+                Assert.Equal(1, Volatile.Read(ref writeCalls));
+                Assert.Equal(1, dialogs.SaveCalls);
+
+                release.TrySetResult();
+                await exportTask;
+
+                Assert.Equal(callerThreadId, Environment.CurrentManagedThreadId);
+                Assert.False(vm.IsExporting);
+                Assert.True(vm.ExportGCodeCommand.CanExecute(null));
+                Assert.True(File.Exists(outPath));
+                Assert.Equal(lines, await File.ReadAllLinesAsync(outPath));
+
+                // I/O error reports error on UI thread and clears IsExporting
+                failWrite = true;
+                await vm.ExportGCodeCommand.ExecuteAsync(null);
+
+                Assert.False(vm.IsExporting);
+                Assert.True(vm.ExportGCodeCommand.CanExecute(null));
+                Assert.Equal(1, dialogs.ErrorCalls);
+                Assert.Equal(callerThreadId, dialogs.LastErrorThreadId);
+            }
+            finally
+            {
+                release.TrySetResult();
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+        });
+    }
+
+    [Fact]
+    public Task MainViewModel_LargeProjectSaveAndDenseSvgImport_KeepUiThreadResponsive()
+    {
+        return RunOnStaThreadAsync(async () =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeAsyncPerfTest_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                string savePath = Path.Combine(tempDir, "large_project.bsproj");
+                string svgPath = Path.Combine(tempDir, "dense.svg");
+
+                var svgBuilder = new StringBuilder();
+                svgBuilder.AppendLine("""<svg xmlns="http://www.w3.org/2000/svg" width="500mm" height="500mm" viewBox="0 0 500 500">""");
+                for (int i = 0; i < 1000; i++)
+                {
+                    int x = (i % 50) * 8;
+                    int y = (i / 50) * 8;
+                    svgBuilder.AppendLine($"""  <rect x="{x}" y="{y}" width="5" height="5" stroke="#000000" fill="none" />""");
+                }
+                svgBuilder.AppendLine("</svg>");
+                await File.WriteAllTextAsync(svgPath, svgBuilder.ToString());
+
+                var store = new JsonStore(tempDir);
+                var dialogs = new RecordingDialogService
+                {
+                    SavePathToReturn = savePath,
+                    OpenPathToReturn = svgPath
+                };
+
+                var saveWorkerEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var saveAllowFinish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var importWorkerEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var importAllowFinish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var realSvg = new SvgImporter();
+                try
+                {
+                    using var vm = new MainViewModel(
+                        dialogs,
+                        store,
+                        new StubUpdateService(),
+                        generateToolpath: null,
+                        serializeProject: doc =>
+                        {
+                            saveWorkerEntered.TrySetResult();
+                            saveAllowFinish.Task.GetAwaiter().GetResult();
+                            return doc.SerializeToJson();
+                        },
+                        importSvg: (path, stagingDoc, options) =>
+                        {
+                            importWorkerEntered.TrySetResult();
+                            importAllowFinish.Task.GetAwaiter().GetResult();
+                            return realSvg.ImportFile(path, stagingDoc, options);
+                        });
+
+                    Guid layerId = vm.Document.Layers[0].Id;
+                    for (int i = 0; i < 1000; i++)
+                    {
+                        vm.Document.Shapes.Add(new RectangleShape
+                        {
+                            Name = $"Rect_{i}",
+                            LayerId = layerId,
+                            LocalWidth = 10,
+                            LocalHeight = 10,
+                            Transform = Matrix2D.CreateTranslation((i % 50) * 12, (i / 50) * 12)
+                        });
+                    }
+
+                    // Measure UI-thread responsiveness during large project save
+                    var saveUiStopWatch = Stopwatch.StartNew();
+                    var saveTask = vm.SaveProjectAsCommand.ExecuteAsync(null);
+                    saveUiStopWatch.Stop();
+                    await saveWorkerEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                    // UI thread remains free to service posted callbacks while background serialization is blocked
+                    bool uiCallbackRanDuringSave = false;
+                    var uiPingDuringSave = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    SynchronizationContext.Current!.Post(_ =>
+                    {
+                        uiCallbackRanDuringSave = true;
+                        uiPingDuringSave.TrySetResult();
+                    }, null);
+                    await uiPingDuringSave.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                    Assert.True(uiCallbackRanDuringSave);
+                    Assert.False(saveTask.IsCompleted);
+
+                    saveAllowFinish.TrySetResult();
+                    await saveTask;
+                    Assert.True(File.Exists(savePath));
+                    Assert.True(saveUiStopWatch.Elapsed < TimeSpan.FromSeconds(2), $"UI thread blocked for {saveUiStopWatch.ElapsedMilliseconds} ms before yielding during save.");
+
+                    // Measure UI-thread responsiveness during dense SVG import
+                    var importUiStopWatch = Stopwatch.StartNew();
+                    var importTask = vm.ImportFileCommand.ExecuteAsync(null);
+                    importUiStopWatch.Stop();
+                    await importWorkerEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                    bool uiCallbackRanDuringImport = false;
+                    var uiPingDuringImport = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    SynchronizationContext.Current!.Post(_ =>
+                    {
+                        uiCallbackRanDuringImport = true;
+                        uiPingDuringImport.TrySetResult();
+                    }, null);
+                    await uiPingDuringImport.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                    Assert.True(uiCallbackRanDuringImport);
+                    Assert.False(importTask.IsCompleted);
+
+                    importAllowFinish.TrySetResult();
+                    await importTask;
+                    Assert.Equal(1001, vm.Document.Shapes.Count);
+                    Assert.True(importUiStopWatch.Elapsed < TimeSpan.FromSeconds(2), $"UI thread blocked for {importUiStopWatch.ElapsedMilliseconds} ms before yielding during import.");
+                }
+                finally
+                {
+                    saveAllowFinish.TrySetResult();
+                    importAllowFinish.TrySetResult();
+                }
             }
             finally
             {

@@ -10,6 +10,7 @@ namespace BeamScribe.App.ViewModels;
 public partial class GCodePreviewViewModel : ObservableObject
 {
     private readonly IDialogService _dialogs;
+    private readonly Func<string, IEnumerable<string>, Task> _writeAllLinesAsync;
 
     public ToolpathJob Job { get; }
     public MachineProfile Machine { get; }
@@ -18,6 +19,9 @@ public partial class GCodePreviewViewModel : ObservableObject
 
     [ObservableProperty] public partial int ScrubMoveIndex { get; set; }
     [ObservableProperty] public partial bool IsPlaying { get; set; }
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ExportGCodeCommand))]
+    public partial bool IsExporting { get; set; }
 
     public int MaxMoveIndex => Math.Max(0, Job.Moves.Count);
     public string CutDistanceText => $"{Job.TotalCutDistanceMm:0.0} mm";
@@ -37,8 +41,20 @@ public partial class GCodePreviewViewModel : ObservableObject
         IEnumerable<LaserLayer> layers,
         IReadOnlyList<string> gcodeLines,
         IDialogService dialogs)
+        : this(job, machine, layers, gcodeLines, dialogs, writeAllLinesAsync: null)
+    {
+    }
+
+    internal GCodePreviewViewModel(
+        ToolpathJob job,
+        MachineProfile machine,
+        IEnumerable<LaserLayer> layers,
+        IReadOnlyList<string> gcodeLines,
+        IDialogService dialogs,
+        Func<string, IEnumerable<string>, Task>? writeAllLinesAsync)
     {
         _dialogs = dialogs;
+        _writeAllLinesAsync = writeAllLinesAsync ?? ((path, lines) => File.WriteAllLinesAsync(path, lines));
         Job = job;
         Machine = machine;
         LayerColors = layers.ToDictionary(l => l.Id, l => l.ColorHex);
@@ -46,14 +62,29 @@ public partial class GCodePreviewViewModel : ObservableObject
         ScrubMoveIndex = job.Moves.Count;
     }
 
-    [RelayCommand]
-    private void ExportGCode()
+    private bool CanExportGCode() => !IsExporting;
+
+    [RelayCommand(CanExecute = nameof(CanExportGCode))]
+    private async Task ExportGCodeAsync()
     {
-        string? path = _dialogs.SaveFile(
-            "G-Code Files (*.gcode;*.nc)|*.gcode;*.nc|All Files (*.*)|*.*",
-            ".gcode",
-            "laser_job.gcode");
-        if (string.IsNullOrEmpty(path)) return;
-        File.WriteAllLines(path, GCodeLines);
+        if (IsExporting) return;
+        IsExporting = true;
+        try
+        {
+            string? path = _dialogs.SaveFile(
+                "G-Code Files (*.gcode;*.nc)|*.gcode;*.nc|All Files (*.*)|*.*",
+                ".gcode",
+                "laser_job.gcode");
+            if (string.IsNullOrEmpty(path)) return;
+            await _writeAllLinesAsync(path, GCodeLines);
+        }
+        catch (Exception ex)
+        {
+            _dialogs.ShowError($"Failed to export G-code:\n{ex.Message}", "Export G-Code Error");
+        }
+        finally
+        {
+            IsExporting = false;
+        }
     }
 }
