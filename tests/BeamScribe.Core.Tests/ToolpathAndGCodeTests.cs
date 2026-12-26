@@ -836,4 +836,317 @@ public class ToolpathAndGCodeTests
             },
             relFrame);
     }
+
+    [Fact]
+    public void ToolpathGenerator_NestedTransformedGroups_MatchesBakedLeafToolpathAndGCode()
+    {
+        var groupedDoc = LaserDocument.CreateDefault();
+        var lineLayer = groupedDoc.Layers[0];
+        lineLayer.Mode = LaserOperationMode.Line;
+        lineLayer.KerfOffsetMm = 0.1;
+        lineLayer.Passes = 1;
+
+        var fillLayer = new LaserLayer
+        {
+            Name = "Fill",
+            Order = 1,
+            Mode = LaserOperationMode.Fill,
+            HatchIntervalMm = 1.5,
+            HatchAngleDeg = 15,
+            OverscanMm = 0.5,
+            PowerPercent = 50,
+            SpeedMmPerMin = 2000
+        };
+        groupedDoc.Layers.Add(fillLayer);
+
+        var closedPath = new PathShape
+        {
+            Name = "ClosedPath",
+            LayerId = lineLayer.Id,
+            Transform = Matrix2D.Multiply(Matrix2D.CreateTranslation(5, 3), Matrix2D.CreateRotationDegrees(15)),
+            SubPaths = new List<Polyline2D>
+            {
+                new(new[]
+                {
+                    new Point2D(0, 0),
+                    new Point2D(18, 0),
+                    new Point2D(14, 12),
+                    new Point2D(2, 10)
+                }, isClosed: true)
+            }
+        };
+
+        var openPath = new PathShape
+        {
+            Name = "OpenPath",
+            LayerId = lineLayer.Id,
+            Transform = Matrix2D.CreateTranslation(22, 4),
+            SubPaths = new List<Polyline2D>
+            {
+                new(new[]
+                {
+                    new Point2D(15, 0),
+                    new Point2D(8, 5),
+                    new Point2D(0, 2)
+                }, isClosed: false)
+            }
+        };
+
+        var ellipse = new EllipseShape
+        {
+            Name = "Ellipse",
+            LayerId = fillLayer.Id,
+            LocalWidth = 14,
+            LocalHeight = 10,
+            Transform = Matrix2D.Multiply(Matrix2D.CreateTranslation(10, 18), Matrix2D.CreateScale(1.1, 0.9))
+        };
+
+        var text = new TextShape
+        {
+            Name = "Label",
+            LayerId = lineLayer.Id,
+            Text = "BEAM",
+            FontFamily = "Arial",
+            FontSizeMm = 14,
+            Transform = Matrix2D.CreateTranslation(3, 28)
+        };
+
+        var hiddenLeaf = new RectangleShape
+        {
+            Name = "HiddenLeaf",
+            LayerId = lineLayer.Id,
+            LocalWidth = 50,
+            LocalHeight = 50,
+            IsVisible = false
+        };
+
+        var innerGroup = new GroupShape
+        {
+            Name = "InnerGroup",
+            Transform = Matrix2D.Multiply(Matrix2D.CreateTranslation(12, -8), Matrix2D.CreateScale(1.25, 0.85)),
+            Children = new List<ShapeItem> { closedPath, openPath, ellipse, text, hiddenLeaf }
+        };
+
+        var hiddenSubGroup = new GroupShape
+        {
+            Name = "HiddenSubGroup",
+            IsVisible = false,
+            Children = new List<ShapeItem>
+            {
+                new RectangleShape
+                {
+                    Name = "InsideHiddenGroup",
+                    LayerId = lineLayer.Id,
+                    LocalWidth = 40,
+                    LocalHeight = 40
+                }
+            }
+        };
+
+        var outerGroup = new GroupShape
+        {
+            Name = "OuterGroup",
+            Transform = Matrix2D.Multiply(Matrix2D.CreateTranslation(45, 30), Matrix2D.CreateRotationDegrees(25)),
+            Children = new List<ShapeItem> { innerGroup, hiddenSubGroup }
+        };
+
+        groupedDoc.Shapes.Add(outerGroup);
+
+        // Build equivalent flat document using legacy baked EnumerateLeafShapes()
+        var bakedDoc = new LaserDocument
+        {
+            OriginMode = groupedDoc.OriginMode,
+            Layers = new List<LaserLayer>(groupedDoc.Layers)
+        };
+        foreach (var shape in groupedDoc.Shapes)
+        {
+            if (!shape.IsVisible) continue;
+            foreach (var leaf in shape.EnumerateLeafShapes())
+            {
+                if (!leaf.IsVisible) continue;
+                bakedDoc.Shapes.Add(leaf);
+            }
+        }
+
+        var profile = new MachineProfile
+        {
+            CurveToleranceMm = 0.05,
+            MaxSValue = 1000,
+            WorkAreaWidthMm = 400,
+            WorkAreaHeightMm = 300
+        };
+
+        var generator = new ToolpathGenerator();
+        var groupedJob = generator.Generate(groupedDoc, profile);
+        var bakedJob = generator.Generate(bakedDoc, profile);
+
+        Assert.NotEmpty(groupedJob.Moves);
+        Assert.Equal(bakedJob.Moves.Count, groupedJob.Moves.Count);
+
+        for (int i = 0; i < bakedJob.Moves.Count; i++)
+        {
+            var expected = bakedJob.Moves[i];
+            var actual = groupedJob.Moves[i];
+            Assert.Equal(expected.IsTravel, actual.IsTravel);
+            Assert.Equal(expected.IsOverscan, actual.IsOverscan);
+            Assert.Equal(expected.FeedRate, actual.FeedRate, 9);
+            Assert.Equal(expected.PowerS, actual.PowerS);
+            Assert.Equal(expected.LayerId, actual.LayerId);
+            Assert.Equal(expected.Start.X, actual.Start.X, 9);
+            Assert.Equal(expected.Start.Y, actual.Start.Y, 9);
+            Assert.Equal(expected.End.X, actual.End.X, 9);
+            Assert.Equal(expected.End.Y, actual.End.Y, 9);
+        }
+
+        Assert.Equal(bakedJob.Bounds.MinX, groupedJob.Bounds.MinX, 9);
+        Assert.Equal(bakedJob.Bounds.MinY, groupedJob.Bounds.MinY, 9);
+        Assert.Equal(bakedJob.Bounds.MaxX, groupedJob.Bounds.MaxX, 9);
+        Assert.Equal(bakedJob.Bounds.MaxY, groupedJob.Bounds.MaxY, 9);
+        Assert.Equal(bakedJob.TotalCutDistanceMm, groupedJob.TotalCutDistanceMm, 9);
+        Assert.Equal(bakedJob.TotalTravelDistanceMm, groupedJob.TotalTravelDistanceMm, 9);
+        Assert.Equal(bakedJob.Warnings, groupedJob.Warnings);
+
+        var groupedGCode = GCodeEmitter.Emit(groupedJob, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+        var bakedGCode = GCodeEmitter.Emit(bakedJob, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+        Assert.Equal(bakedGCode.Skip(1), groupedGCode.Skip(1));
+    }
+
+    [Fact]
+    public void ToolpathGenerator_RepeatedGenerateOnGroupedDocument_ReusesTextShapeLocalOutlines()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var layer = doc.Layers[0];
+
+        var text = new TextShape
+        {
+            Name = "GroupedText",
+            LayerId = layer.Id,
+            Text = "LASER",
+            FontFamily = "Arial",
+            FontSizeMm = 18,
+            Transform = Matrix2D.CreateTranslation(5, 5)
+        };
+
+        var innerGroup = new GroupShape
+        {
+            Transform = Matrix2D.CreateRotationDegrees(15),
+            Children = new List<ShapeItem> { text }
+        };
+
+        var outerGroup = new GroupShape
+        {
+            Transform = Matrix2D.CreateTranslation(30, 20),
+            Children = new List<ShapeItem> { innerGroup }
+        };
+
+        doc.Shapes.Add(outerGroup);
+
+        var profile = new MachineProfile { CurveToleranceMm = 0.05 };
+        var generator = new ToolpathGenerator();
+
+        var firstJob = generator.Generate(doc, profile);
+        Assert.NotEmpty(firstJob.Moves);
+        Assert.Equal(1, text.LocalOutlineBuildCount);
+
+        var secondJob = generator.Generate(doc, profile);
+        var thirdJob = generator.Generate(doc, profile);
+
+        Assert.Equal(1, text.LocalOutlineBuildCount);
+        Assert.Equal(firstJob.Moves.Count, secondJob.Moves.Count);
+        Assert.Equal(firstJob.Moves.Count, thirdJob.Moves.Count);
+    }
+
+    [Fact]
+    public void ToolpathGenerator_CachedWorldPolylines_AreNotMutatedByDownstreamStages()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var layer = doc.Layers[0];
+
+        // Open polyline oriented so its end is closer to origin (0,0), triggering reversal in PathOptimizer
+        var openPath = new PathShape
+        {
+            Name = "ReversibleOpenPath",
+            LayerId = layer.Id,
+            Transform = Matrix2D.CreateTranslation(5, 5),
+            SubPaths = new List<Polyline2D>
+            {
+                new(new[]
+                {
+                    new Point2D(40, 20),
+                    new Point2D(20, 10),
+                    new Point2D(1, 1)
+                }, isClosed: false)
+            }
+        };
+
+        var closedPath = new PathShape
+        {
+            Name = "ClosedBox",
+            LayerId = layer.Id,
+            Transform = Matrix2D.CreateTranslation(50, 10),
+            SubPaths = new List<Polyline2D>
+            {
+                new(new[]
+                {
+                    new Point2D(0, 0),
+                    new Point2D(20, 0),
+                    new Point2D(20, 15),
+                    new Point2D(0, 15)
+                }, isClosed: true)
+            }
+        };
+
+        var group = new GroupShape
+        {
+            Transform = Matrix2D.CreateTranslation(10, 10),
+            Children = new List<ShapeItem> { openPath, closedPath }
+        };
+        doc.Shapes.Add(group);
+
+        var profile = new MachineProfile { CurveToleranceMm = 0.05 };
+        double tol = MachineProfileLimits.ClampCurveToleranceMm(profile.CurveToleranceMm);
+
+        // Warm caches and snapshot exact cached polyline geometry before toolpath generation
+        var snapshots = new List<(ShapeItem Leaf, Matrix2D Transform, List<(bool IsClosed, Point2D[] Points)> Expected)>();
+        foreach (var (leaf, worldTransform) in group.EnumerateLeafShapesWithTransform())
+        {
+            var cached = leaf.GetCachedWorldPolylines(worldTransform, tol);
+            var expected = cached
+                .Select(p => (p.IsClosed, p.Points.ToArray()))
+                .ToList();
+            snapshots.Add((leaf, worldTransform, expected));
+        }
+
+        var generator = new ToolpathGenerator();
+        var modes = new[]
+        {
+            (Mode: LaserOperationMode.Line, Kerf: 0.2),
+            (Mode: LaserOperationMode.Dashed, Kerf: 0.15),
+            (Mode: LaserOperationMode.Fill, Kerf: 0.1)
+        };
+
+        foreach (var (mode, kerf) in modes)
+        {
+            layer.Mode = mode;
+            layer.KerfOffsetMm = kerf;
+            layer.DashLengthMm = 3.0;
+            layer.DashGapMm = 2.0;
+            layer.HatchIntervalMm = 2.0;
+            layer.Passes = 2;
+
+            var job = generator.Generate(doc, profile);
+            Assert.NotEmpty(job.Moves);
+
+            foreach (var (leaf, worldTransform, expected) in snapshots)
+            {
+                var actual = leaf.GetCachedWorldPolylines(worldTransform, tol);
+                Assert.Equal(expected.Count, actual.Count);
+                for (int p = 0; p < expected.Count; p++)
+                {
+                    Assert.Equal(expected[p].IsClosed, actual[p].IsClosed);
+                    Assert.Equal(expected[p].Points, actual[p].Points);
+                }
+            }
+        }
+    }
 }
