@@ -305,6 +305,17 @@ public abstract class ShapeItem
         _ => 1.0
     };
 
+    protected void CopyBasePropertiesTo(ShapeItem target, bool preserveIds)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        target.Id = preserveIds ? Id : Guid.NewGuid();
+        target.Name = Name;
+        target.LayerId = LayerId;
+        target.Transform = Transform;
+        target.IsVisible = IsVisible;
+        target.IsLocked = IsLocked;
+    }
+
     public abstract ShapeItem CloneWithNewIds(bool preserveIds = false);
 }
 
@@ -352,19 +363,18 @@ public sealed class LineShape : ShapeItem
         };
     }
 
-    public override ShapeItem CloneWithNewIds(bool preserveIds = false) => new LineShape
+    public override ShapeItem CloneWithNewIds(bool preserveIds = false)
     {
-        Id = preserveIds ? Id : Guid.NewGuid(),
-        Name = Name,
-        LayerId = LayerId,
-        Transform = Transform,
-        IsVisible = IsVisible,
-        IsLocked = IsLocked,
-        X1 = X1,
-        Y1 = Y1,
-        X2 = X2,
-        Y2 = Y2
-    };
+        var clone = new LineShape
+        {
+            X1 = X1,
+            Y1 = Y1,
+            X2 = X2,
+            Y2 = Y2
+        };
+        CopyBasePropertiesTo(clone, preserveIds);
+        return clone;
+    }
 }
 
 public abstract class SizedShape : ShapeItem
@@ -429,6 +439,14 @@ public abstract class SizedShape : ShapeItem
         var pt = scaleMatrix.TransformPoint(new Point2D(originalTransform.Tx, originalTransform.Ty));
         Transform = new Matrix2D(originalTransform.M11, 0, 0, originalTransform.M22, pt.X, pt.Y);
     }
+
+    protected void CopySizedPropertiesTo(SizedShape target, bool preserveIds)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        CopyBasePropertiesTo(target, preserveIds);
+        target.LocalWidth = LocalWidth;
+        target.LocalHeight = LocalHeight;
+    }
 }
 
 public sealed class RectangleShape : SizedShape
@@ -477,18 +495,15 @@ public sealed class RectangleShape : SizedShape
         return PathFlattener.FlattenSKPath(path, toleranceMm);
     }
 
-    public override ShapeItem CloneWithNewIds(bool preserveIds = false) => new RectangleShape
+    public override ShapeItem CloneWithNewIds(bool preserveIds = false)
     {
-        Id = preserveIds ? Id : Guid.NewGuid(),
-        Name = Name,
-        LayerId = LayerId,
-        Transform = Transform,
-        IsVisible = IsVisible,
-        IsLocked = IsLocked,
-        LocalWidth = LocalWidth,
-        LocalHeight = LocalHeight,
-        CornerRadius = CornerRadius
-    };
+        var clone = new RectangleShape
+        {
+            CornerRadius = CornerRadius
+        };
+        CopySizedPropertiesTo(clone, preserveIds);
+        return clone;
+    }
 }
 
 public sealed class EllipseShape : SizedShape
@@ -514,17 +529,12 @@ public sealed class EllipseShape : SizedShape
         return new List<Polyline2D>(1) { new(pts, isClosed: true, takeOwnership: true) };
     }
 
-    public override ShapeItem CloneWithNewIds(bool preserveIds = false) => new EllipseShape
+    public override ShapeItem CloneWithNewIds(bool preserveIds = false)
     {
-        Id = preserveIds ? Id : Guid.NewGuid(),
-        Name = Name,
-        LayerId = LayerId,
-        Transform = Transform,
-        IsVisible = IsVisible,
-        IsLocked = IsLocked,
-        LocalWidth = LocalWidth,
-        LocalHeight = LocalHeight
-    };
+        var clone = new EllipseShape();
+        CopySizedPropertiesTo(clone, preserveIds);
+        return clone;
+    }
 }
 
 public sealed class PathShape : ShapeItem
@@ -571,16 +581,15 @@ public sealed class PathShape : ShapeItem
     protected override IReadOnlyList<Polyline2D> GetLocalPolylinesInternal(double toleranceMm = 0.05)
         => _subPaths;
 
-    public override ShapeItem CloneWithNewIds(bool preserveIds = false) => new PathShape
+    public override ShapeItem CloneWithNewIds(bool preserveIds = false)
     {
-        Id = preserveIds ? Id : Guid.NewGuid(),
-        Name = Name,
-        LayerId = LayerId,
-        Transform = Transform,
-        IsVisible = IsVisible,
-        IsLocked = IsLocked,
-        SubPaths = new List<Polyline2D>(_subPaths)
-    };
+        var clone = new PathShape
+        {
+            SubPaths = new List<Polyline2D>(_subPaths)
+        };
+        CopyBasePropertiesTo(clone, preserveIds);
+        return clone;
+    }
 }
 
 public sealed class TextShape : ShapeItem
@@ -734,20 +743,19 @@ public sealed class TextShape : ShapeItem
         return flipped;
     }
 
-    public override ShapeItem CloneWithNewIds(bool preserveIds = false) => new TextShape
+    public override ShapeItem CloneWithNewIds(bool preserveIds = false)
     {
-        Id = preserveIds ? Id : Guid.NewGuid(),
-        Name = Name,
-        LayerId = LayerId,
-        Transform = Transform,
-        IsVisible = IsVisible,
-        IsLocked = IsLocked,
-        Text = Text,
-        FontFamily = FontFamily,
-        FontSizeMm = FontSizeMm,
-        IsBold = IsBold,
-        IsItalic = IsItalic
-    };
+        var clone = new TextShape
+        {
+            Text = Text,
+            FontFamily = FontFamily,
+            FontSizeMm = FontSizeMm,
+            IsBold = IsBold,
+            IsItalic = IsItalic
+        };
+        CopyBasePropertiesTo(clone, preserveIds);
+        return clone;
+    }
 }
 
 public sealed class GroupShape : ShapeItem
@@ -1120,14 +1128,13 @@ public sealed class GroupShape : ShapeItem
         return detached;
     }
 
-    public override ShapeItem CloneWithNewIds(bool preserveIds = false) => new GroupShape
+    public override ShapeItem CloneWithNewIds(bool preserveIds = false)
     {
-        Id = preserveIds ? Id : Guid.NewGuid(),
-        Name = Name,
-        LayerId = LayerId,
-        Transform = Transform,
-        IsVisible = IsVisible,
-        IsLocked = IsLocked,
-        Children = Children.Select(c => c.CloneWithNewIds(preserveIds)).ToList()
-    };
+        var clone = new GroupShape
+        {
+            Children = Children.Select(c => c.CloneWithNewIds(preserveIds)).ToList()
+        };
+        CopyBasePropertiesTo(clone, preserveIds);
+        return clone;
+    }
 }
