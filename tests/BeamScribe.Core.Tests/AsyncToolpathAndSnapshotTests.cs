@@ -103,17 +103,89 @@ public class AsyncToolpathAndSnapshotTests
         preCancelled.Cancel();
         Assert.Throws<OperationCanceledException>(() => generator.Generate(doc, profile, preCancelled.Token));
 
-        using var midRunCts = new CancellationTokenSource();
-        // Cancel immediately after starting on a background thread or via a tiny timer to verify mid-run cancellation
-        midRunCts.CancelAfter(1);
-        var ex = Record.Exception(() =>
+        // Deterministic mid-run cancellation during leaf traversal inside a group
+        using var midTraversalCts = new CancellationTokenSource();
+        var midTraversalDoc = LaserDocument.CreateDefault();
+        var layerId = midTraversalDoc.Layers[0].Id;
+
+        var cancellingLeaf = new CallbackTestShape(() => midTraversalCts.Cancel())
         {
-            for (int i = 0; i < 20; i++)
-            {
-                generator.Generate(doc, profile, midRunCts.Token);
-            }
+            Name = "CancellingLeaf",
+            LayerId = layerId
+        };
+        var skippedLeaf = new CallbackTestShape()
+        {
+            Name = "SkippedLeaf",
+            LayerId = layerId
+        };
+        midTraversalDoc.Shapes.Add(new GroupShape
+        {
+            Name = "Group",
+            LayerId = layerId,
+            Children = new List<ShapeItem> { cancellingLeaf, skippedLeaf }
         });
-        Assert.IsType<OperationCanceledException>(ex);
+
+        Assert.Throws<OperationCanceledException>(() =>
+            generator.Generate(midTraversalDoc, profile, midTraversalCts.Token));
+        Assert.Equal(1, cancellingLeaf.EvaluationCount);
+        Assert.Equal(0, skippedLeaf.EvaluationCount);
+
+        // Deterministic mid-run cancellation after shape traversal, before layer processing
+        using var preLayerCts = new CancellationTokenSource();
+        var preLayerDoc = LaserDocument.CreateDefault();
+        var singleCancellingShape = new CallbackTestShape(() => preLayerCts.Cancel())
+        {
+            Name = "SingleCancellingShape",
+            LayerId = preLayerDoc.Layers[0].Id
+        };
+        preLayerDoc.Shapes.Add(singleCancellingShape);
+
+        Assert.Throws<OperationCanceledException>(() =>
+            generator.Generate(preLayerDoc, profile, preLayerCts.Token));
+        Assert.Equal(1, singleCancellingShape.EvaluationCount);
+    }
+
+    private sealed class CallbackTestShape : ShapeItem
+    {
+        private readonly Action? _onEvaluate;
+
+        public CallbackTestShape(Action? onEvaluate = null)
+        {
+            _onEvaluate = onEvaluate;
+        }
+
+        public int EvaluationCount { get; private set; }
+
+        public override List<Polyline2D> GetLocalPolylines(double toleranceMm = 0.05)
+        {
+            EvaluationCount++;
+            _onEvaluate?.Invoke();
+            return new List<Polyline2D>
+            {
+                new(
+                    new[]
+                    {
+                        new Point2D(0, 0),
+                        new Point2D(10, 0),
+                        new Point2D(10, 10),
+                        new Point2D(0, 10)
+                    },
+                    isClosed: true)
+            };
+        }
+
+        public override ShapeItem CloneWithNewIds(bool preserveIds = false)
+        {
+            return new CallbackTestShape(_onEvaluate)
+            {
+                Id = preserveIds ? Id : Guid.NewGuid(),
+                Name = Name,
+                LayerId = LayerId,
+                Transform = Transform,
+                IsVisible = IsVisible,
+                IsLocked = IsLocked
+            };
+        }
     }
 
     [Fact]
