@@ -56,6 +56,13 @@ public sealed class WpfDialogService : IDialogService
         return new GridArrayDialogResult(dlg.Rows, dlg.Columns, dlg.XGapMm, dlg.YGapMm);
     }
 
+    public OffsetDialogResult? ShowOffsetDialog()
+    {
+        var dlg = new OffsetDialog { Owner = Owner };
+        if (dlg.ShowDialog() != true) return null;
+        return new OffsetDialogResult(dlg.OffsetMm, dlg.CornerStyle);
+    }
+
     public void ShowPresetsDialog(JsonStore store, LaserLayer? targetLayer, Action onApplied, Action? onBeforeApply = null)
     {
         var vm = new PresetsViewModel(store, targetLayer, onApplied, this, onBeforeApply);
