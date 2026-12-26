@@ -26,6 +26,26 @@ public sealed record CanvasRenderState(
 
 public sealed class CanvasRenderer : IDisposable
 {
+    private static readonly SKColor DefaultShapeColor = new(0x25, 0x63, 0xEB);
+    internal const int LeafPathEvictionThresholdFrames = 120;
+    private const int MaxDashEffectCacheEntries = 64;
+
+    private readonly record struct CachedLayerRenderInfo(LaserLayer Layer, SKColor Color);
+
+    private sealed class CachedLeafPath
+    {
+        public IReadOnlyList<Polyline2D> Polylines;
+        public SKPath Path;
+        public long LastSeenFrame;
+
+        public CachedLeafPath(IReadOnlyList<Polyline2D> polylines, SKPath path, long lastSeenFrame)
+        {
+            Polylines = polylines;
+            Path = path;
+            LastSeenFrame = lastSeenFrame;
+        }
+    }
+
     private readonly SKPaint _bedFill = new() { Color = ToolpathPalette.BedFillColor, Style = SKPaintStyle.Fill };
     private readonly SKPaint _minorGrid = new() { Color = new SKColor(0xDF, 0xE3, 0xE8), StrokeWidth = 1f, Style = SKPaintStyle.Stroke };
     private readonly SKPaint _majorGrid = new() { Color = new SKColor(0xC5, 0xCB, 0xD3), StrokeWidth = 1f, Style = SKPaintStyle.Stroke };
@@ -58,12 +78,23 @@ public sealed class CanvasRenderer : IDisposable
     private readonly SKPaint _rulerLine = new() { Color = new SKColor(0x52, 0x58, 0x66), StrokeWidth = 1f };
     private readonly SKPaint _rulerText = new() { Color = new SKColor(0xB8, 0xBF, 0xCC), IsAntialias = true };
     private readonly SKFont _rulerFont = new(SKTypeface.Default, 10f);
-    private readonly Dictionary<Guid, LaserLayer> _layerMap = new();
+    private readonly SKPathBuilder _pathBuilder = new();
+    private readonly Dictionary<Guid, CachedLayerRenderInfo> _layerMap = new();
+    private readonly Dictionary<ShapeItem, CachedLeafPath> _leafPathCache = new(ReferenceEqualityComparer.Instance);
+    private readonly List<ShapeItem> _evictScratch = new();
+    private readonly Dictionary<(float DashWorld, float GapWorld), SKPathEffect> _dashEffectCache = new();
+    private readonly float[] _dashIntervalsScratch = new float[2];
+    private LaserDocument? _cachedDocument;
+    private long _frameNumber;
+    private bool _disposed;
 
     internal const int MaxGridLinesPerAxis = 2_000;
 
     internal int LastDrawnLeafCount { get; private set; }
     internal int LastCulledShapeCount { get; private set; }
+    internal int LastRebuiltPathCount { get; private set; }
+    internal int CachedLeafPathCount => _leafPathCache.Count;
+    internal int CachedDashEffectCount => _dashEffectCache.Count;
     internal int LastDrawnGridLineCount { get; private set; }
 
     public CanvasRenderer()
@@ -204,90 +235,118 @@ public sealed class CanvasRenderer : IDisposable
         const double renderToleranceMm = 0.08;
         LastDrawnLeafCount = 0;
         LastCulledShapeCount = 0;
+        LastRebuiltPathCount = 0;
+
+        if (!ReferenceEquals(_cachedDocument, doc))
+        {
+            ClearLeafPathCache();
+            _cachedDocument = doc;
+        }
+
+        double zoom = viewport.Zoom;
+        if (!double.IsFinite(zoom) || zoom <= 0.0) return;
+        float zoomF = (float)zoom;
+        float panXF = (float)viewport.PanX;
+        float panYF = (float)viewport.PanY;
+        if (!float.IsFinite(zoomF) || zoomF <= 0f || !float.IsFinite(panXF) || !float.IsFinite(panYF)) return;
 
         var visibleWorldBounds = ComputeVisibleWorldBounds(viewport, viewW, viewH);
         if (visibleWorldBounds.IsEmpty) return;
+
+        _frameNumber++;
 
         _layerMap.Clear();
         for (int i = 0; i < doc.Layers.Count; i++)
         {
             var l = doc.Layers[i];
-            _layerMap[l.Id] = l;
+            _layerMap[l.Id] = new CachedLayerRenderInfo(l, ParseSkColor(l.ColorHex));
         }
 
-        foreach (var shape in doc.Shapes)
+        float selectedStrokeWidth = 2.0f / zoomF;
+        float normalStrokeWidth = 1.4f / zoomF;
+        float minDashWorld = 1.0f / zoomF;
+
+        canvas.Save();
+        canvas.Translate(panXF, panYF);
+        canvas.Scale(zoomF, -zoomF);
+        try
         {
-            if (!shape.IsVisible) continue;
-            var shapeBounds = shape.GetWorldBounds(renderToleranceMm);
-            if (shapeBounds.IsEmpty || !shapeBounds.Intersects(visibleWorldBounds))
+            foreach (var shape in doc.Shapes)
             {
-                LastCulledShapeCount++;
-                continue;
-            }
-
-            bool isSelected = selectedIds.Contains(shape.Id);
-
-            foreach (var (leaf, worldTransform) in shape.EnumerateLeafShapesWithTransform())
-            {
-                if (!leaf.IsVisible) continue;
-                _layerMap.TryGetValue(leaf.LayerId, out var layer);
-                if (layer is { IsVisible: false }) continue;
-
-                var leafBounds = leaf.GetWorldBounds(worldTransform, renderToleranceMm);
-                if (leafBounds.IsEmpty || !leafBounds.Intersects(visibleWorldBounds))
+                if (!shape.IsVisible) continue;
+                var shapeBounds = shape.GetWorldBounds(renderToleranceMm);
+                if (shapeBounds.IsEmpty || !shapeBounds.Intersects(visibleWorldBounds))
                 {
                     LastCulledShapeCount++;
                     continue;
                 }
 
-                var color = ParseSkColor(layer?.ColorHex ?? "#2563EB");
-                bool isFill = layer?.Mode == LaserOperationMode.Fill;
+                bool isSelected = selectedIds.Contains(shape.Id);
 
-                var polys = leaf.GetCachedWorldPolylines(worldTransform, renderToleranceMm);
-                if (polys.Count == 0) continue;
-
-                LastDrawnLeafCount++;
-
-                var builder = new SKPathBuilder();
-                foreach (var poly in polys)
+                foreach (var (leaf, worldTransform) in shape.EnumerateLeafShapesWithTransform())
                 {
-                    if (poly.Points.Count < 2) continue;
-                    builder.MoveTo(viewport.WorldToScreen(poly.Points[0]));
-                    for (int i = 1; i < poly.Points.Count; i++)
+                    if (!leaf.IsVisible) continue;
+                    LaserLayer? layer = null;
+                    SKColor color = DefaultShapeColor;
+                    if (_layerMap.TryGetValue(leaf.LayerId, out var layerInfo))
                     {
-                        builder.LineTo(viewport.WorldToScreen(poly.Points[i]));
+                        layer = layerInfo.Layer;
+                        if (!layer.IsVisible) continue;
+                        color = layerInfo.Color;
                     }
-                    if (poly.IsClosed) builder.Close();
-                }
 
-                using var skPath = builder.Detach();
-                if (isFill)
-                {
-                    skPath.FillType = SKPathFillType.EvenOdd;
-                    _shapeFill.Color = color.WithAlpha(65);
-                    canvas.DrawPath(skPath, _shapeFill);
-                }
-
-                _shapeStroke.Color = color;
-                _shapeStroke.StrokeWidth = isSelected ? 2.0f : 1.4f;
-                bool isDashed = layer?.Mode == LaserOperationMode.Dashed;
-                if (isDashed)
-                {
-                    double dashMm = Math.Max(DashedPathGenerator.MinDashLengthMm, double.IsFinite(layer!.DashLengthMm) ? layer.DashLengthMm : 3.0);
-                    double gapMm = double.IsFinite(layer.DashGapMm) ? Math.Max(0.0, layer.DashGapMm) : 0.0;
-                    if (gapMm > 1e-4)
+                    var leafBounds = leaf.GetWorldBounds(worldTransform, renderToleranceMm);
+                    if (leafBounds.IsEmpty || !leafBounds.Intersects(visibleWorldBounds))
                     {
-                        float dashPx = Math.Max(1.0f, (float)(dashMm * viewport.Zoom));
-                        float gapPx = Math.Max(1.0f, (float)(gapMm * viewport.Zoom));
-                        using var dashEffect = SKPathEffect.CreateDash(new[] { dashPx, gapPx }, 0);
-                        _shapeStroke.PathEffect = dashEffect;
-                        try
+                        LastCulledShapeCount++;
+                        continue;
+                    }
+
+                    bool isFill = layer?.Mode == LaserOperationMode.Fill;
+
+                    var polys = leaf.GetCachedWorldPolylines(worldTransform, renderToleranceMm);
+                    if (polys.Count == 0) continue;
+
+                    LastDrawnLeafCount++;
+
+                    var skPath = GetOrBuildWorldPath(leaf, polys);
+                    if (isFill)
+                    {
+                        _shapeFill.Color = color.WithAlpha(65);
+                        canvas.DrawPath(skPath, _shapeFill);
+                    }
+
+                    _shapeStroke.Color = color;
+                    _shapeStroke.StrokeWidth = isSelected ? selectedStrokeWidth : normalStrokeWidth;
+                    bool isDashed = layer?.Mode == LaserOperationMode.Dashed;
+                    if (isDashed)
+                    {
+                        double dashMm = Math.Max(DashedPathGenerator.MinDashLengthMm, double.IsFinite(layer!.DashLengthMm) ? layer.DashLengthMm : 3.0);
+                        double gapMm = double.IsFinite(layer.DashGapMm) ? Math.Max(0.0, layer.DashGapMm) : 0.0;
+                        if (gapMm > 1e-4)
+                        {
+                            float dashWorld = Math.Max(minDashWorld, (float)dashMm);
+                            float gapWorld = Math.Max(minDashWorld, (float)gapMm);
+                            if (float.IsFinite(dashWorld) && float.IsFinite(gapWorld) && dashWorld > 0f && gapWorld > 0f)
+                            {
+                                _shapeStroke.PathEffect = GetOrCreateDashEffect(dashWorld, gapWorld);
+                                try
+                                {
+                                    canvas.DrawPath(skPath, _shapeStroke);
+                                }
+                                finally
+                                {
+                                    _shapeStroke.PathEffect = null;
+                                }
+                            }
+                            else
+                            {
+                                canvas.DrawPath(skPath, _shapeStroke);
+                            }
+                        }
+                        else
                         {
                             canvas.DrawPath(skPath, _shapeStroke);
-                        }
-                        finally
-                        {
-                            _shapeStroke.PathEffect = null;
                         }
                     }
                     else
@@ -295,12 +354,126 @@ public sealed class CanvasRenderer : IDisposable
                         canvas.DrawPath(skPath, _shapeStroke);
                     }
                 }
-                else
-                {
-                    canvas.DrawPath(skPath, _shapeStroke);
-                }
             }
         }
+        finally
+        {
+            _shapeStroke.PathEffect = null;
+            canvas.Restore();
+        }
+
+        if (_leafPathCache.Count > LastDrawnLeafCount)
+        {
+            EvictStaleLeafPaths();
+        }
+    }
+
+    private SKPath GetOrBuildWorldPath(ShapeItem leaf, IReadOnlyList<Polyline2D> polys)
+    {
+        if (_leafPathCache.TryGetValue(leaf, out var cached))
+        {
+            cached.LastSeenFrame = _frameNumber;
+            if (ReferenceEquals(cached.Polylines, polys))
+            {
+                return cached.Path;
+            }
+
+            var rebuiltPath = BuildWorldPath(polys);
+            cached.Path.Dispose();
+            cached.Path = rebuiltPath;
+            cached.Polylines = polys;
+            LastRebuiltPathCount++;
+            return rebuiltPath;
+        }
+
+        var path = BuildWorldPath(polys);
+        _leafPathCache[leaf] = new CachedLeafPath(polys, path, _frameNumber);
+        LastRebuiltPathCount++;
+        return path;
+    }
+
+    private SKPath BuildWorldPath(IReadOnlyList<Polyline2D> polys)
+    {
+        _pathBuilder.Reset();
+        for (int p = 0; p < polys.Count; p++)
+        {
+            var poly = polys[p];
+            var pts = poly.Points;
+            if (pts.Count < 2) continue;
+            var first = pts[0];
+            _pathBuilder.MoveTo((float)first.X, (float)first.Y);
+            for (int i = 1; i < pts.Count; i++)
+            {
+                var pt = pts[i];
+                _pathBuilder.LineTo((float)pt.X, (float)pt.Y);
+            }
+            if (poly.IsClosed) _pathBuilder.Close();
+        }
+
+        var skPath = _pathBuilder.Detach();
+        skPath.FillType = SKPathFillType.EvenOdd;
+        return skPath;
+    }
+
+    private SKPathEffect GetOrCreateDashEffect(float dashWorld, float gapWorld)
+    {
+        var key = (dashWorld, gapWorld);
+        if (_dashEffectCache.TryGetValue(key, out var effect))
+        {
+            return effect;
+        }
+
+        if (_dashEffectCache.Count >= MaxDashEffectCacheEntries)
+        {
+            ClearDashEffectCache();
+        }
+
+        _dashIntervalsScratch[0] = dashWorld;
+        _dashIntervalsScratch[1] = gapWorld;
+        effect = SKPathEffect.CreateDash(_dashIntervalsScratch, 0f);
+        _dashEffectCache[key] = effect;
+        return effect;
+    }
+
+    private void EvictStaleLeafPaths()
+    {
+        _evictScratch.Clear();
+        foreach (var (leaf, entry) in _leafPathCache)
+        {
+            if (_frameNumber - entry.LastSeenFrame >= LeafPathEvictionThresholdFrames)
+            {
+                _evictScratch.Add(leaf);
+            }
+        }
+
+        for (int i = 0; i < _evictScratch.Count; i++)
+        {
+            var leaf = _evictScratch[i];
+            if (_leafPathCache.Remove(leaf, out var entry))
+            {
+                entry.Path.Dispose();
+            }
+        }
+        _evictScratch.Clear();
+    }
+
+    private void ClearLeafPathCache()
+    {
+        foreach (var entry in _leafPathCache.Values)
+        {
+            entry.Path.Dispose();
+        }
+        _leafPathCache.Clear();
+    }
+
+    private void ClearDashEffectCache()
+    {
+        _shapeStroke.PathEffect = null;
+        foreach (var effect in _dashEffectCache.Values)
+        {
+            effect.Dispose();
+        }
+        _dashEffectCache.Clear();
     }
 
     private void DrawToolpathOverlay(SKCanvas canvas, CanvasViewport viewport, CanvasRenderState state)
@@ -460,11 +633,19 @@ public sealed class CanvasRenderer : IDisposable
 
     private static SKColor ParseSkColor(string hex)
     {
-        return SKColor.TryParse(hex, out var c) ? c : new SKColor(0x25, 0x63, 0xEB);
+        return SKColor.TryParse(hex, out var c) ? c : DefaultShapeColor;
     }
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
+
+        ClearLeafPathCache();
+        ClearDashEffectCache();
+        _cachedDocument = null;
+        _pathBuilder.Dispose();
+
         _bedFill.Dispose();
         _minorGrid.Dispose();
         _majorGrid.Dispose();
