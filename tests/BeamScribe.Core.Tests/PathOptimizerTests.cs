@@ -76,6 +76,7 @@ public class PathOptimizerTests
 
         // Arm cancellation only after input collection, when the exact O(N^2) search is starting.
         using var cts = new CancellationTokenSource();
+        var searchStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         IEnumerable<Polyline2D> OpenPolylinesAndArmCancellation()
         {
             foreach (var polyline in open)
@@ -83,18 +84,25 @@ public class PathOptimizerTests
                 yield return polyline;
             }
 
+            searchStarted.TrySetResult();
             cts.CancelAfter(20);
         }
 
-        var worker = Task.Run(() =>
-            PathOptimizer.OptimizeLineOrder(
+        var worker = Task.Factory.StartNew(
+            () => PathOptimizer.OptimizeLineOrder(
                 Array.Empty<Polyline2D>(),
                 OpenPolylinesAndArmCancellation(),
                 Point2D.Zero,
                 cts.Token,
-                exactNearestNeighborThreshold: 20_000));
+                exactNearestNeighborThreshold: 20_000),
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
 
-        var completed = await Task.WhenAny(worker, Task.Delay(2_000));
+        var started = await Task.WhenAny(searchStarted.Task, Task.Delay(10_000));
+        Assert.Same(searchStarted.Task, started);
+
+        var completed = await Task.WhenAny(worker, Task.Delay(5_000));
         Assert.Same(worker, completed);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => worker);
     }
