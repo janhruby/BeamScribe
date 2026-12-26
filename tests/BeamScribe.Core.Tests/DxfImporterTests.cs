@@ -408,6 +408,98 @@ public class DxfImporterTests
         }
     }
 
+    [Fact]
+    public void ImportDxf_Spline_TessellatesControlPointsHandlesFallbacksAndSkipsDegenerate()
+    {
+        var dxf = new DxfFile();
+        dxf.Header.DefaultDrawingUnits = DxfUnits.Millimeters;
+
+        // 1. Valid cubic B-spline with 4 control points and matching clamped knot vector (count = 4 + 3 + 1 = 8)
+        var validSpline = new DxfSpline
+        {
+            DegreeOfCurve = 3,
+            IsClosed = false,
+            Layer = "VALID"
+        };
+        validSpline.ControlPoints.Add(new DxfControlPoint(new DxfPoint(0, 0, 0)));
+        validSpline.ControlPoints.Add(new DxfControlPoint(new DxfPoint(10, 20, 0)));
+        validSpline.ControlPoints.Add(new DxfControlPoint(new DxfPoint(30, 20, 0)));
+        validSpline.ControlPoints.Add(new DxfControlPoint(new DxfPoint(40, 0, 0)));
+        foreach (double knot in new[] { 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0 })
+        {
+            validSpline.KnotValues.Add(knot);
+        }
+        dxf.Entities.Add(validSpline);
+
+        // 2. Spline with missing knot vector -> triggers fallback knot generation
+        var fallbackKnotSpline = new DxfSpline
+        {
+            DegreeOfCurve = 2,
+            IsClosed = false,
+            Layer = "FALLBACK_KNOTS"
+        };
+        fallbackKnotSpline.ControlPoints.Add(new DxfControlPoint(new DxfPoint(0, 30, 0)));
+        fallbackKnotSpline.ControlPoints.Add(new DxfControlPoint(new DxfPoint(15, 45, 0)));
+        fallbackKnotSpline.ControlPoints.Add(new DxfControlPoint(new DxfPoint(30, 30, 0)));
+        dxf.Entities.Add(fallbackKnotSpline);
+
+        // 3. Spline with fewer than 2 control points but >= 2 fit points -> falls back to fit points
+        var fitPointSpline = new DxfSpline
+        {
+            DegreeOfCurve = 3,
+            IsClosed = false,
+            Layer = "FALLBACK_FIT"
+        };
+        fitPointSpline.FitPoints.Add(new DxfPoint(0, 60, 0));
+        fitPointSpline.FitPoints.Add(new DxfPoint(15, 70, 0));
+        fitPointSpline.FitPoints.Add(new DxfPoint(30, 60, 0));
+        dxf.Entities.Add(fitPointSpline);
+
+        // 4. Degenerate spline with < 2 finite control points and < 2 finite fit points -> skipped
+        var degenerateSpline = new DxfSpline
+        {
+            DegreeOfCurve = 3,
+            IsClosed = false,
+            Layer = "DEGENERATE"
+        };
+        degenerateSpline.ControlPoints.Add(new DxfControlPoint(new DxfPoint(5, 5, 0)));
+        dxf.Entities.Add(degenerateSpline);
+
+        var doc = LaserDocument.CreateDefault();
+        var res = new DxfImporter().ImportDxf(dxf, "Splines", doc, new ImportOptions
+        {
+            AutoMapLayers = true,
+            AutoJoinOpenPaths = false,
+            PlaceAtOriginMm = Point2D.Zero
+        });
+
+        var validLayer = Assert.Single(doc.Layers, l => l.Name == "VALID");
+        var validShape = Assert.Single(res.RootGroup.Children.OfType<PathShape>(), s => s.LayerId == validLayer.Id);
+        var validPoly = Assert.Single(validShape.SubPaths);
+        Assert.False(validPoly.IsClosed);
+        Assert.Equal(49, validPoly.Points.Count); // Math.Clamp(4 * 12, 24, 512) + 1
+
+        var fallbackKnotLayer = Assert.Single(doc.Layers, l => l.Name == "FALLBACK_KNOTS");
+        var fallbackKnotShape = Assert.Single(res.RootGroup.Children.OfType<PathShape>(), s => s.LayerId == fallbackKnotLayer.Id);
+        var fallbackKnotPoly = Assert.Single(fallbackKnotShape.SubPaths);
+        Assert.Equal(37, fallbackKnotPoly.Points.Count); // Math.Clamp(3 * 12, 24, 512) + 1
+
+        var fitLayer = Assert.Single(doc.Layers, l => l.Name == "FALLBACK_FIT");
+        var fitShape = Assert.Single(res.RootGroup.Children.OfType<PathShape>(), s => s.LayerId == fitLayer.Id);
+        var fitPoly = Assert.Single(fitShape.SubPaths);
+        Assert.Equal(3, fitPoly.Points.Count);
+
+        Assert.DoesNotContain(doc.Layers, l => l.Name == "DEGENERATE");
+
+        var fallbackIssue = Assert.Single(res.Issues, i => i.Code == "DXF_SPLINE_FALLBACK");
+        Assert.Equal(ImportIssueSeverity.Warning, fallbackIssue.Severity);
+        Assert.Equal(2, fallbackIssue.Count);
+
+        var degenerateIssue = Assert.Single(res.Issues, i => i.Code == "DEGENERATE_GEOMETRY");
+        Assert.Equal(ImportIssueSeverity.Warning, degenerateIssue.Severity);
+        Assert.Equal(1, degenerateIssue.Count);
+    }
+
     private sealed class OversizedStubStream(bool canSeek, long length) : Stream
     {
         private readonly bool _canSeek = canSeek;
