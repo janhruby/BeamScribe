@@ -1,9 +1,11 @@
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 using BeamScribe.Core.Geometry;
 using BeamScribe.Core.Models;
+using BeamScribe.Core.Toolpath;
 using SkiaSharp;
 
 namespace BeamScribe.Core.Import;
@@ -266,6 +268,28 @@ public sealed partial class SvgImporter
                 "Convert HTML/embedded content to pure SVG vector curves before importing.",
                 counters.ForeignObjectCount));
         }
+
+        if (counters.TextLimitExceededCount > 0)
+        {
+            result.AddIssue(new ImportIssue(
+                ImportIssueSeverity.Warning,
+                "SVG_TEXT_LIMIT_EXCEEDED",
+                "Oversized SVG <text> attributes clamped",
+                $"{counters.TextLimitExceededCount} <text> element(s) exceeded the maximum font size ({ToolpathLimits.DefaultMaxFontSizeMm.ToString("N0", CultureInfo.InvariantCulture)}) or character length ({ToolpathLimits.DefaultMaxTextLength.ToString("N0", CultureInfo.InvariantCulture)}) and were bounded.",
+                "Reduce text font size or split long text blocks before exporting to SVG.",
+                counters.TextLimitExceededCount));
+        }
+
+        if (counters.VertexLimitExceededCount > 0)
+        {
+            result.AddIssue(new ImportIssue(
+                ImportIssueSeverity.Warning,
+                "SVG_VERTEX_LIMIT_EXCEEDED",
+                "SVG curve flattening vertex budget exceeded",
+                $"{counters.VertexLimitExceededCount} element(s) exceeded the maximum flattening budget of {ToolpathLimits.DefaultMaxFlattenedVertices.ToString("N0", CultureInfo.InvariantCulture)} vertices and were skipped.",
+                "Simplify complex curves or reduce oversized path/text dimensions before importing.",
+                counters.VertexLimitExceededCount));
+        }
     }
 
     private static void CollectDefs(XElement root, Dictionary<string, XElement> defs, SvgValidationCounters counters)
@@ -484,7 +508,16 @@ public sealed partial class SvgImporter
         using var skPath = BuildPathForElement(el, localName, counters);
         if (skPath == null || skPath.IsEmpty) return;
 
-        var polylines = PathFlattener.FlattenSKPath(skPath, Math.Max(0.005, options.CurveToleranceMm));
+        List<Polyline2D> polylines;
+        try
+        {
+            polylines = PathFlattener.FlattenSKPath(skPath, Math.Max(0.005, options.CurveToleranceMm));
+        }
+        catch (ToolpathLimitExceededException)
+        {
+            counters.VertexLimitExceededCount++;
+            return;
+        }
         if (polylines.Count == 0) return;
 
         bool hasStroke = !string.IsNullOrWhiteSpace(style.Stroke) &&
@@ -620,25 +653,80 @@ public sealed partial class SvgImporter
 
             case "text":
                 {
-                    string text = string.Concat(el.Nodes().OfType<XText>().Select(t => t.Value))
-                                  + string.Concat(el.Elements().Where(c => c.Name.LocalName == "tspan").Select(c => c.Value));
-                    text = text.Trim();
+                    string text = ExtractBoundedSvgText(el, ToolpathLimits.DefaultMaxTextLength, out bool textTruncated);
                     if (string.IsNullOrEmpty(text)) return null;
 
                     double x = ParseLengthInUserUnits((string?)el.Attribute("x")) ?? 0;
                     double y = ParseLengthInUserUnits((string?)el.Attribute("y")) ?? 0;
+                    if (!double.IsFinite(x)) x = 0;
+                    if (!double.IsFinite(y)) y = 0;
+
                     string fontFamily = (string?)el.Attribute("font-family") ?? "Arial";
                     double fontSize = ParseLengthInUserUnits((string?)el.Attribute("font-size")) ?? 16.0;
+                    bool fontSizeOutOfBounds = !double.IsFinite(fontSize) || fontSize > ToolpathLimits.DefaultMaxFontSizeMm;
+                    if (textTruncated || fontSizeOutOfBounds)
+                    {
+                        counters.TextLimitExceededCount++;
+                    }
+                    double boundedFontSize = ToolpathLimits.ClampFontSizeMm(fontSize, fallback: 16.0);
 
                     using var typeface = SKTypeface.FromFamilyName(fontFamily.Split(',')[0].Trim().Trim('\'', '"'))
                                          ?? SKTypeface.Default;
-                    using var font = new SKFont(typeface, (float)Math.Max(1.0, fontSize));
+                    using var font = new SKFont(typeface, (float)boundedFontSize);
                     return font.GetTextPath(text, new SKPoint((float)x, (float)y));
                 }
 
             default:
                 return null;
         }
+    }
+
+    private static string ExtractBoundedSvgText(XElement el, int maxLength, out bool truncated)
+    {
+        var sb = new StringBuilder();
+        bool started = false;
+        bool wasTruncated = false;
+
+        void AppendSegment(string segment)
+        {
+            if (string.IsNullOrEmpty(segment) || wasTruncated) return;
+            foreach (char ch in segment)
+            {
+                if (!started)
+                {
+                    if (char.IsWhiteSpace(ch)) continue;
+                    started = true;
+                }
+
+                if (sb.Length < maxLength)
+                {
+                    sb.Append(ch);
+                }
+                else if (!char.IsWhiteSpace(ch))
+                {
+                    wasTruncated = true;
+                    return;
+                }
+            }
+        }
+
+        foreach (var textNode in el.Nodes().OfType<XText>())
+        {
+            AppendSegment(textNode.Value);
+            if (wasTruncated) break;
+        }
+
+        if (!wasTruncated)
+        {
+            foreach (var tspan in el.Elements().Where(c => c.Name.LocalName == "tspan"))
+            {
+                AppendSegment(tspan.Value);
+                if (wasTruncated) break;
+            }
+        }
+
+        truncated = wasTruncated;
+        return sb.ToString().TrimEnd();
     }
 
     private enum SvgUnitMode
@@ -668,6 +756,8 @@ public sealed partial class SvgImporter
         public int BrokenUseCount { get; set; }
         public int CyclicUseCount { get; set; }
         public int ForeignObjectCount { get; set; }
+        public int TextLimitExceededCount { get; set; }
+        public int VertexLimitExceededCount { get; set; }
         public int DegenerateCount { get; set; }
         public int TraversedElementCount { get; set; }
         public bool ElementLimitExceeded { get; set; }

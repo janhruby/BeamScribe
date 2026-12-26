@@ -70,7 +70,39 @@ public sealed class LaserDocument
             doc.EnsureDefaultLayer();
         }
         ValidateAndNormalizeLayers(doc.Layers);
+        doc.Shapes ??= new List<ShapeItem>();
+        ValidateShapes(doc.Shapes);
         return doc;
+    }
+
+    private static void ValidateShapes(List<ShapeItem> shapes)
+    {
+        var limits = ToolpathLimits.Default;
+        foreach (var shape in shapes)
+        {
+            if (shape == null)
+            {
+                throw new InvalidDataException("Project contains a null shape entry.");
+            }
+
+            switch (shape)
+            {
+                case TextShape textShape:
+                    try
+                    {
+                        limits.ValidateTextShape(textShape);
+                    }
+                    catch (ToolpathLimitExceededException ex)
+                    {
+                        throw new InvalidDataException(ex.Message, ex);
+                    }
+                    break;
+
+                case GroupShape groupShape:
+                    ValidateShapes(groupShape.Children);
+                    break;
+            }
+        }
     }
 
     private static void ValidateAndNormalizeLayers(List<LaserLayer> layers)
