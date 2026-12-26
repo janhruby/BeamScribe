@@ -1,4 +1,3 @@
-using System.Collections.Specialized;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -12,6 +11,8 @@ namespace BeamScribe.App;
 
 public partial class MainWindow : Window
 {
+    private readonly ListBoxAutoScroller _consoleAutoScroller;
+
     public MainViewModel ViewModel { get; }
 
     public MainWindow()
@@ -22,11 +23,11 @@ public partial class MainWindow : Window
 
         ViewModel.AttachCanvas(CanvasControl);
         CanvasControl.ShapeContextMenuRequested += OnCanvasShapeContextMenuRequested;
-        ViewModel.Machine.ConsoleLines.CollectionChanged += OnConsoleLinesChanged;
+        _consoleAutoScroller = new ListBoxAutoScroller(ConsoleList, ViewModel.Machine.ConsoleLines);
         ViewModel.TransformBar.ValidationAnnouncementRequested += OnTransformValidationAnnouncementRequested;
         Loaded += OnWindowLoaded;
         StateChanged += OnWindowStateChanged;
-        Closed += (_, _) => ViewModel.Dispose();
+        Closed += OnWindowClosed;
     }
 
     private async void OnWindowLoaded(object sender, RoutedEventArgs e)
@@ -59,13 +60,10 @@ public partial class MainWindow : Window
     private void OnCloseClick(object sender, RoutedEventArgs e)
         => Close();
 
-    private void OnConsoleLinesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    private void OnWindowClosed(object? sender, EventArgs e)
     {
-        if ((e.Action == NotifyCollectionChangedAction.Add || e.Action == NotifyCollectionChangedAction.Reset)
-            && ConsoleList.Items.Count > 0)
-        {
-            ConsoleList.ScrollIntoView(ConsoleList.Items[^1]);
-        }
+        _consoleAutoScroller.Dispose();
+        ViewModel.Dispose();
     }
 
     private void OnTransformValidationAnnouncementRequested(object? sender, string message)

@@ -66,6 +66,51 @@ public class GrblUiBatchingAndTimerTests
     }
 
     [Fact]
+    public void BatchObservableCollection_RaisesConsistentPropertyAndCollectionNotificationsAcrossMixedAppends()
+    {
+        var collection = new BatchObservableCollection<string>();
+        var notifications = new List<string>();
+        int trackedCount = 0;
+
+        ((System.ComponentModel.INotifyPropertyChanged)collection).PropertyChanged += (_, e) =>
+            notifications.Add($"Prop:{e.PropertyName}:{collection.Count}");
+
+        collection.CollectionChanged += (_, e) =>
+        {
+            notifications.Add($"Coll:{e.Action}:{collection.Count}");
+            trackedCount = e.Action switch
+            {
+                NotifyCollectionChangedAction.Reset => collection.Count,
+                NotifyCollectionChangedAction.Add => trackedCount + (e.NewItems?.Count ?? 0),
+                NotifyCollectionChangedAction.Remove => trackedCount - (e.OldItems?.Count ?? 0),
+                _ => trackedCount
+            };
+            Assert.Equal(collection.Count, trackedCount);
+        };
+
+        // 67 initial lines followed by a 2-line batch (67 -> 69)
+        collection.AppendBatch(Enumerable.Range(0, 67).Select(i => $"line-{i}").ToList(), maxCount: 500);
+        Assert.Equal(new[] { "Prop:Count:67", "Prop:Item[]:67", "Coll:Reset:67" }, notifications);
+
+        notifications.Clear();
+        collection.AppendBatch(new[] { "line-67", "line-68" }, maxCount: 500);
+        Assert.Equal(new[] { "Prop:Count:69", "Prop:Item[]:69", "Coll:Reset:69" }, notifications);
+
+        // Single-item add below cap
+        notifications.Clear();
+        collection.AppendBatch(new[] { "line-69" }, maxCount: 500);
+        Assert.Equal(new[] { "Prop:Count:70", "Prop:Item[]:70", "Coll:Add:70" }, notifications);
+
+        // Overflow trim at maxCount
+        notifications.Clear();
+        collection.AppendBatch(Enumerable.Range(70, 450).Select(i => $"line-{i}").ToList(), maxCount: 500);
+        Assert.Equal(new[] { "Prop:Count:500", "Prop:Item[]:500", "Coll:Reset:500" }, notifications);
+        Assert.Equal(500, trackedCount);
+        Assert.Equal("line-20", collection[0]);
+        Assert.Equal("line-519", collection[^1]);
+    }
+
+    [Fact]
     public void FormatLogEntry_PreservesExactPrefixAndTimestampFormat()
     {
         var ts = new DateTime(2026, 5, 10, 9, 4, 7);
