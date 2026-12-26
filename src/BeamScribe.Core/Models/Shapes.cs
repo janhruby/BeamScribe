@@ -195,7 +195,7 @@ public abstract class ShapeItem
         return false;
     }
 
-    protected static bool IsPointInPolygon(Point2D p, List<Point2D> poly)
+    protected static bool IsPointInPolygon(Point2D p, IReadOnlyList<Point2D> poly)
     {
         bool inside = false;
         for (int i = 0, j = poly.Count - 1; i < poly.Count; j = i++)
@@ -313,7 +313,7 @@ public sealed class LineShape : ShapeItem
 
     public override List<Polyline2D> GetLocalPolylines(double toleranceMm = 0.05)
     {
-        var pts = new List<Point2D>(2) { new(X1, Y1), new(X2, Y2) };
+        var pts = new Point2D[] { new(X1, Y1), new(X2, Y2) };
         return new List<Polyline2D>(1)
         {
             new(pts, isClosed: false, takeOwnership: true)
@@ -426,7 +426,7 @@ public sealed class RectangleShape : SizedShape
 
         if (r <= 1e-4)
         {
-            var pts = new List<Point2D>(4)
+            var pts = new Point2D[]
             {
                 new(0, 0),
                 new(w, 0),
@@ -473,11 +473,11 @@ public sealed class EllipseShape : SizedShape
         double dTheta = 2.0 * Math.Acos(cosArg);
         int steps = dTheta > 1e-4 ? Math.Clamp((int)Math.Ceiling(2.0 * Math.PI / dTheta), 16, 720) : 64;
 
-        var pts = new List<Point2D>(steps);
+        var pts = new Point2D[steps];
         for (int i = 0; i < steps; i++)
         {
             double angle = 2.0 * Math.PI * i / steps;
-            pts.Add(new Point2D(rx + rx * Math.Cos(angle), ry + ry * Math.Sin(angle)));
+            pts[i] = new Point2D(rx + rx * Math.Cos(angle), ry + ry * Math.Sin(angle));
         }
         return new List<Polyline2D>(1) { new(pts, isClosed: true, takeOwnership: true) };
     }
@@ -533,7 +533,7 @@ public sealed class PathShape : ShapeItem
 
     public override List<Polyline2D> GetLocalPolylines(double toleranceMm = 0.05)
     {
-        return SubPaths.Select(p => p.Clone()).ToList();
+        return new List<Polyline2D>(_subPaths);
     }
 
     protected override IReadOnlyList<Polyline2D> GetLocalPolylinesInternal(double toleranceMm = 0.05)
@@ -547,7 +547,7 @@ public sealed class PathShape : ShapeItem
         Transform = Transform,
         IsVisible = IsVisible,
         IsLocked = IsLocked,
-        SubPaths = SubPaths.Select(p => p.Clone()).ToList()
+        SubPaths = new List<Polyline2D>(_subPaths)
     };
 }
 
@@ -628,12 +628,7 @@ public sealed class TextShape : ShapeItem
     public override List<Polyline2D> GetLocalPolylines(double toleranceMm = 0.05)
     {
         var cached = GetLocalPolylinesInternal(toleranceMm);
-        var clones = new List<Polyline2D>(cached.Count);
-        for (int i = 0; i < cached.Count; i++)
-        {
-            clones.Add(cached[i].Clone());
-        }
-        return clones;
+        return new List<Polyline2D>(cached);
     }
 
     protected override IReadOnlyList<Polyline2D> GetLocalPolylinesInternal(double toleranceMm = 0.05)
@@ -693,10 +688,12 @@ public sealed class TextShape : ShapeItem
         var flipped = new List<Polyline2D>(raw.Count);
         foreach (var poly in raw)
         {
-            var pts = new List<Point2D>(poly.Points.Count);
-            foreach (var p in poly.Points)
+            var srcPts = poly.Points;
+            var pts = new Point2D[srcPts.Count];
+            for (int i = 0; i < srcPts.Count; i++)
             {
-                pts.Add(new Point2D(p.X - minX, -p.Y - minY));
+                var p = srcPts[i];
+                pts[i] = new Point2D(p.X - minX, -p.Y - minY);
             }
             flipped.Add(new Polyline2D(pts, poly.IsClosed, takeOwnership: true));
         }
@@ -972,6 +969,22 @@ public sealed class GroupShape : ShapeItem
             ungrouped.Add(copy);
         }
         return ungrouped;
+    }
+
+    internal List<ShapeItem> DetachChildrenWithBakedTransform()
+    {
+        var detached = _children;
+        if (Transform != Matrix2D.Identity)
+        {
+            for (int i = 0; i < detached.Count; i++)
+            {
+                var child = detached[i];
+                child.Transform = Matrix2D.Multiply(Transform, child.Transform);
+            }
+        }
+        _children = new List<ShapeItem>();
+        InvalidateCache();
+        return detached;
     }
 
     public override ShapeItem CloneWithNewIds(bool preserveIds = false) => new GroupShape

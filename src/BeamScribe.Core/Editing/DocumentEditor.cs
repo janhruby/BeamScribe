@@ -50,13 +50,13 @@ public static class DocumentEditor
         if (selected.Count < 2) return null;
 
         undo.PushCheckpoint("Group", doc);
+        doc.Shapes.RemoveAll(s => selectedIds.Contains(s.Id));
         var group = new GroupShape
         {
             Name = "Group",
             LayerId = selected[0].LayerId,
-            Children = selected.Select(s => s.CloneWithNewIds(preserveIds: true)).ToList()
+            Children = selected
         };
-        doc.Shapes.RemoveAll(s => selectedIds.Contains(s.Id));
         doc.Shapes.Add(group);
         return group;
     }
@@ -71,7 +71,7 @@ public static class DocumentEditor
         foreach (var g in groups)
         {
             int idx = doc.Shapes.IndexOf(g);
-            var children = g.Ungroup();
+            var children = g.DetachChildrenWithBakedTransform();
             doc.Shapes.Remove(g);
             if (idx >= 0 && idx <= doc.Shapes.Count)
                 doc.Shapes.InsertRange(idx, children);
@@ -315,6 +315,28 @@ public static class DocumentEditor
     public static LaserLayer AddLayer(LaserDocument doc, UndoRedoManager undo)
     {
         undo.PushCheckpoint("Add Layer", doc);
+        return CreateAndAddLayer(doc);
+    }
+
+    public static LaserLayer AddLayerAndAssignShapes(
+        LaserDocument doc,
+        IReadOnlyCollection<Guid> selectedIds,
+        UndoRedoManager undo)
+    {
+        undo.PushCheckpoint("Add Layer and Assign", doc);
+        var layer = CreateAndAddLayer(doc);
+        if (selectedIds.Count > 0)
+        {
+            foreach (var s in GetSelectedShapes(doc, selectedIds))
+            {
+                AssignLayerRecursive(s, layer.Id);
+            }
+        }
+        return layer;
+    }
+
+    private static LaserLayer CreateAndAddLayer(LaserDocument doc)
+    {
         int order = doc.Layers.Count > 0 ? doc.Layers.Max(l => l.Order) + 1 : 0;
         var layer = new LaserLayer
         {

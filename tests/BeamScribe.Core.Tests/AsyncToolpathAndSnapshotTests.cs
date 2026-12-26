@@ -66,7 +66,9 @@ public class AsyncToolpathAndSnapshotTests
         layer.IsOutputEnabled = false;
         rect.LocalWidth = 999;
         rect.Transform = Matrix2D.CreateTranslation(300, 300);
-        path.SubPaths[0].Points.Add(new Point2D(99, 99));
+        path.SubPaths[0] = new Polyline2D(
+            new[] { new Point2D(0, 0), new Point2D(10, 0), new Point2D(10, 10), new Point2D(99, 99) },
+            isClosed: true);
         doc.Shapes.Clear();
         profile.Name = "Mutated";
         profile.MaxSValue = 255;

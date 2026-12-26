@@ -77,7 +77,8 @@ public class ShapeCachingAndTraversalTests
         Assert.Equal(new Point2D(35, -10), transformed.Points[1]);
         Assert.Equal(new Point2D(35, -5), transformed.Points[2]);
 
-        transformed.Points[0] = new Point2D(999, 999);
+        Assert.NotSame(original.Points, transformed.Points);
+        Assert.Throws<NotSupportedException>(() => ((IList<Point2D>)transformed.Points)[0] = new Point2D(999, 999));
         Assert.Equal(new Point2D(0, 0), original.Points[0]);
     }
 

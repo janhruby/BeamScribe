@@ -116,4 +116,165 @@ public class DocumentEditorAndUndoTests
         Assert.Equal(5, copies.Count);
         Assert.Equal(6, doc.Shapes.Count);
     }
+
+    [Fact]
+    public void UndoRedoManager_PreservesSnapshotIsolationWhileSharingImmutablePolylineBuffers()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var undo = new UndoRedoManager();
+        var layerId = doc.Layers[0].Id;
+
+        var originalPolyline = new Polyline2D(
+            new[] { new Point2D(0, 0), new Point2D(20, 0), new Point2D(20, 10) },
+            isClosed: true);
+        var path = new PathShape
+        {
+            LayerId = layerId,
+            SubPaths = new List<Polyline2D> { originalPolyline }
+        };
+        doc.Shapes.Add(path);
+
+        DocumentEditor.NudgeShapes(doc, new[] { path.Id }, 10, 5, undo);
+        DocumentEditor.NudgeShapes(doc, new[] { path.Id }, 15, 0, undo);
+
+        Assert.True(undo.Undo(doc));
+        var afterFirstUndo = Assert.IsType<PathShape>(doc.Shapes[0]);
+        Assert.Equal(10, afterFirstUndo.Transform.Tx, 6);
+        Assert.Equal(5, afterFirstUndo.Transform.Ty, 6);
+        Assert.Same(originalPolyline, afterFirstUndo.SubPaths[0]);
+        Assert.Same(originalPolyline.Points, afterFirstUndo.SubPaths[0].Points);
+
+        // Mutate the restored shape's transform and SubPaths list without pushing a checkpoint
+        afterFirstUndo.TranslateWorld(100, 200);
+        afterFirstUndo.SubPaths.Add(new Polyline2D(new[] { new Point2D(1, 1), new Point2D(2, 2) }, isClosed: false));
+
+        // Redo snapshot must remain completely isolated from post-undo edits
+        Assert.True(undo.Redo(doc));
+        var afterRedo = Assert.IsType<PathShape>(doc.Shapes[0]);
+        Assert.Equal(25, afterRedo.Transform.Tx, 6);
+        Assert.Equal(5, afterRedo.Transform.Ty, 6);
+        Assert.Single(afterRedo.SubPaths);
+        Assert.Same(originalPolyline, afterRedo.SubPaths[0]);
+
+        // Remaining older undo snapshot must also remain isolated
+        Assert.True(undo.Undo(doc));
+        Assert.True(undo.Undo(doc));
+        var afterSecondUndo = Assert.IsType<PathShape>(doc.Shapes[0]);
+        Assert.Equal(0, afterSecondUndo.Transform.Tx, 6);
+        Assert.Equal(0, afterSecondUndo.Transform.Ty, 6);
+        Assert.Single(afterSecondUndo.SubPaths);
+        Assert.Same(originalPolyline, afterSecondUndo.SubPaths[0]);
+    }
+
+    [Fact]
+    public void UndoRedoManager_HistoryCapEviction_RetainsNewest100Checkpoints()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var undo = new UndoRedoManager();
+        var rect = new RectangleShape { LayerId = doc.Layers[0].Id, LocalWidth = 10, LocalHeight = 10 };
+        doc.Shapes.Add(rect);
+
+        const int totalEdits = 120;
+        for (int i = 0; i < totalEdits; i++)
+        {
+            DocumentEditor.NudgeShapes(doc, new[] { rect.Id }, 1.0, 0.0, undo);
+        }
+
+        Assert.Equal(totalEdits, doc.Shapes[0].Transform.Tx, 6);
+
+        int undoCount = 0;
+        while (undo.Undo(doc))
+        {
+            undoCount++;
+            Assert.Equal(totalEdits - undoCount, doc.Shapes[0].Transform.Tx, 6);
+        }
+
+        Assert.Equal(100, undoCount);
+        Assert.False(undo.CanUndo);
+        Assert.Equal(20, doc.Shapes[0].Transform.Tx, 6);
+
+        int redoCount = 0;
+        while (undo.Redo(doc))
+        {
+            redoCount++;
+            Assert.Equal(20 + redoCount, doc.Shapes[0].Transform.Tx, 6);
+        }
+
+        Assert.Equal(100, redoCount);
+        Assert.False(undo.CanRedo);
+        Assert.Equal(totalEdits, doc.Shapes[0].Transform.Tx, 6);
+    }
+
+    [Fact]
+    public void DocumentEditor_GroupAndUngroup_ReuseDetachedShapesWhilePreservingUndoIsolation()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var undo = new UndoRedoManager();
+        var layerId = doc.Layers[0].Id;
+
+        var poly = new Polyline2D(new[] { new Point2D(0, 0), new Point2D(10, 0), new Point2D(10, 10) }, isClosed: true);
+        var pathA = new PathShape { LayerId = layerId, SubPaths = new List<Polyline2D> { poly } };
+        var rectB = new RectangleShape { LayerId = layerId, LocalWidth = 10, LocalHeight = 5, Transform = Matrix2D.CreateTranslation(20, 0) };
+        doc.Shapes.Add(pathA);
+        doc.Shapes.Add(rectB);
+
+        var group = DocumentEditor.GroupShapes(doc, new[] { pathA.Id, rectB.Id }, undo);
+        Assert.NotNull(group);
+        Assert.Same(pathA, group!.Children[0]);
+        Assert.Same(rectB, group.Children[1]);
+
+        group.TranslateWorld(5, 7);
+        var ungrouped = DocumentEditor.UngroupShapes(doc, new[] { group.Id }, undo);
+        Assert.Equal(2, ungrouped.Count);
+        Assert.Same(pathA, ungrouped[0]);
+        Assert.Same(rectB, ungrouped[1]);
+        Assert.Equal(5, pathA.Transform.Tx, 6);
+        Assert.Equal(7, pathA.Transform.Ty, 6);
+        Assert.Equal(25, rectB.Transform.Tx, 6);
+        Assert.Equal(7, rectB.Transform.Ty, 6);
+
+        // Undo Ungroup restores the translated GroupShape
+        Assert.True(undo.Undo(doc));
+        var restoredGroup = Assert.IsType<GroupShape>(Assert.Single(doc.Shapes));
+        Assert.Equal(5, restoredGroup.Transform.Tx, 6);
+        Assert.Equal(7, restoredGroup.Transform.Ty, 6);
+        var restoredChildPath = Assert.IsType<PathShape>(restoredGroup.Children[0]);
+        Assert.Same(poly, restoredChildPath.SubPaths[0]);
+
+        // Undo Group restores the original ungrouped shapes at their original transforms
+        Assert.True(undo.Undo(doc));
+        Assert.Equal(2, doc.Shapes.Count);
+        Assert.Equal(0, doc.Shapes[0].Transform.Tx, 6);
+        Assert.Equal(20, doc.Shapes[1].Transform.Tx, 6);
+    }
+
+    [Fact]
+    public void DocumentEditor_AddLayerAndAssignShapes_SingleUndoRestoresLayersAndAssignments()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var undo = new UndoRedoManager();
+        var originalLayerId = doc.Layers[0].Id;
+
+        var shapeA = new RectangleShape { LayerId = originalLayerId, LocalWidth = 15, LocalHeight = 10 };
+        var shapeB = new EllipseShape { LayerId = originalLayerId, LocalWidth = 12, LocalHeight = 12 };
+        doc.Shapes.Add(shapeA);
+        doc.Shapes.Add(shapeB);
+
+        int historyEvents = 0;
+        undo.HistoryChanged += () => historyEvents++;
+
+        var newLayer = DocumentEditor.AddLayerAndAssignShapes(doc, new[] { shapeA.Id }, undo);
+
+        Assert.Equal(1, historyEvents);
+        Assert.Equal(2, doc.Layers.Count);
+        Assert.Equal(newLayer.Id, shapeA.LayerId);
+        Assert.Equal(originalLayerId, shapeB.LayerId);
+
+        Assert.True(undo.Undo(doc));
+        Assert.Single(doc.Layers);
+        Assert.Equal(originalLayerId, doc.Layers[0].Id);
+        Assert.Equal(originalLayerId, doc.Shapes[0].LayerId);
+        Assert.Equal(originalLayerId, doc.Shapes[1].LayerId);
+        Assert.False(undo.CanUndo);
+    }
 }
