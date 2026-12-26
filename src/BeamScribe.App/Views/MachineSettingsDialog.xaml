@@ -16,8 +16,23 @@
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
 
-        <DockPanel Grid.Column="0">
-            <Grid DockPanel.Dock="Bottom" Margin="0,8,0,0">
+        <Grid Grid.Column="0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <ListBox Grid.Row="0" ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile}"
+                     ItemContainerStyle="{StaticResource CompactListBoxItemStyle}"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding Name}" Margin="2,2" TextTrimming="CharacterEllipsis"/>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+
+            <Grid Grid.Row="1" Margin="0,8,0,0">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="4"/>
@@ -33,25 +48,15 @@
                 <Button Grid.Row="2" Grid.Column="0" Content="Import JSON" Command="{Binding ImportJsonCommand}" Style="{StaticResource StretchButtonStyle}"/>
                 <Button Grid.Row="2" Grid.Column="2" Content="Export JSON" Command="{Binding ExportJsonCommand}" Style="{StaticResource StretchButtonStyle}"/>
             </Grid>
+        </Grid>
 
-            <ListBox ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile}"
-                     ItemContainerStyle="{StaticResource CompactListBoxItemStyle}"
-                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                <ListBox.ItemTemplate>
-                    <DataTemplate>
-                        <TextBlock Text="{Binding Name}" Margin="2,2" TextTrimming="CharacterEllipsis"/>
-                    </DataTemplate>
-                </ListBox.ItemTemplate>
-            </ListBox>
-        </DockPanel>
+        <Grid Grid.Column="2">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
 
-        <DockPanel Grid.Column="2">
-            <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
-                <Button Content="Cancel" IsCancel="True" Style="{StaticResource CompactButtonStyle}" Width="80" Margin="0,0,8,0"/>
-                <Button Content="Save &amp; Use Profile" IsDefault="True" Style="{StaticResource AccentButtonStyle}" Width="145" Click="OnSaveClick"/>
-            </StackPanel>
-
-            <Border Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderBrushDark}" BorderThickness="1" CornerRadius="4" Padding="12">
+            <Border Grid.Row="0" Background="{StaticResource BgPanelBrush}" BorderBrush="{StaticResource BorderBrushDark}" BorderThickness="1" CornerRadius="4" Padding="12">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <Grid DataContext="{Binding SelectedProfileEditor}">
                         <Grid.RowDefinitions>
@@ -241,6 +246,11 @@
                     </Grid>
                 </ScrollViewer>
             </Border>
-        </DockPanel>
+
+            <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+                <Button Content="Cancel" IsCancel="True" Style="{StaticResource CompactButtonStyle}" Width="80" Margin="0,0,8,0"/>
+                <Button Content="Save &amp; Use Profile" IsDefault="True" Style="{StaticResource AccentButtonStyle}" Width="145" Click="OnSaveClick"/>
+            </StackPanel>
+        </Grid>
     </Grid>
 </Window>
