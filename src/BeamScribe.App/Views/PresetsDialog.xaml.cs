@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Controls;
-using BeamScribe.App.Services;
 using BeamScribe.App.ViewModels;
 
 namespace BeamScribe.App.Views;
@@ -30,7 +29,7 @@ public partial class PresetsDialog : Window
         {
             if (_vm.SelectedPresetEditor?.HasValidationErrors == true)
             {
-                LiveRegionHelper.Announce(ErrorSummaryText);
+                ErrorSummaryBanner.Announce();
                 FocusFirstInvalidControl();
             }
             return;
@@ -43,7 +42,7 @@ public partial class PresetsDialog : Window
     {
         if (!_vm.TrySaveAll())
         {
-            LiveRegionHelper.Announce(ErrorSummaryText);
+            ErrorSummaryBanner.Announce();
             FocusFirstInvalidControl();
             return;
         }

@@ -1,5 +1,4 @@
 using System.Windows;
-using BeamScribe.App.Services;
 using BeamScribe.App.ViewModels;
 using BeamScribe.Core.Geometry;
 
@@ -32,7 +31,7 @@ public partial class OffsetDialog : Window
     {
         if (!ViewModel.TrySubmit())
         {
-            LiveRegionHelper.Announce(ErrorSummaryText);
+            ErrorSummaryBanner.Announce();
             OffsetInput.Focus();
             OffsetInput.SelectAll();
             return;
