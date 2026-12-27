@@ -68,6 +68,8 @@ public class AsyncWorkflowAndDragDeferralTests
         }
         public bool ConfirmInfo(string message, string title) => true;
         public bool ConfirmWarning(string message, string title) => true;
+        public UnsavedChangesChoice ConfirmUnsavedChanges(string documentName, string actionDescription) => UnsavedChangesChoice.DontSave;
+        public bool ShowPreBurnConfirmation(PreBurnSummary summary) => true;
         public string? OpenFile(string filter)
         {
             OpenCalls++;
@@ -1049,7 +1051,8 @@ public class AsyncWorkflowAndDragDeferralTests
                 Assert.Equal(1, dialogs.ErrorCalls);
                 Assert.Equal(callerThreadId, dialogs.LastErrorThreadId);
                 Assert.Equal(projectPath, vm.CurrentProjectPath);
-                Assert.Equal("BeamScribe - valid.bsproj", vm.WindowTitle);
+                Assert.Equal("BeamScribe - valid.bsproj *", vm.WindowTitle);
+                Assert.True(vm.IsDirty);
                 Assert.True(vm.UndoRedo.CanUndo);
                 Assert.Equal("LoadedRect", Assert.Single(vm.Document.Shapes).Name);
             }

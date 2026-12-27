@@ -39,6 +39,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private List<ShapeItem> _clipboard = new();
     private string? _availableUpdateVersion;
     private string? _availableReleaseUrl;
+    private bool _suppressDirtyTracking;
 
     public UndoRedoManager UndoRedo { get; } = new();
     public SelectionState Selection { get; } = new();
@@ -66,6 +67,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string CursorCoordsText { get; set; }
     [ObservableProperty] public partial string ZoomText { get; set; }
     [ObservableProperty] public partial string WindowTitle { get; set; }
+    [ObservableProperty] public partial bool IsDirty { get; set; }
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(CheckForUpdatesCommand))]
     [NotifyCanExecuteChangedFor(nameof(ApplyBannerUpdateCommand))]
@@ -186,8 +188,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         Document = LaserDocument.CreateDefault();
         Document.OriginMode = ActiveMachine.DefaultOriginMode;
+        _suppressDirtyTracking = true;
         OriginMode = Document.OriginMode;
         JobAnchor = Document.JobAnchor;
+        _suppressDirtyTracking = false;
 
         SnapToGrid = Settings.SnapToGrid;
         ShowGrid = Settings.ShowGrid;
@@ -200,10 +204,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         ActiveTool = CanvasTool.Select;
         CursorCoordsText = "X: 0.00  Y: 0.00 mm";
         ZoomText = "100%";
+        IsDirty = false;
         WindowTitle = "BeamScribe - Untitled";
 
-        TransformBar = new TransformBarViewModel(() => Document, Selection, UndoRedo, RefreshCanvas);
-        Layers = new LayersViewModel(() => Document, Selection, UndoRedo, _store, _dialogs, RefreshCanvas);
+        TransformBar = new TransformBarViewModel(() => Document, Selection, UndoRedo, OnSubViewModelMutated);
+        Layers = new LayersViewModel(() => Document, Selection, UndoRedo, _store, _dialogs, OnSubViewModelMutated);
         Machine = new MachineControlViewModel(() => Document, () => ActiveMachine, Settings, _store, _dialogs);
 
         Layers.ActiveLayerChanged += layer =>
@@ -229,7 +234,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             OffsetSelectedCommand.NotifyCanExecuteChanged();
             _canvas?.InvalidateCanvas();
         };
-        UndoRedo.HistoryChanged += RefreshCanExecute;
+        UndoRedo.HistoryChanged += OnUndoHistoryChanged;
 
         Layers.SyncFromDocument();
 
@@ -251,6 +256,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _canvas.InteractiveTransformChanged += preview => TransformBar.SyncFromInteractivePreview(preview);
         _canvas.DocumentMutated += () =>
         {
+            MarkDirty();
             TransformBar.SyncFromSelection();
             RebuildToolpathOverlayIfShown();
         };
@@ -318,8 +324,67 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _store.SaveSettings(Settings);
     }
 
-    partial void OnOriginModeChanged(OriginMode value) => Document.OriginMode = value;
-    partial void OnJobAnchorChanged(AnchorPoint value) => Document.JobAnchor = value;
+    partial void OnOriginModeChanged(OriginMode value)
+    {
+        if (Document.OriginMode == value) return;
+        Document.OriginMode = value;
+        MarkDirty();
+    }
+
+    partial void OnJobAnchorChanged(AnchorPoint value)
+    {
+        if (Document.JobAnchor == value) return;
+        Document.JobAnchor = value;
+        MarkDirty();
+    }
+
+    partial void OnIsDirtyChanged(bool value) => UpdateWindowTitle();
+
+    public void MarkDocumentDirty() => MarkDirty();
+
+    private void MarkDirty()
+    {
+        if (_suppressDirtyTracking) return;
+        if (!IsDirty)
+        {
+            IsDirty = true;
+        }
+    }
+
+    private void MarkClean()
+    {
+        if (IsDirty)
+        {
+            IsDirty = false;
+        }
+        else
+        {
+            UpdateWindowTitle();
+        }
+    }
+
+    private void UpdateWindowTitle()
+    {
+        string baseTitle = string.IsNullOrEmpty(CurrentProjectPath)
+            ? "BeamScribe - Untitled"
+            : $"BeamScribe - {Path.GetFileName(CurrentProjectPath)}";
+        WindowTitle = IsDirty ? $"{baseTitle} *" : baseTitle;
+    }
+
+    private void OnUndoHistoryChanged()
+    {
+        if (!_suppressDirtyTracking)
+        {
+            MarkDirty();
+        }
+        RefreshCanExecute();
+    }
+
+    private void OnSubViewModelMutated()
+    {
+        MarkDirty();
+        RefreshCanvas();
+    }
 
     public void RefreshCanvas()
     {
@@ -407,21 +472,84 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private bool CanExecuteEditOperation() => !IsEditOperationBusy && !IsFileOperationBusy;
 
+    public async Task<bool> ConfirmCloseAsync()
+    {
+        if (!IsDirty)
+        {
+            return true;
+        }
+
+        if (!CanExecuteFileOperation())
+        {
+            return false;
+        }
+
+        IsFileOperationBusy = true;
+        try
+        {
+            return await ConfirmUnsavedChangesAsync("closing BeamScribe");
+        }
+        finally
+        {
+            IsFileOperationBusy = false;
+        }
+    }
+
+    private async Task<bool> ConfirmUnsavedChangesAsync(string actionDescription)
+    {
+        if (!IsDirty)
+        {
+            return true;
+        }
+
+        string docName = string.IsNullOrEmpty(CurrentProjectPath)
+            ? "Untitled"
+            : Path.GetFileName(CurrentProjectPath);
+
+        return _dialogs.ConfirmUnsavedChanges(docName, actionDescription) switch
+        {
+            UnsavedChangesChoice.DontSave => true,
+            UnsavedChangesChoice.Save => await TrySaveProjectInternalAsync(),
+            _ => false
+        };
+    }
+
     [RelayCommand(CanExecute = nameof(CanExecuteFileOperation))]
-    private void NewProject()
+    private async Task NewProjectAsync()
     {
         if (!CanExecuteFileOperation()) return;
-        Document = LaserDocument.CreateDefault();
-        Document.OriginMode = ActiveMachine.DefaultOriginMode;
-        OriginMode = Document.OriginMode;
-        JobAnchor = Document.JobAnchor;
-        CurrentProjectPath = null;
-        WindowTitle = "BeamScribe - Untitled";
-        UndoRedo.Clear();
-        Selection.Clear();
-        Layers.SyncFromDocument();
-        RefreshCanvas();
-        _canvas?.ZoomToFit();
+        IsFileOperationBusy = true;
+        try
+        {
+            if (!await ConfirmUnsavedChangesAsync("starting a new project"))
+            {
+                return;
+            }
+
+            _suppressDirtyTracking = true;
+            try
+            {
+                Document = LaserDocument.CreateDefault();
+                Document.OriginMode = ActiveMachine.DefaultOriginMode;
+                OriginMode = Document.OriginMode;
+                JobAnchor = Document.JobAnchor;
+                CurrentProjectPath = null;
+                UndoRedo.Clear();
+                Selection.Clear();
+                MarkClean();
+                Layers.SyncFromDocument();
+                RefreshCanvas();
+                _canvas?.ZoomToFit();
+            }
+            finally
+            {
+                _suppressDirtyTracking = false;
+            }
+        }
+        finally
+        {
+            IsFileOperationBusy = false;
+        }
     }
 
     [RelayCommand(CanExecute = nameof(CanExecuteFileOperation))]
@@ -431,6 +559,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         IsFileOperationBusy = true;
         try
         {
+            if (!await ConfirmUnsavedChangesAsync("opening another project"))
+            {
+                return;
+            }
+
             string? path = _dialogs.OpenFile("BeamScribe Project (*.bsproj)|*.bsproj");
             if (path == null) return;
 
@@ -444,16 +577,24 @@ public partial class MainViewModel : ObservableObject, IDisposable
             string json = await _readAllTextAsync(path);
             LaserDocument loadedDocument = await Task.Run(() => _deserializeProject(json));
 
-            Document = loadedDocument;
-            OriginMode = Document.OriginMode;
-            JobAnchor = Document.JobAnchor;
-            CurrentProjectPath = path;
-            WindowTitle = $"BeamScribe - {Path.GetFileName(path)}";
-            UndoRedo.Clear();
-            Selection.Clear();
-            Layers.SyncFromDocument();
-            RefreshCanvas();
-            _canvas?.ZoomToFit();
+            _suppressDirtyTracking = true;
+            try
+            {
+                Document = loadedDocument;
+                OriginMode = Document.OriginMode;
+                JobAnchor = Document.JobAnchor;
+                CurrentProjectPath = path;
+                UndoRedo.Clear();
+                Selection.Clear();
+                MarkClean();
+                Layers.SyncFromDocument();
+                RefreshCanvas();
+                _canvas?.ZoomToFit();
+            }
+            finally
+            {
+                _suppressDirtyTracking = false;
+            }
         }
         catch (Exception ex)
         {
@@ -469,16 +610,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private async Task SaveProjectAsync()
     {
         if (!CanExecuteFileOperation()) return;
-        if (string.IsNullOrEmpty(CurrentProjectPath))
-        {
-            await SaveProjectAsAsync();
-            return;
-        }
-
         IsFileOperationBusy = true;
         try
         {
-            await SaveDocumentSnapshotToPathAsync(CurrentProjectPath);
+            await TrySaveProjectInternalAsync();
         }
         finally
         {
@@ -493,10 +628,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         IsFileOperationBusy = true;
         try
         {
-            string? path = _dialogs.SaveFile("BeamScribe Project (*.bsproj)|*.bsproj", ".bsproj", "project.bsproj");
-            if (path == null) return;
-
-            await SaveDocumentSnapshotToPathAsync(path);
+            await TrySaveProjectAsInternalAsync();
         }
         finally
         {
@@ -504,7 +636,25 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private async Task SaveDocumentSnapshotToPathAsync(string path)
+    private Task<bool> TrySaveProjectInternalAsync()
+    {
+        if (string.IsNullOrEmpty(CurrentProjectPath))
+        {
+            return TrySaveProjectAsInternalAsync();
+        }
+
+        return TrySaveDocumentSnapshotToPathAsync(CurrentProjectPath);
+    }
+
+    private async Task<bool> TrySaveProjectAsInternalAsync()
+    {
+        string? path = _dialogs.SaveFile("BeamScribe Project (*.bsproj)|*.bsproj", ".bsproj", "project.bsproj");
+        if (path == null) return false;
+
+        return await TrySaveDocumentSnapshotToPathAsync(path);
+    }
+
+    private async Task<bool> TrySaveDocumentSnapshotToPathAsync(string path)
     {
         try
         {
@@ -512,11 +662,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
             string json = await Task.Run(() => _serializeProject(snapshot));
             await _writeAllTextAsync(path, json);
             CurrentProjectPath = path;
-            WindowTitle = $"BeamScribe - {Path.GetFileName(path)}";
+            MarkClean();
+            return true;
         }
         catch (Exception ex)
         {
             _dialogs.ShowError($"Failed to save project:\n{ex.Message}", "Save Project Error");
+            return false;
         }
     }
 

@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Input;
 using BeamScribe.App.ViewModels;
 using BeamScribe.App.Views;
 using BeamScribe.Core.Import;
@@ -13,6 +14,34 @@ public sealed class WpfDialogService : IDialogService
 {
     private static Window? Owner => Application.Current?.MainWindow;
 
+    private static Window? GetActiveOwnerWindow() =>
+        Application.Current?.Windows
+            .OfType<Window>()
+            .FirstOrDefault(w => w.IsActive)
+        ?? Owner;
+
+    private static bool? ShowOwnedDialog(Window dialog)
+    {
+        var owner = GetActiveOwnerWindow();
+        var previousFocus = Keyboard.FocusedElement;
+        if (owner != null && !ReferenceEquals(owner, dialog))
+        {
+            dialog.Owner = owner;
+        }
+
+        try
+        {
+            return dialog.ShowDialog();
+        }
+        finally
+        {
+            if (previousFocus is UIElement { IsVisible: true, IsEnabled: true, Focusable: true } element)
+            {
+                Keyboard.Focus(element);
+            }
+        }
+    }
+
     public void ShowInfo(string message, string title) =>
         MessageBox.Show(message, title, MessageBoxButton.OK, MessageBoxImage.Information);
 
@@ -20,10 +49,26 @@ public sealed class WpfDialogService : IDialogService
         MessageBox.Show(message, title, MessageBoxButton.OK, MessageBoxImage.Error);
 
     public bool ConfirmInfo(string message, string title) =>
-        MessageBox.Show(message, title, MessageBoxButton.YesNo, MessageBoxImage.Information) == MessageBoxResult.Yes;
+        MessageBox.Show(message, title, MessageBoxButton.YesNo, MessageBoxImage.Information, MessageBoxResult.No) == MessageBoxResult.Yes;
 
-    public bool ConfirmWarning(string message, string title) =>
-        MessageBox.Show(message, title, MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
+    public bool ConfirmWarning(string message, string title)
+    {
+        var dlg = new WarningConfirmationDialog(message, title);
+        return ShowOwnedDialog(dlg) == true;
+    }
+
+    public UnsavedChangesChoice ConfirmUnsavedChanges(string documentName, string actionDescription)
+    {
+        var dlg = new UnsavedChangesDialog(documentName, actionDescription);
+        return ShowOwnedDialog(dlg) == true ? dlg.Choice : UnsavedChangesChoice.Cancel;
+    }
+
+    public bool ShowPreBurnConfirmation(PreBurnSummary summary)
+    {
+        var vm = new PreBurnConfirmationViewModel(summary);
+        var dlg = new PreBurnConfirmationDialog(vm);
+        return ShowOwnedDialog(dlg) == true;
+    }
 
     public string? OpenFile(string filter)
     {
