@@ -18,7 +18,7 @@ public sealed class GrblController : IDisposable
     private readonly TimeProvider _timeProvider;
 
     private IGrblTransport? _transport;
-    private Timer? _pollTimer;
+    private ITimer? _pollTimer;
     private int _pollInFlight;
     private GrblConnectionOptions _options = new();
     private int _rxBufferUsed;
@@ -100,34 +100,40 @@ public sealed class GrblController : IDisposable
 
     private void ConfigurePollTimer()
     {
-        _pollTimer?.Dispose();
-        _pollTimer = null;
+        var previousTimer = Interlocked.Exchange(ref _pollTimer, null);
+        previousTimer?.Dispose();
 
         if (_disposed || _options.StatusPollIntervalMs <= 0)
         {
             return;
         }
 
-        int interval = _options.StatusPollIntervalMs;
-        _pollTimer = new Timer(_ =>
+        TimeSpan interval = TimeSpan.FromMilliseconds(_options.StatusPollIntervalMs);
+        _pollTimer = _timeProvider.CreateTimer(
+            static state => ((GrblController)state!).OnPollTimerTick(),
+            this,
+            dueTime: interval,
+            period: interval);
+    }
+
+    private void OnPollTimerTick()
+    {
+        if (_disposed) return;
+        if (_isStreaming && !_options.PollStatusDuringJob) return;
+        var t = _transport;
+        if (t is not { IsConnected: true }) return;
+        if (Interlocked.CompareExchange(ref _pollInFlight, 1, 0) != 0) return;
+        try
         {
-            if (_disposed) return;
-            if (_isStreaming && !_options.PollStatusDuringJob) return;
-            var t = _transport;
-            if (t is not { IsConnected: true }) return;
-            if (Interlocked.CompareExchange(ref _pollInFlight, 1, 0) != 0) return;
-            try
-            {
-                t.SendRealtimeByte((byte)'?');
-            }
-            catch
-            {
-            }
-            finally
-            {
-                Interlocked.Exchange(ref _pollInFlight, 0);
-            }
-        }, null, dueTime: interval, period: interval);
+            t.SendRealtimeByte((byte)'?');
+        }
+        catch
+        {
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _pollInFlight, 0);
+        }
     }
 
     private static GrblConnectionOptions NormalizeOptions(GrblConnectionOptions options) => options with
@@ -753,8 +759,7 @@ public sealed class GrblController : IDisposable
     public void Dispose()
     {
         _disposed = true;
-        _pollTimer?.Dispose();
-        _pollTimer = null;
+        Interlocked.Exchange(ref _pollTimer, null)?.Dispose();
         Interlocked.Exchange(ref _pollInFlight, 0);
         _jobCts?.Cancel();
         _jobCts?.Dispose();

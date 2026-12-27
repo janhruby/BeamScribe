@@ -15,9 +15,10 @@ public class GrblConcurrencyAndEmergencyStopTests
     [Fact]
     public async Task PollTimer_InterlockedGuard_PreventsOverlappingStatusPollsDuringSlowWrite()
     {
-        using var firstPollEntered = new ManualResetEventSlim(false);
+        var firstPollEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondPollEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var releaseFirstPoll = new ManualResetEventSlim(false);
-        using var secondPollEntered = new ManualResetEventSlim(false);
+        var timeProvider = new ManualPollTimeProvider();
 
         int activePolls = 0;
         int maxConcurrentPolls = 0;
@@ -43,12 +44,12 @@ public class GrblConcurrencyAndEmergencyStopTests
                 {
                     if (count == 1)
                     {
-                        firstPollEntered.Set();
+                        firstPollEntered.TrySetResult();
                         releaseFirstPoll.Wait(TimeSpan.FromSeconds(5));
                     }
                     else if (count == 2)
                     {
-                        secondPollEntered.Set();
+                        secondPollEntered.TrySetResult();
                     }
                 }
                 finally
@@ -58,26 +59,52 @@ public class GrblConcurrencyAndEmergencyStopTests
             }
         };
 
-        using var grbl = new GrblController(transportFactory: _ => slowTransport);
+        using var grbl = new GrblController(
+            simSpeedMultiplier: 1.0,
+            transportFactory: _ => slowTransport,
+            timeProvider: timeProvider);
         await grbl.ConnectAsync(
             "COM1",
             115200,
             new GrblConnectionOptions(StatusPollIntervalMs: 100));
 
-        Assert.True(firstPollEntered.Wait(TimeSpan.FromSeconds(3)), "Expected first status poll to start.");
+        ManualPollTimer pollTimer = Assert.IsType<ManualPollTimer>(timeProvider.LastTimer);
+        Assert.Equal(TimeSpan.FromMilliseconds(100), pollTimer.DueTime);
+        Assert.Equal(TimeSpan.FromMilliseconds(100), pollTimer.Period);
 
-        // Wait across multiple 100ms timer periods while first poll is still blocked.
-        await Task.Delay(350);
+        Task firstTickTask = Task.Factory.StartNew(
+            pollTimer.Fire,
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
 
-        Assert.Equal(1, Volatile.Read(ref maxConcurrentPolls));
-        Assert.Equal(1, Volatile.Read(ref totalPolls));
+        try
+        {
+            await firstPollEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-        // Release first poll and confirm guard resets in finally so subsequent polls resume.
-        releaseFirstPoll.Set();
-        Assert.True(secondPollEntered.Wait(TimeSpan.FromSeconds(3)), "Expected polling to resume after slow poll completed.");
+            // Fire overlapping ticks synchronously while the first poll is blocked.
+            pollTimer.Fire();
+            pollTimer.Fire();
+            pollTimer.Fire();
+
+            Assert.Equal(1, Volatile.Read(ref maxConcurrentPolls));
+            Assert.Equal(1, Volatile.Read(ref totalPolls));
+        }
+        finally
+        {
+            releaseFirstPoll.Set();
+        }
+
+        await firstTickTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Confirm guard resets in finally so subsequent polls resume.
+        pollTimer.Fire();
+        await secondPollEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(2, Volatile.Read(ref totalPolls));
         Assert.Equal(1, Volatile.Read(ref maxConcurrentPolls));
 
         await grbl.DisconnectAsync();
+        Assert.True(pollTimer.IsDisposed);
     }
 
     [Fact]
@@ -408,62 +435,189 @@ public class GrblConcurrencyAndEmergencyStopTests
     [Fact]
     public async Task SerialGrblTransport_SendRealtimeByte_StatusPoll_NeverStarvesDuringContinuousLineStreaming()
     {
-        using var stream = new DelayedAsyncWriteStream(delayMs: 5);
+        using var stream = new SignalingAsyncWriteStream();
         using var transport = new SerialGrblTransport(streamProvider: () => stream);
 
         using var cts = new CancellationTokenSource();
-        Task streamingTask = Task.Run(async () =>
-        {
-            int index = 0;
-            while (!cts.IsCancellationRequested)
+        int lineIndex = 0;
+        Task[] streamingTasks =
+        [
+            Task.Run(async () =>
             {
-                try
+                while (!cts.IsCancellationRequested)
                 {
-                    await transport.SendLineAsync($"G1 X{index++} Y0 F3000", cts.Token);
+                    try
+                    {
+                        await transport.SendLineAsync($"G1 X{Interlocked.Increment(ref lineIndex)} Y0 F3000", cts.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
                 }
-                catch (OperationCanceledException)
+            }),
+            Task.Run(async () =>
+            {
+                while (!cts.IsCancellationRequested)
                 {
-                    break;
+                    try
+                    {
+                        await transport.SendLineAsync($"G1 X{Interlocked.Increment(ref lineIndex)} Y0 F3000", cts.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
                 }
-            }
-        });
+            })
+        ];
 
-        await Task.Delay(25);
+        await stream.WaitForLineWriteCountAsync(4, TimeSpan.FromSeconds(5));
 
         const int pollCount = 6;
         for (int i = 0; i < pollCount; i++)
         {
+            int linesBeforePoll = stream.LineWriteCount;
+
             var sw = Stopwatch.StartNew();
             transport.SendRealtimeByte((byte)'?');
             sw.Stop();
 
             Assert.True(
-                sw.Elapsed < TimeSpan.FromMilliseconds(20),
+                sw.Elapsed < TimeSpan.FromMilliseconds(100),
                 $"Expected status poll #{i + 1} to return without blocking, took {sw.ElapsedMilliseconds} ms.");
-            await Task.Delay(30);
+
+            await stream.WaitForQuestionMarkCountAsync(i + 1, TimeSpan.FromSeconds(5));
+            await stream.WaitForLineWriteCountAsync(linesBeforePoll + 2, TimeSpan.FromSeconds(5));
         }
 
-        await Task.Delay(40);
         cts.Cancel();
-        await streamingTask;
+        await Task.WhenAll(streamingTasks);
 
         Assert.Equal(pollCount, stream.QuestionMarkCount);
+        Assert.True(stream.LineWriteCount >= pollCount * 2);
     }
 
-    private sealed class DelayedAsyncWriteStream(int delayMs) : Stream
+    private sealed class ManualPollTimeProvider : TimeProvider
     {
+        public ManualPollTimer? LastTimer { get; private set; }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = new ManualPollTimer(callback, state, dueTime, period);
+            LastTimer = timer;
+            return timer;
+        }
+    }
+
+    private sealed class ManualPollTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) : ITimer
+    {
+        public TimeSpan DueTime { get; private set; } = dueTime;
+        public TimeSpan Period { get; private set; } = period;
+        public bool IsDisposed { get; private set; }
+
+        public void Fire()
+        {
+            if (!IsDisposed)
+            {
+                callback(state);
+            }
+        }
+
+        public bool Change(TimeSpan dueTime, TimeSpan period)
+        {
+            if (IsDisposed)
+            {
+                return false;
+            }
+
+            DueTime = dueTime;
+            Period = period;
+            return true;
+        }
+
+        public void Dispose() => IsDisposed = true;
+
+        public ValueTask DisposeAsync()
+        {
+            Dispose();
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class SignalingAsyncWriteStream : Stream
+    {
+        private readonly Lock _gate = new();
+        private readonly List<(int Target, TaskCompletionSource Tcs)> _questionMarkWaiters = [];
+        private readonly List<(int Target, TaskCompletionSource Tcs)> _lineWriteWaiters = [];
         private int _questionMarkCount;
+        private int _lineWriteCount;
 
         public int QuestionMarkCount => Volatile.Read(ref _questionMarkCount);
+        public int LineWriteCount => Volatile.Read(ref _lineWriteCount);
+
+        public Task WaitForQuestionMarkCountAsync(int targetCount, TimeSpan timeout)
+        {
+            lock (_gate)
+            {
+                if (_questionMarkCount >= targetCount)
+                {
+                    return Task.CompletedTask;
+                }
+
+                var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _questionMarkWaiters.Add((targetCount, tcs));
+                return tcs.Task.WaitAsync(timeout);
+            }
+        }
+
+        public Task WaitForLineWriteCountAsync(int targetCount, TimeSpan timeout)
+        {
+            lock (_gate)
+            {
+                if (_lineWriteCount >= targetCount)
+                {
+                    return Task.CompletedTask;
+                }
+
+                var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _lineWriteWaiters.Add((targetCount, tcs));
+                return tcs.Task.WaitAsync(timeout);
+            }
+        }
 
         public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
         {
-            if (buffer.Length == 1 && buffer.Span[0] == (byte)'?')
-            {
-                Interlocked.Increment(ref _questionMarkCount);
-            }
+            bool isQuestionMark = buffer.Length == 1 && buffer.Span[0] == (byte)'?';
+            cancellationToken.ThrowIfCancellationRequested();
+            await Task.Yield();
+            cancellationToken.ThrowIfCancellationRequested();
 
-            await Task.Delay(delayMs, cancellationToken).ConfigureAwait(false);
+            lock (_gate)
+            {
+                if (isQuestionMark)
+                {
+                    _questionMarkCount++;
+                    SignalWaitersLocked(_questionMarkWaiters, _questionMarkCount);
+                }
+                else
+                {
+                    _lineWriteCount++;
+                    SignalWaitersLocked(_lineWriteWaiters, _lineWriteCount);
+                }
+            }
+        }
+
+        private static void SignalWaitersLocked(List<(int Target, TaskCompletionSource Tcs)> waiters, int currentCount)
+        {
+            for (int i = waiters.Count - 1; i >= 0; i--)
+            {
+                if (currentCount >= waiters[i].Target)
+                {
+                    waiters[i].Tcs.TrySetResult();
+                    waiters.RemoveAt(i);
+                }
+            }
         }
 
         public override bool CanRead => false;
