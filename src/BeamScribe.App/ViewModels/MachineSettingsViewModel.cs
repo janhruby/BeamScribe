@@ -307,6 +307,14 @@ public partial class MachineSettingsViewModel : ObservableObject
     private void DeleteProfile()
     {
         if (SelectedProfile == null || Profiles.Count <= 1) return;
+        string profileName = string.IsNullOrWhiteSpace(SelectedProfile.Name) ? "this machine profile" : SelectedProfile.Name;
+        if (!_dialogs.ConfirmWarning(
+                $"Delete machine profile \"{profileName}\"?\n\nThis action cannot be undone.",
+                "Delete Machine Profile"))
+        {
+            return;
+        }
+
         _editors.Remove(SelectedProfile.Id);
         Profiles.Remove(SelectedProfile);
         SelectedProfile = Profiles.FirstOrDefault();

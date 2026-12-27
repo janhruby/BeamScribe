@@ -17,12 +17,35 @@ public sealed record AboutDialogInfo(
     string RepositoryUrl,
     bool IsVelopackInstalled);
 
+public enum UnsavedChangesChoice
+{
+    Save,
+    DontSave,
+    Cancel
+}
+
+public sealed record PreBurnSummary(
+    string MachineProfileName,
+    string PortName,
+    OriginMode OriginMode,
+    AnchorPoint JobAnchor,
+    Rect2D JobBoundsMm,
+    double PeakPowerPercent,
+    int PeakPowerS,
+    int MaxSValue,
+    int MoveCount,
+    TimeSpan EstimatedDuration,
+    bool WillHomeBeforeStart,
+    IReadOnlyList<string> Warnings);
+
 public interface IDialogService
 {
     void ShowInfo(string message, string title);
     void ShowError(string message, string title);
     bool ConfirmInfo(string message, string title);
     bool ConfirmWarning(string message, string title);
+    UnsavedChangesChoice ConfirmUnsavedChanges(string documentName, string actionDescription);
+    bool ShowPreBurnConfirmation(PreBurnSummary summary);
     string? OpenFile(string filter);
     string? SaveFile(string filter, string defaultExt, string fileName);
     TextDialogResult? ShowTextDialog();

@@ -1,0 +1,181 @@
+<Window x:Class="BeamScribe.App.Views.PreBurnConfirmationDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Pre-Burn Safety Check"
+        Icon="/Assets/BeamScribe.ico"
+        Width="560"
+        MinWidth="480"
+        SizeToContent="Height"
+        MaxHeight="680"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BgWindowBrush}"
+        AutomationProperties.Name="Pre-Burn Safety Check"
+        AutomationProperties.HelpText="Review machine settings, job bounds, peak power, and warnings, then check the safety confirmation before starting the laser job.">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+    </Window.Resources>
+
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="12"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="12"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="12"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="14"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header Banner -->
+        <Border Grid.Row="0"
+                Background="{StaticResource DangerSurfaceBrush}"
+                BorderBrush="{StaticResource DangerBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="12,10">
+            <StackPanel>
+                <TextBlock Text="Confirm Laser Job Parameters Before Firing"
+                           FontSize="14"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource DangerTextBrush}"/>
+                <TextBlock Text="Starting this job will energize the laser and move the gantry. Review the active machine configuration and toolpath details below."
+                           FontSize="12"
+                           Foreground="#E5E7EB"
+                           TextWrapping="Wrap"
+                           Margin="0,4,0,0"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Job Summary Card -->
+        <Border Grid.Row="2"
+                Background="{StaticResource BgPanelBrush}"
+                BorderBrush="{StaticResource BorderBrushDark}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="130"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="Machine Profile:" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,8,6"/>
+                <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding MachineProfileText}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,6"/>
+
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="Connection Port:" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,8,6"/>
+                <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding PortText}" FontWeight="SemiBold" Margin="0,0,0,6"/>
+
+                <TextBlock Grid.Row="2" Grid.Column="0" Text="Origin Mode:" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,8,6"/>
+                <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding OriginModeText}" Margin="0,0,0,6"/>
+
+                <TextBlock Grid.Row="3" Grid.Column="0" Text="Job Anchor:" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,8,6"/>
+                <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding JobAnchorText}" Margin="0,0,0,6"/>
+
+                <TextBlock Grid.Row="4" Grid.Column="0" Text="Job Bounds:" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,8,6"/>
+                <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding BoundsText}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+
+                <TextBlock Grid.Row="5" Grid.Column="0" Text="Peak Laser Power:" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,8,6"/>
+                <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding PeakPowerText}" FontWeight="SemiBold" Margin="0,0,0,6"/>
+
+                <TextBlock Grid.Row="6" Grid.Column="0" Text="Toolpath Size:" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,8,6"/>
+                <TextBlock Grid.Row="6" Grid.Column="1" Text="{Binding JobStatsText}" Margin="0,0,0,6"/>
+
+                <TextBlock Grid.Row="7" Grid.Column="0" Text="Home Before Start:" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,8,0"/>
+                <TextBlock Grid.Row="7" Grid.Column="1" Text="{Binding HomingText}" TextWrapping="Wrap"/>
+            </Grid>
+        </Border>
+
+        <!-- Toolpath Warnings Section -->
+        <Grid Grid.Row="4">
+            <Border Visibility="{Binding HasWarnings, Converter={StaticResource BoolToVis}}"
+                    Background="{StaticResource DangerSurfaceBrush}"
+                    BorderBrush="{StaticResource DangerBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="12,10">
+                <StackPanel>
+                    <TextBlock Text="{Binding WarningsHeading}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource DangerTextBrush}"
+                               Margin="0,0,0,6"/>
+                    <ScrollViewer MaxHeight="110"
+                                  VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled">
+                        <ItemsControl ItemsSource="{Binding Warnings}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding}"
+                                               FontSize="12"
+                                               Foreground="#F3F4F6"
+                                               TextWrapping="Wrap"
+                                               Margin="0,0,0,4"/>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </StackPanel>
+            </Border>
+
+            <Border Visibility="{Binding HasNoWarnings, Converter={StaticResource BoolToVis}}"
+                    Background="{StaticResource BgPanelBrush}"
+                    BorderBrush="{StaticResource BorderBrushDark}"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="12,8">
+                <TextBlock Text="No toolpath warnings detected."
+                           FontSize="12"
+                           Foreground="{StaticResource TextMutedBrush}"/>
+            </Border>
+        </Grid>
+
+        <!-- Explicit Safety Acknowledgment Checkbox (WCAG G155) -->
+        <Border Grid.Row="6"
+                Background="{StaticResource BgPanelBrush}"
+                BorderBrush="{StaticResource BorderBrushDark}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="12,10">
+            <CheckBox x:Name="SafetyAckCheckBox"
+                      IsChecked="{Binding IsSafetyAcknowledged}"
+                      FocusVisualStyle="{StaticResource SharedKeyboardFocusVisualStyle}"
+                      AutomationProperties.HelpText="Check this box to enable the Start Laser Job button."
+                      Content="I have verified material placement, laser focus, safety eyewear, and a clear work area."/>
+        </Border>
+
+        <!-- Action Buttons (Safe Cancel focused by default) -->
+        <StackPanel Grid.Row="8"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right">
+            <Button x:Name="CancelButton"
+                    Content="Cancel"
+                    IsCancel="True"
+                    Style="{StaticResource CompactButtonStyle}"
+                    MinWidth="96"
+                    Margin="0,0,8,0"
+                    AutomationProperties.Name="Cancel"
+                    AutomationProperties.HelpText="Cancel and return to Ready without sending G-code."/>
+            <Button x:Name="StartBurnButton"
+                    Content="Start Laser Job"
+                    IsEnabled="{Binding IsSafetyAcknowledged}"
+                    Style="{StaticResource AccentButtonStyle}"
+                    MinWidth="136"
+                    Click="OnStartBurnClick"
+                    AutomationProperties.Name="Start Laser Job"
+                    AutomationProperties.HelpText="Begin streaming G-code to the connected laser cutter."/>
+        </StackPanel>
+    </Grid>
+</Window>

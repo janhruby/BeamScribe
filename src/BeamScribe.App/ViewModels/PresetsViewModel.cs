@@ -319,6 +319,14 @@ public partial class PresetsViewModel : ObservableObject
     private void DeletePreset()
     {
         if (SelectedPreset == null) return;
+        string presetName = string.IsNullOrWhiteSpace(SelectedPreset.Name) ? "this preset" : SelectedPreset.Name;
+        if (!_dialogs.ConfirmWarning(
+                $"Delete material preset \"{presetName}\"?\n\nThis action cannot be undone.",
+                "Delete Preset"))
+        {
+            return;
+        }
+
         _editors.Remove(SelectedPreset.Id);
         Presets.Remove(SelectedPreset);
         RefreshFilter();

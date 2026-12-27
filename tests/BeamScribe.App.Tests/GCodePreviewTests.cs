@@ -27,6 +27,8 @@ public class GCodePreviewTests
         public void ShowError(string message, string title) { }
         public bool ConfirmInfo(string message, string title) => true;
         public bool ConfirmWarning(string message, string title) => true;
+        public UnsavedChangesChoice ConfirmUnsavedChanges(string documentName, string actionDescription) => UnsavedChangesChoice.DontSave;
+        public bool ShowPreBurnConfirmation(PreBurnSummary summary) => true;
         public string? OpenFile(string filter) => null;
         public string? SaveFile(string filter, string defaultExt, string fileName)
         {

@@ -36,6 +36,8 @@ public class DialogViewModelFileCommandsTests
         }
         public bool ConfirmInfo(string message, string title) => true;
         public bool ConfirmWarning(string message, string title) => true;
+        public UnsavedChangesChoice ConfirmUnsavedChanges(string documentName, string actionDescription) => UnsavedChangesChoice.DontSave;
+        public bool ShowPreBurnConfirmation(PreBurnSummary summary) => true;
 
         public string? OpenFile(string filter)
         {

@@ -262,7 +262,19 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private Task HomeAsync() => IsConnected ? _grbl.HomeAsync() : Task.CompletedTask;
+    private async Task HomeAsync()
+    {
+        if (!IsConnected) return;
+        var machine = _getMachine();
+        if (!_dialogs.ConfirmWarning(
+                $"Run homing cycle ($H) on \"{machine.Name}\" ({SelectedPort ?? "connected port"})?\n\nEnsure the laser head path is clear and limit switches are unobstructed.",
+                "Confirm Homing ($H)"))
+        {
+            return;
+        }
+
+        await _grbl.HomeAsync();
+    }
 
     [RelayCommand]
     private Task UnlockAsync() => IsConnected ? _grbl.UnlockAsync() : Task.CompletedTask;
@@ -281,7 +293,25 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
             IsLaserFiring = false;
             return;
         }
-        await _grbl.SetFireLaserAsync(IsLaserFiring, _getMachine().FirePowerPercent, _getMachine());
+
+        var machine = _getMachine();
+        if (IsLaserFiring)
+        {
+            if (!_dialogs.ConfirmWarning(
+                    string.Format(
+                        CultureInfo.InvariantCulture,
+                        "Turn ON the focus laser at {0:0.#}% power on \"{1}\" ({2})?\n\nEnsure safety eyewear is worn and the work area is clear.",
+                        machine.FirePowerPercent,
+                        machine.Name,
+                        SelectedPort ?? "connected port"),
+                    "Confirm Focus Laser Fire"))
+            {
+                IsLaserFiring = false;
+                return;
+            }
+        }
+
+        await _grbl.SetFireLaserAsync(IsLaserFiring, machine.FirePowerPercent, machine);
         _lastLaserIsFiring = IsLaserFiring;
         _hasLastLaserHeadState = true;
         LaserHeadMoved?.Invoke(null, IsLaserFiring);
@@ -380,6 +410,23 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
                     return;
                 }
 
+                if (!_dialogs.ConfirmWarning(
+                        string.Format(
+                            CultureInfo.InvariantCulture,
+                            "Run frame trace ({0:0.0} × {1:0.0} mm) on \"{2}\" ({3}) at {4:0.#}% power?\n\nEnsure the work area is clear and safety eyewear is worn.",
+                            job.Bounds.Width,
+                            job.Bounds.Height,
+                            machineSnapshot.Name,
+                            SelectedPort ?? "connected port",
+                            machineSnapshot.FramePowerPercent),
+                        "Confirm Frame Bounds"))
+                {
+                    JobProgressText = "Ready";
+                    return;
+                }
+
+                token.ThrowIfCancellationRequested();
+
                 JobProgressText = "Framing...";
                 await _grbl.RunFrameAsync(frameGcode);
                 JobProgressText = "Frame complete";
@@ -406,8 +453,8 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
                     return;
                 }
 
-                if (job.Warnings.Count > 0 &&
-                    !_dialogs.ConfirmWarning(string.Join(Environment.NewLine, job.Warnings) + "\n\nContinue anyway?", "Toolpath Warnings"))
+                var summary = BuildPreBurnSummary(job, docSnapshot, machineSnapshot);
+                if (!_dialogs.ShowPreBurnConfirmation(summary))
                 {
                     JobProgressText = "Ready";
                     return;
@@ -557,6 +604,36 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
         _lastLaserHeadPos = headPos;
         _lastLaserIsFiring = firing;
         LaserHeadMoved?.Invoke(headPos, firing);
+    }
+
+    private PreBurnSummary BuildPreBurnSummary(ToolpathJob job, LaserDocument doc, MachineProfile machine)
+    {
+        int peakPowerS = 0;
+        foreach (var move in job.Moves)
+        {
+            if (move.PowerS > peakPowerS)
+            {
+                peakPowerS = move.PowerS;
+            }
+        }
+
+        double peakPowerPercent = machine.MaxSValue > 0
+            ? Math.Clamp(peakPowerS * 100.0 / machine.MaxSValue, 0.0, 100.0)
+            : 0.0;
+
+        return new PreBurnSummary(
+            MachineProfileName: machine.Name,
+            PortName: SelectedPort ?? "Unknown",
+            OriginMode: doc.OriginMode,
+            JobAnchor: doc.JobAnchor,
+            JobBoundsMm: job.Bounds,
+            PeakPowerPercent: peakPowerPercent,
+            PeakPowerS: peakPowerS,
+            MaxSValue: machine.MaxSValue,
+            MoveCount: job.Moves.Count,
+            EstimatedDuration: job.EstimatedDuration,
+            WillHomeBeforeStart: machine.HasHoming && machine.HomeBeforeStart,
+            Warnings: job.Warnings.ToList());
     }
 
     private void OnGrblLogAdded(GrblLogEntry entry)

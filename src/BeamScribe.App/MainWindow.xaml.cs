@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -12,6 +13,8 @@ namespace BeamScribe.App;
 public partial class MainWindow : Window
 {
     private readonly ListBoxAutoScroller _consoleAutoScroller;
+    private bool _allowClose;
+    private bool _isHandlingClose;
 
     public MainViewModel ViewModel { get; }
 
@@ -27,6 +30,7 @@ public partial class MainWindow : Window
         ViewModel.TransformBar.ValidationAnnouncementRequested += OnTransformValidationAnnouncementRequested;
         Loaded += OnWindowLoaded;
         StateChanged += OnWindowStateChanged;
+        Closing += OnWindowClosing;
         Closed += OnWindowClosed;
     }
 
@@ -59,6 +63,34 @@ public partial class MainWindow : Window
 
     private void OnCloseClick(object sender, RoutedEventArgs e)
         => Close();
+
+    private async void OnWindowClosing(object? sender, CancelEventArgs e)
+    {
+        if (_allowClose || !ViewModel.IsDirty)
+        {
+            return;
+        }
+
+        e.Cancel = true;
+        if (_isHandlingClose)
+        {
+            return;
+        }
+
+        _isHandlingClose = true;
+        try
+        {
+            if (await ViewModel.ConfirmCloseAsync())
+            {
+                _allowClose = true;
+                Close();
+            }
+        }
+        finally
+        {
+            _isHandlingClose = false;
+        }
+    }
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
@@ -171,7 +203,10 @@ public partial class MainWindow : Window
         => ViewModel.Layers.CommitLayerEdit();
 
     private void OnLayerVisibilityOrOutputChanged(object sender, RoutedEventArgs e)
-        => ViewModel.RefreshCanvas();
+    {
+        ViewModel.MarkDocumentDirty();
+        ViewModel.RefreshCanvas();
+    }
 
     private void OnConsoleInputKeyDown(object sender, KeyEventArgs e)
     {
