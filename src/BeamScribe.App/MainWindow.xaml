@@ -148,7 +148,7 @@
                          AutomationProperties.Name="Y position (mm)"
                          Style="{StaticResource CompactTextBoxStyle}" Width="68" Margin="0,2,6,2" KeyDown="OnPositionBoxKeyDown" LostFocus="OnPositionBoxLostFocus"/>
 
-                <TextBlock Text="W:" Margin="0,2,3,2" Foreground="{StaticResource TextMutedBrush}" FontSize="12"/>
+                <Label Content="Width:" Target="{Binding ElementName=NumWBox}" Style="{StaticResource FormFieldLabelStyle}" Margin="0,2,3,2"/>
                 <TextBox x:Name="NumWBox" Text="{Binding TransformBar.NumW, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" IsEnabled="{Binding TransformBar.HasSelection}"
                          AutomationProperties.Name="Width (mm)"
                          Style="{StaticResource CompactTextBoxStyle}" Width="68" Margin="0,2,4,2" KeyDown="OnWidthBoxKeyDown" LostFocus="OnWidthBoxLostFocus"/>
@@ -156,12 +156,12 @@
                 <ToggleButton Content="Lock" IsChecked="{Binding TransformBar.LockAspectRatio}" ToolTip="Lock Aspect Ratio"
                               Style="{StaticResource CompactToggleButtonStyle}" Margin="0,2,4,2" Padding="6,3"/>
 
-                <TextBlock Text="H:" Margin="0,2,3,2" Foreground="{StaticResource TextMutedBrush}" FontSize="12"/>
+                <Label Content="Height:" Target="{Binding ElementName=NumHBox}" Style="{StaticResource FormFieldLabelStyle}" Margin="0,2,3,2"/>
                 <TextBox x:Name="NumHBox" Text="{Binding TransformBar.NumH, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" IsEnabled="{Binding TransformBar.HasSelection}"
                          AutomationProperties.Name="Height (mm)"
                          Style="{StaticResource CompactTextBoxStyle}" Width="68" Margin="0,2,6,2" KeyDown="OnHeightBoxKeyDown" LostFocus="OnHeightBoxLostFocus"/>
 
-                <TextBlock Text="Rot°:" Margin="0,2,3,2" Foreground="{StaticResource TextMutedBrush}" FontSize="12"/>
+                <Label Content="Rotation:" Target="{Binding ElementName=NumRotBox}" Style="{StaticResource FormFieldLabelStyle}" Margin="0,2,3,2"/>
                 <TextBox x:Name="NumRotBox" Text="{Binding TransformBar.NumRot, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}" IsEnabled="{Binding TransformBar.HasSelection}"
                          AutomationProperties.Name="Rotation (degrees)"
                          Style="{StaticResource CompactTextBoxStyle}" Width="68" Margin="0,2,6,2" KeyDown="OnRotBoxKeyDown" LostFocus="OnRotBoxLostFocus"/>
