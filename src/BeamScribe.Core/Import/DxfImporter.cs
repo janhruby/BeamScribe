@@ -117,18 +117,12 @@ public sealed class DxfImporter
             ExtractEntity(entity, scaleMatrix, unitScaleMm, "0", blocks, layerColors, mapper, options, counters, perLayerPolylines, activeBlocks, depth: 0);
         }
 
-        int autoJoinedCount = 0;
         var children = new List<ShapeItem>();
         foreach (var (layerId, rawPolys) in perLayerPolylines)
         {
             var polys = options.AutoJoinOpenPaths
                 ? PathFlattener.AutoJoinOpenPolylines(rawPolys, options.JoinToleranceMm)
                 : rawPolys;
-
-            if (options.AutoJoinOpenPaths)
-            {
-                autoJoinedCount += Math.Max(0, rawPolys.Count - polys.Count);
-            }
 
             if (polys.Count == 0) continue;
 
@@ -157,7 +151,6 @@ public sealed class DxfImporter
             options,
             fileFormat: FileFormat,
             detectedUnits: detectedUnits,
-            autoJoinedCount: autoJoinedCount,
             degenerateEntityCount: counters.DegenerateCount);
 
         return result;

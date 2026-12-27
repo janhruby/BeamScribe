@@ -141,7 +141,6 @@ public sealed partial class SvgImporter
             options,
             fileFormat: FileFormat,
             detectedUnits: viewport.DetectedUnitsLabel,
-            autoJoinedCount: 0,
             degenerateEntityCount: counters.DegenerateCount);
 
         return result;
