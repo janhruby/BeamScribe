@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using BeamScribe.Core.Models;
@@ -96,7 +97,7 @@ public sealed class JsonStore
     {
         try
         {
-            string stamp = DateTime.Now.ToString("yyyyMMddHHmmss");
+            string stamp = DateTime.Now.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
             string backupPath = $"{path}.corrupt.{stamp}.bak";
             File.Move(path, backupPath, overwrite: true);
             LoadWarnings.Add($"Corrupt config '{Path.GetFileName(path)}' backed up to '{Path.GetFileName(backupPath)}': {reason}");

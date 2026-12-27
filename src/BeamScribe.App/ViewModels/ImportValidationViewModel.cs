@@ -135,7 +135,7 @@ public sealed class ImportValidationViewModel
     public string BuildPlainTextReport()
     {
         var sb = new StringBuilder();
-        sb.AppendLine($"BeamScribe Import Validation Report - {FileName} ({FileFormat})");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"BeamScribe Import Validation Report - {FileName} ({FileFormat})");
         sb.AppendLine(StatusTitle);
         sb.AppendLine(SummaryLine);
         sb.AppendLine();
@@ -143,9 +143,9 @@ public sealed class ImportValidationViewModel
         foreach (var issue in Issues)
         {
             string countSuffix = issue.Count > 1 ? $" (x{issue.Count})" : string.Empty;
-            sb.AppendLine($"[{issue.SeverityLabel}] {issue.Title}{countSuffix} [{issue.Code}]");
-            sb.AppendLine($"  Detail: {issue.Details}");
-            sb.AppendLine($"  How to fix: {issue.Remediation}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"[{issue.SeverityLabel}] {issue.Title}{countSuffix} [{issue.Code}]");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"  Detail: {issue.Details}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"  How to fix: {issue.Remediation}");
             sb.AppendLine();
         }
 

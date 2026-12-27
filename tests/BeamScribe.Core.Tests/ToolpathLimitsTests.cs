@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using BeamScribe.Core.Geometry;
 using BeamScribe.Core.Models;
@@ -538,6 +539,33 @@ public class ToolpathLimitsTests
 
         Assert.Equal(defaultMoves, exactBudgetMoves);
         Assert.Equal(headDefault, headExact);
+    }
+
+    [Theory]
+    [InlineData("th-TH")]
+    [InlineData("ar-SA")]
+    [InlineData("de-DE")]
+    public void ValidateScanlineCountAndDashCount_FormatCountsWithInvariantCultureAcrossLocales(string cultureName)
+    {
+        var originalCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(cultureName);
+
+            var scanlineEx = Assert.Throws<ToolpathLimitExceededException>(() =>
+                ToolpathLimits.Default.ValidateScanlineCount(60_000.4, "Engrave"));
+            Assert.Equal(nameof(ToolpathLimits.MaxScanlinesPerLayer), scanlineEx.LimitName);
+            Assert.Contains("requires 60000 hatch scanlines", scanlineEx.Message, StringComparison.Ordinal);
+
+            var dashEx = Assert.Throws<ToolpathLimitExceededException>(() =>
+                ToolpathLimits.Default.ValidateDashCount(75_000.4));
+            Assert.Equal(nameof(ToolpathLimits.MaxDashesPerPolyline), dashEx.LimitName);
+            Assert.Contains("requires 75000 dashes", dashEx.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = originalCulture;
+        }
     }
 
     private static string BuildMultiRectangleFillProjectJson(
