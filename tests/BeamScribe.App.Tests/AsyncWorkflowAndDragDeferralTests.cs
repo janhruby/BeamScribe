@@ -9,6 +9,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Input;
 using BeamScribe.App.Controls;
 using BeamScribe.App.Services;
 using BeamScribe.App.ViewModels;
@@ -1804,6 +1805,121 @@ public class AsyncWorkflowAndDragDeferralTests
                     Directory.Delete(tempDir, recursive: true);
             }
         });
+    }
+
+    [Fact]
+    public void MainViewModel_TogglingBusyFlags_RaisesCanExecuteChangedForAllGatedCommands()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeBusyNotifyTest_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var store = new JsonStore(tempDir);
+            var dialogs = new RecordingDialogService();
+            using var vm = new MainViewModel(dialogs, store, new StubUpdateService());
+
+            var rect = new RectangleShape
+            {
+                Name = "BusyGateRect",
+                LayerId = vm.Document.EnsureDefaultLayer().Id,
+                LocalWidth = 20,
+                LocalHeight = 10
+            };
+            vm.Document.Shapes.Add(rect);
+            vm.UndoRedo.PushCheckpoint("First", vm.Document);
+            vm.UndoRedo.PushCheckpoint("Second", vm.Document);
+            Assert.True(vm.UndoRedo.Undo(vm.Document));
+            vm.Selection.SelectSingle(vm.Document.Shapes[0].Id);
+
+            Assert.True(vm.UndoRedo.CanUndo);
+            Assert.True(vm.UndoRedo.CanRedo);
+
+            (string Name, ICommand Command, object? Parameter)[] gatedCommands =
+            [
+                (nameof(vm.NewProjectCommand), vm.NewProjectCommand, null),
+                (nameof(vm.OpenProjectCommand), vm.OpenProjectCommand, null),
+                (nameof(vm.SaveProjectCommand), vm.SaveProjectCommand, null),
+                (nameof(vm.SaveProjectAsCommand), vm.SaveProjectAsCommand, null),
+                (nameof(vm.ImportFileCommand), vm.ImportFileCommand, null),
+                (nameof(vm.UndoCommand), vm.UndoCommand, null),
+                (nameof(vm.RedoCommand), vm.RedoCommand, null),
+                (nameof(vm.DeleteSelectedCommand), vm.DeleteSelectedCommand, null),
+                (nameof(vm.PasteCommand), vm.PasteCommand, null),
+                (nameof(vm.DuplicateSelectedCommand), vm.DuplicateSelectedCommand, null),
+                (nameof(vm.GroupSelectedCommand), vm.GroupSelectedCommand, null),
+                (nameof(vm.UngroupSelectedCommand), vm.UngroupSelectedCommand, null),
+                (nameof(vm.GridArrayCommand), vm.GridArrayCommand, null),
+                (nameof(vm.OffsetSelectedCommand), vm.OffsetSelectedCommand, null),
+                (nameof(vm.AlignLeftCommand), vm.AlignLeftCommand, null),
+                (nameof(vm.AlignRightCommand), vm.AlignRightCommand, null),
+                (nameof(vm.AlignCenterXCommand), vm.AlignCenterXCommand, null),
+                (nameof(vm.AlignTopCommand), vm.AlignTopCommand, null),
+                (nameof(vm.AlignBottomCommand), vm.AlignBottomCommand, null),
+                (nameof(vm.AlignCenterYCommand), vm.AlignCenterYCommand, null),
+                (nameof(vm.CenterOnBedCommand), vm.CenterOnBedCommand, null),
+                (nameof(vm.FlipHorizontalCommand), vm.FlipHorizontalCommand, null),
+                (nameof(vm.FlipVerticalCommand), vm.FlipVerticalCommand, null),
+                (nameof(vm.NudgeCommand), vm.NudgeCommand, "L")
+            ];
+
+            var eventCounts = new Dictionary<string, int>(gatedCommands.Length);
+            var lastObservedCanExecute = new Dictionary<string, bool>(gatedCommands.Length);
+            foreach (var (name, command, parameter) in gatedCommands)
+            {
+                Assert.True(command.CanExecute(parameter), $"{name} should start enabled.");
+                eventCounts[name] = 0;
+                command.CanExecuteChanged += (_, _) =>
+                {
+                    eventCounts[name]++;
+                    lastObservedCanExecute[name] = command.CanExecute(parameter);
+                };
+            }
+
+            vm.IsFileOperationBusy = true;
+            foreach (var (name, command, parameter) in gatedCommands)
+            {
+                Assert.Equal(1, eventCounts[name]);
+                Assert.False(lastObservedCanExecute[name], $"{name} should observe CanExecute=false when IsFileOperationBusy becomes true.");
+                Assert.False(command.CanExecute(parameter), $"{name} should be disabled while IsFileOperationBusy is true.");
+            }
+
+            vm.IsFileOperationBusy = false;
+            foreach (var (name, command, parameter) in gatedCommands)
+            {
+                Assert.Equal(2, eventCounts[name]);
+                Assert.True(lastObservedCanExecute[name], $"{name} should observe CanExecute=true when IsFileOperationBusy becomes false.");
+                Assert.True(command.CanExecute(parameter), $"{name} should be enabled once IsFileOperationBusy is false.");
+            }
+
+            vm.IsEditOperationBusy = true;
+            foreach (var (name, command, parameter) in gatedCommands)
+            {
+                Assert.Equal(3, eventCounts[name]);
+                Assert.False(lastObservedCanExecute[name], $"{name} should observe CanExecute=false when IsEditOperationBusy becomes true.");
+                Assert.False(command.CanExecute(parameter), $"{name} should be disabled while IsEditOperationBusy is true.");
+            }
+
+            vm.IsEditOperationBusy = false;
+            foreach (var (name, command, parameter) in gatedCommands)
+            {
+                Assert.Equal(4, eventCounts[name]);
+                Assert.True(lastObservedCanExecute[name], $"{name} should observe CanExecute=true when IsEditOperationBusy becomes false.");
+                Assert.True(command.CanExecute(parameter), $"{name} should be enabled once IsEditOperationBusy is false.");
+            }
+
+            // Re-assigning the same value must not emit redundant CanExecuteChanged notifications
+            vm.IsFileOperationBusy = false;
+            vm.IsEditOperationBusy = false;
+            foreach (var (name, _, _) in gatedCommands)
+            {
+                Assert.Equal(4, eventCounts[name]);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
     }
 
     private sealed class SingleThreadSynchronizationContext : SynchronizationContext, IDisposable
