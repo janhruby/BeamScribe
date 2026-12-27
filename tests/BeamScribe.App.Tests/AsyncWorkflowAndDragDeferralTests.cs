@@ -1051,7 +1051,8 @@ public class AsyncWorkflowAndDragDeferralTests
                 Assert.Equal(1, dialogs.ErrorCalls);
                 Assert.Equal(callerThreadId, dialogs.LastErrorThreadId);
                 Assert.Equal(projectPath, vm.CurrentProjectPath);
-                Assert.Equal("BeamScribe - valid.bsproj", vm.WindowTitle);
+                Assert.Equal("BeamScribe - valid.bsproj *", vm.WindowTitle);
+                Assert.True(vm.IsDirty);
                 Assert.True(vm.UndoRedo.CanUndo);
                 Assert.Equal("LoadedRect", Assert.Single(vm.Document.Shapes).Name);
             }
