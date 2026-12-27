@@ -16,6 +16,7 @@
     <Color x:Key="DangerColor">#C42B1C</Color>
     <Color x:Key="DangerHoverColor">#DC3626</Color>
     <Color x:Key="DangerPressedColor">#A52216</Color>
+    <Color x:Key="DangerBorderColor">#F87171</Color>
     <Color x:Key="DangerTextColor">#FCA5A5</Color>
     <Color x:Key="DangerSurfaceColor">#3B1816</Color>
     <Color x:Key="SuccessColor">#16843E</Color>
@@ -38,6 +39,7 @@
     <SolidColorBrush x:Key="DangerBrush" Color="{StaticResource DangerColor}"/>
     <SolidColorBrush x:Key="DangerHoverBrush" Color="{StaticResource DangerHoverColor}"/>
     <SolidColorBrush x:Key="DangerPressedBrush" Color="{StaticResource DangerPressedColor}"/>
+    <SolidColorBrush x:Key="DangerBorderBrush" Color="{StaticResource DangerBorderColor}"/>
     <SolidColorBrush x:Key="DangerTextBrush" Color="{StaticResource DangerTextColor}"/>
     <SolidColorBrush x:Key="DangerSurfaceBrush" Color="{StaticResource DangerSurfaceColor}"/>
     <SolidColorBrush x:Key="SuccessBrush" Color="{StaticResource SuccessColor}"/>
@@ -201,7 +203,7 @@
     <!-- Shared Accessible Validation Error Template & Feedback Styles (WCAG 2.2 SC 3.3.1 / G83 / G85) -->
     <ControlTemplate x:Key="AccessibleInputErrorTemplate">
         <Grid SnapsToDevicePixels="True" IsHitTestVisible="False">
-            <Border BorderBrush="{StaticResource DangerBrush}"
+            <Border BorderBrush="{StaticResource DangerBorderBrush}"
                     BorderThickness="1.5"
                     CornerRadius="4">
                 <AdornedElementPlaceholder x:Name="Placeholder"/>
@@ -240,7 +242,7 @@
 
     <Style x:Key="ErrorSummaryBannerStyle" TargetType="Border">
         <Setter Property="Background" Value="{StaticResource DangerSurfaceBrush}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource DangerBrush}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource DangerBorderBrush}"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="CornerRadius" Value="4"/>
         <Setter Property="Padding" Value="8,6"/>
@@ -360,9 +362,9 @@
                             <Setter TargetName="FocusBar" Property="Visibility" Value="Visible"/>
                         </Trigger>
                         <Trigger Property="Validation.HasError" Value="True">
-                            <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource DangerBrush}"/>
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource DangerBorderBrush}"/>
                             <Setter TargetName="Bd" Property="BorderThickness" Value="1.5"/>
-                            <Setter TargetName="FocusBar" Property="Background" Value="{StaticResource DangerBrush}"/>
+                            <Setter TargetName="FocusBar" Property="Background" Value="{StaticResource DangerBorderBrush}"/>
                             <Setter TargetName="FocusBar" Property="Visibility" Value="Visible"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
@@ -794,6 +796,41 @@
                             <Setter TargetName="TopAccent" Property="Visibility" Value="Visible"/>
                             <Setter Property="Foreground" Value="White"/>
                             <Setter Property="FontWeight" Value="SemiBold"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Accessible Panel GridSplitter with High-Contrast Grip Bar (WCAG 2.2 SC 1.4.11 / G195) -->
+    <Style x:Key="PanelGridSplitterStyle" TargetType="GridSplitter">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource SharedKeyboardFocusVisualStyle}"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Height" Value="8"/>
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="ShowsPreview" Value="False"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="GridSplitter">
+                    <Border x:Name="Bd"
+                            Background="{TemplateBinding Background}"
+                            SnapsToDevicePixels="True">
+                        <Border x:Name="GripBar"
+                                Width="48"
+                                Height="3"
+                                CornerRadius="1.5"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Background="{StaticResource ControlBorderBrush}"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="GripBar" Property="Background" Value="{StaticResource ControlBorderHoverBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="GripBar" Property="Background" Value="{StaticResource ControlBorderHoverBrush}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

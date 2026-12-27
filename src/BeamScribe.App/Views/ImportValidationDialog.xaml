@@ -71,7 +71,7 @@
                             Margin="10,0,0,0">
                     <Border Visibility="{Binding ErrorBadgeVisibility}"
                             Background="#38C42B1C"
-                            BorderBrush="{StaticResource DangerBrush}"
+                            BorderBrush="{StaticResource DangerBorderBrush}"
                             BorderThickness="1"
                             CornerRadius="4"
                             Padding="8,3"

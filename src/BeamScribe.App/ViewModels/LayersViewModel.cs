@@ -25,7 +25,7 @@ public partial class LayersViewModel : ObservableObject
     public Array OperationModes => Enum.GetValues<LaserOperationMode>();
     public string[] LayerPalette { get; } =
     {
-        "#DC2626", "#2563EB", "#059669", "#D97706", "#7C3AED", "#DB2777", "#0891B2", "#111827"
+        "#DC2626", "#2563EB", "#059669", "#C25E00", "#7C3AED", "#DB2777", "#0891B2", "#111827"
     };
 
     public event Action<LaserLayer?>? ActiveLayerChanged;
