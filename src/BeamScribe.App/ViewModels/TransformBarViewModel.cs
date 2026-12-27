@@ -106,72 +106,57 @@ public partial class TransformBarViewModel : ValidatedViewModelBase
     {
         var doc = _getDocument();
         var selected = _selection.GetSelectedShapes(doc);
-        HasSelection = selected.Count > 0;
-
-        ClearErrors();
-
         if (selected.Count == 0)
         {
-            CanEditCornerRadius = false;
-            SelectionStatusText = "No selection";
+            ApplyTransformSnapshot(
+                new InteractiveTransformPreview(
+                    Rect2D.Empty,
+                    SelectedCount: 0,
+                    SingleShapeName: null,
+                    SingleRotationDegrees: null,
+                    SingleCornerRadius: null),
+                treatEmptyBoundsAsEmptySelection: false);
             return;
         }
 
         var bounds = _selection.GetSelectionBounds(doc);
-        var anchorPt = bounds.GetAnchorPoint(TransformAnchor);
-        _suppressSync = true;
-        try
-        {
-            NumX = anchorPt.X.ToString("0.00", CultureInfo.InvariantCulture);
-            NumY = anchorPt.Y.ToString("0.00", CultureInfo.InvariantCulture);
-            NumW = bounds.Width.ToString("0.00", CultureInfo.InvariantCulture);
-            NumH = bounds.Height.ToString("0.00", CultureInfo.InvariantCulture);
+        var snapshot = selected.Count == 1
+            ? new InteractiveTransformPreview(
+                bounds,
+                SelectedCount: 1,
+                SingleShapeName: selected[0].Name,
+                SingleRotationDegrees: selected[0].Transform.GetRotationDegrees(),
+                SingleCornerRadius: selected[0] is RectangleShape rect ? rect.CornerRadius : null)
+            : new InteractiveTransformPreview(
+                bounds,
+                SelectedCount: selected.Count,
+                SingleShapeName: null,
+                SingleRotationDegrees: null,
+                SingleCornerRadius: null);
 
-            if (selected.Count == 1)
-            {
-                NumRot = selected[0].Transform.GetRotationDegrees().ToString("0.0", CultureInfo.InvariantCulture);
-                if (selected[0] is RectangleShape rect)
-                {
-                    CanEditCornerRadius = true;
-                    NumCornerRadius = rect.CornerRadius.ToString("0.00", CultureInfo.InvariantCulture);
-                }
-                else
-                {
-                    CanEditCornerRadius = false;
-                    NumCornerRadius = "0.00";
-                }
-                SelectionStatusText = string.Format(CultureInfo.InvariantCulture, "{0} ({1:0.0} × {2:0.0} mm)", selected[0].Name, bounds.Width, bounds.Height);
-            }
-            else
-            {
-                CanEditCornerRadius = false;
-                NumRot = "0.0";
-                SelectionStatusText = string.Format(CultureInfo.InvariantCulture, "{0} items ({1:0.0} × {2:0.0} mm)", selected.Count, bounds.Width, bounds.Height);
-            }
-        }
-        finally
-        {
-            _suppressSync = false;
-        }
+        ApplyTransformSnapshot(snapshot, treatEmptyBoundsAsEmptySelection: false);
     }
 
-    public void SyncFromInteractivePreview(InteractiveTransformPreview preview)
+    public void SyncFromInteractivePreview(InteractiveTransformPreview preview) =>
+        ApplyTransformSnapshot(preview, treatEmptyBoundsAsEmptySelection: true);
+
+    private void ApplyTransformSnapshot(InteractiveTransformPreview snapshot, bool treatEmptyBoundsAsEmptySelection)
     {
-        HasSelection = preview.SelectedCount > 0;
+        HasSelection = snapshot.SelectedCount > 0;
 
         if (HasErrors)
         {
             ClearErrors();
         }
 
-        if (preview.SelectedCount == 0 || preview.Bounds.IsEmpty)
+        if (snapshot.SelectedCount == 0 || (treatEmptyBoundsAsEmptySelection && snapshot.Bounds.IsEmpty))
         {
             CanEditCornerRadius = false;
             SelectionStatusText = "No selection";
             return;
         }
 
-        var bounds = preview.Bounds;
+        var bounds = snapshot.Bounds;
         var anchorPt = bounds.GetAnchorPoint(TransformAnchor);
         _suppressSync = true;
         try
@@ -181,26 +166,26 @@ public partial class TransformBarViewModel : ValidatedViewModelBase
             NumW = bounds.Width.ToString("0.00", CultureInfo.InvariantCulture);
             NumH = bounds.Height.ToString("0.00", CultureInfo.InvariantCulture);
 
-            if (preview.SelectedCount == 1)
+            if (snapshot.SelectedCount == 1)
             {
-                NumRot = (preview.SingleRotationDegrees ?? 0.0).ToString("0.0", CultureInfo.InvariantCulture);
-                if (preview.SingleCornerRadius.HasValue)
+                NumRot = (snapshot.SingleRotationDegrees ?? 0.0).ToString("0.0", CultureInfo.InvariantCulture);
+                if (snapshot.SingleCornerRadius.HasValue)
                 {
                     CanEditCornerRadius = true;
-                    NumCornerRadius = preview.SingleCornerRadius.Value.ToString("0.00", CultureInfo.InvariantCulture);
+                    NumCornerRadius = snapshot.SingleCornerRadius.Value.ToString("0.00", CultureInfo.InvariantCulture);
                 }
                 else
                 {
                     CanEditCornerRadius = false;
                     NumCornerRadius = "0.00";
                 }
-                SelectionStatusText = string.Format(CultureInfo.InvariantCulture, "{0} ({1:0.0} × {2:0.0} mm)", preview.SingleShapeName ?? string.Empty, bounds.Width, bounds.Height);
+                SelectionStatusText = string.Format(CultureInfo.InvariantCulture, "{0} ({1:0.0} × {2:0.0} mm)", snapshot.SingleShapeName ?? string.Empty, bounds.Width, bounds.Height);
             }
             else
             {
                 CanEditCornerRadius = false;
                 NumRot = "0.0";
-                SelectionStatusText = string.Format(CultureInfo.InvariantCulture, "{0} items ({1:0.0} × {2:0.0} mm)", preview.SelectedCount, bounds.Width, bounds.Height);
+                SelectionStatusText = string.Format(CultureInfo.InvariantCulture, "{0} items ({1:0.0} × {2:0.0} mm)", snapshot.SelectedCount, bounds.Width, bounds.Height);
             }
         }
         finally

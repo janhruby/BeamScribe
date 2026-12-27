@@ -1007,4 +1007,206 @@ public class CanvasPerformanceAndGatingTests
         Assert.Equal("0.0", vm.NumRot);
         Assert.Equal("5 items (120.0 × 90.0 mm)", vm.SelectionStatusText);
     }
+
+    [Fact]
+    public void TransformBarViewModel_SyncFromSelectionAndInteractivePreview_MatchAcrossSelectionModes()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var layerId = doc.Layers[0].Id;
+
+        var rect = new RectangleShape
+        {
+            Name = "Rounded Panel",
+            LayerId = layerId,
+            LocalWidth = 80.25,
+            LocalHeight = 30.5,
+            CornerRadius = 4.75,
+            Transform = Matrix2D.Multiply(
+                Matrix2D.CreateTranslation(15.5, 22.75),
+                Matrix2D.CreateRotationDegrees(30.0))
+        };
+        var ellipse = new EllipseShape
+        {
+            Name = "Circle Cut",
+            LayerId = layerId,
+            LocalWidth = 42.0,
+            LocalHeight = 28.5,
+            Transform = Matrix2D.Multiply(
+                Matrix2D.CreateTranslation(110.0, 45.25),
+                Matrix2D.CreateRotationDegrees(15.0))
+        };
+        doc.Shapes.Add(rect);
+        doc.Shapes.Add(ellipse);
+
+        var selection = new SelectionState();
+        var undoRedo = new BeamScribe.Core.Editing.UndoRedoManager();
+        var selectionVm = new TransformBarViewModel(() => doc, selection, undoRedo, () => { });
+
+        int previewDocumentAccesses = 0;
+        var previewVm = new TransformBarViewModel(
+            () =>
+            {
+                previewDocumentAccesses++;
+                throw new InvalidOperationException("Document must not be scanned during interactive preview sync.");
+            },
+            new SelectionState(),
+            new BeamScribe.Core.Editing.UndoRedoManager(),
+            () => { });
+
+        // 1. Single rectangle selection
+        selection.SelectSingle(rect.Id);
+        var rectBounds = selection.GetSelectionBounds(doc);
+        selectionVm.SyncFromSelection();
+        previewVm.SyncFromInteractivePreview(new InteractiveTransformPreview(
+            Bounds: rectBounds,
+            SelectedCount: 1,
+            SingleShapeName: rect.Name,
+            SingleRotationDegrees: rect.Transform.GetRotationDegrees(),
+            SingleCornerRadius: rect.CornerRadius));
+
+        Assert.True(selectionVm.HasSelection);
+        Assert.True(selectionVm.CanEditCornerRadius);
+        Assert.Equal("4.75", selectionVm.NumCornerRadius);
+        Assert.Equal("30.0", selectionVm.NumRot);
+        AssertTransformBarParity(selectionVm, previewVm);
+
+        // 2. Single non-rectangle selection
+        selection.SelectSingle(ellipse.Id);
+        var ellipseBounds = selection.GetSelectionBounds(doc);
+        selectionVm.SyncFromSelection();
+        previewVm.SyncFromInteractivePreview(new InteractiveTransformPreview(
+            Bounds: ellipseBounds,
+            SelectedCount: 1,
+            SingleShapeName: ellipse.Name,
+            SingleRotationDegrees: ellipse.Transform.GetRotationDegrees(),
+            SingleCornerRadius: null));
+
+        Assert.True(selectionVm.HasSelection);
+        Assert.False(selectionVm.CanEditCornerRadius);
+        Assert.Equal("0.00", selectionVm.NumCornerRadius);
+        Assert.Equal("15.0", selectionVm.NumRot);
+        AssertTransformBarParity(selectionVm, previewVm);
+
+        // 3. Multi-shape selection
+        selection.SetSelection([rect.Id, ellipse.Id]);
+        var multiBounds = selection.GetSelectionBounds(doc);
+        selectionVm.SyncFromSelection();
+        previewVm.SyncFromInteractivePreview(new InteractiveTransformPreview(
+            Bounds: multiBounds,
+            SelectedCount: 2,
+            SingleShapeName: null,
+            SingleRotationDegrees: null,
+            SingleCornerRadius: null));
+
+        Assert.True(selectionVm.HasSelection);
+        Assert.False(selectionVm.CanEditCornerRadius);
+        Assert.Equal("0.0", selectionVm.NumRot);
+        Assert.StartsWith("2 items (", selectionVm.SelectionStatusText, StringComparison.Ordinal);
+        AssertTransformBarParity(selectionVm, previewVm);
+
+        // 4. Empty selection reset
+        selection.Clear();
+        selectionVm.SyncFromSelection();
+        previewVm.SyncFromInteractivePreview(new InteractiveTransformPreview(
+            Bounds: Rect2D.Empty,
+            SelectedCount: 0,
+            SingleShapeName: null,
+            SingleRotationDegrees: null,
+            SingleCornerRadius: null));
+
+        Assert.False(selectionVm.HasSelection);
+        Assert.False(selectionVm.CanEditCornerRadius);
+        Assert.Equal("No selection", selectionVm.SelectionStatusText);
+        AssertTransformBarParity(selectionVm, previewVm);
+        Assert.Equal(0, previewDocumentAccesses);
+    }
+
+    [Fact]
+    public void TransformBarViewModel_SyncFromSelectionAndInteractivePreview_ClearErrorsAvoidRedundantErrorEventsAndHandleEmptyPreviewBounds()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var rect = new RectangleShape
+        {
+            Name = "Panel",
+            LayerId = doc.Layers[0].Id,
+            LocalWidth = 50.0,
+            LocalHeight = 25.0,
+            CornerRadius = 3.0
+        };
+        doc.Shapes.Add(rect);
+
+        var selectionA = new SelectionState();
+        selectionA.SelectSingle(rect.Id);
+        var selectionVm = new TransformBarViewModel(() => doc, selectionA, new BeamScribe.Core.Editing.UndoRedoManager(), () => { });
+        selectionVm.SyncFromSelection();
+
+        var selectionB = new SelectionState();
+        selectionB.SelectSingle(rect.Id);
+        var previewVm = new TransformBarViewModel(() => doc, selectionB, new BeamScribe.Core.Editing.UndoRedoManager(), () => { });
+        previewVm.SyncFromSelection();
+
+        // Trigger validation errors on both view models
+        selectionVm.NumW = "invalid";
+        selectionVm.ApplyPositionOrSize(widthEdited: true, heightEdited: false);
+        previewVm.NumW = "invalid";
+        previewVm.ApplyPositionOrSize(widthEdited: true, heightEdited: false);
+
+        Assert.True(selectionVm.HasValidationErrors);
+        Assert.True(previewVm.HasValidationErrors);
+
+        var bounds = selectionA.GetSelectionBounds(doc);
+        var preview = new InteractiveTransformPreview(
+            Bounds: bounds,
+            SelectedCount: 1,
+            SingleShapeName: rect.Name,
+            SingleRotationDegrees: rect.Transform.GetRotationDegrees(),
+            SingleCornerRadius: rect.CornerRadius);
+
+        // Syncing clears validation errors on both paths
+        selectionVm.SyncFromSelection();
+        previewVm.SyncFromInteractivePreview(preview);
+
+        Assert.False(selectionVm.HasValidationErrors);
+        Assert.False(previewVm.HasValidationErrors);
+        AssertTransformBarParity(selectionVm, previewVm);
+
+        // Subsequent syncs with no errors must not emit redundant ErrorsChanged notifications
+        int selectionErrorsChangedCount = 0;
+        int previewErrorsChangedCount = 0;
+        selectionVm.ErrorsChanged += (_, _) => selectionErrorsChangedCount++;
+        previewVm.ErrorsChanged += (_, _) => previewErrorsChangedCount++;
+
+        selectionVm.SyncFromSelection();
+        previewVm.SyncFromInteractivePreview(preview);
+
+        Assert.Equal(0, selectionErrorsChangedCount);
+        Assert.Equal(0, previewErrorsChangedCount);
+
+        // Interactive preview with empty bounds resets corner radius editability and status text
+        previewVm.SyncFromInteractivePreview(new InteractiveTransformPreview(
+            Bounds: Rect2D.Empty,
+            SelectedCount: 1,
+            SingleShapeName: rect.Name,
+            SingleRotationDegrees: 0.0,
+            SingleCornerRadius: rect.CornerRadius));
+
+        Assert.True(previewVm.HasSelection);
+        Assert.False(previewVm.CanEditCornerRadius);
+        Assert.Equal("No selection", previewVm.SelectionStatusText);
+    }
+
+    private static void AssertTransformBarParity(TransformBarViewModel selectionVm, TransformBarViewModel previewVm)
+    {
+        Assert.Equal(selectionVm.HasSelection, previewVm.HasSelection);
+        Assert.Equal(selectionVm.CanEditCornerRadius, previewVm.CanEditCornerRadius);
+        Assert.Equal(selectionVm.NumX, previewVm.NumX);
+        Assert.Equal(selectionVm.NumY, previewVm.NumY);
+        Assert.Equal(selectionVm.NumW, previewVm.NumW);
+        Assert.Equal(selectionVm.NumH, previewVm.NumH);
+        Assert.Equal(selectionVm.NumRot, previewVm.NumRot);
+        Assert.Equal(selectionVm.NumCornerRadius, previewVm.NumCornerRadius);
+        Assert.Equal(selectionVm.SelectionStatusText, previewVm.SelectionStatusText);
+        Assert.Equal(selectionVm.HasValidationErrors, previewVm.HasValidationErrors);
+        Assert.Equal(selectionVm.ValidationSummary, previewVm.ValidationSummary);
+    }
 }
