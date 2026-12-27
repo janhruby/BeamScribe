@@ -388,4 +388,183 @@ public class ToolpathLimitsTests
         Assert.Equal(TimeSpan.MaxValue, justAboveDuration);
         Assert.True(justAboveClamped);
     }
+
+    [Fact]
+    public void ToolpathGenerator_MultiRectangleFillExceedingMoveBudget_ThrowsInsidePrepareHatchPlan()
+    {
+        string bsprojJson = BuildMultiRectangleFillProjectJson(rectangleCount: 400, heightMm: 100.0, hatchIntervalMm: 0.02, overscanMm: 0.0);
+        LaserDocument loadedDoc = LaserDocument.DeserializeFromJson(bsprojJson);
+
+        var ex = Assert.Throws<ToolpathLimitExceededException>(() =>
+            new ToolpathGenerator(ToolpathLimits.Default).Generate(loadedDoc, new MachineProfile()));
+
+        Assert.Equal(nameof(ToolpathLimits.MaxTotalMovesPerJob), ex.LimitName);
+        Assert.NotNull(ex.StackTrace);
+        Assert.Contains(nameof(HatchFillGenerator.PrepareHatchPlan), ex.StackTrace, StringComparison.Ordinal);
+        Assert.DoesNotContain("EmitMovesInto", ex.StackTrace, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void HatchFillGenerator_TightMaxMovesOnDenseMultiRectangleFill_ThrowsInsidePrepareHatchPlanWithBoundedAllocation()
+    {
+        string bsprojJson = BuildMultiRectangleFillProjectJson(rectangleCount: 400, heightMm: 100.0, hatchIntervalMm: 0.02, overscanMm: 0.0);
+        LaserDocument loadedDoc = LaserDocument.DeserializeFromJson(bsprojJson);
+        var profile = new MachineProfile();
+        var closedPolys = loadedDoc.Shapes
+            .SelectMany(s => s.GetCachedWorldPolylines(s.Transform, profile.CurveToleranceMm))
+            .Where(p => p.IsClosed && p.Points.Count >= 3)
+            .ToList();
+
+        var headPos = Point2D.Zero;
+        long beforeBytes = GC.GetAllocatedBytesForCurrentThread();
+
+        var ex = Assert.Throws<ToolpathLimitExceededException>(() =>
+            HatchFillGenerator.GenerateHatchMoves(
+                closedPolys,
+                loadedDoc.Layers[0],
+                profile,
+                ref headPos,
+                ToolpathLimits.Default,
+                maxMoves: 1_000));
+
+        long allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - beforeBytes;
+
+        Assert.Equal(nameof(ToolpathLimits.MaxTotalMovesPerJob), ex.LimitName);
+        Assert.NotNull(ex.StackTrace);
+        Assert.Contains(nameof(HatchFillGenerator.PrepareHatchPlan), ex.StackTrace, StringComparison.Ordinal);
+        Assert.DoesNotContain("EmitMovesInto", ex.StackTrace, StringComparison.Ordinal);
+        Assert.True(
+            allocatedBytes < 50L * 1024 * 1024,
+            $"Expected allocation well under 50 MB when failing fast in PrepareHatchPlan, but allocated {allocatedBytes / (1024.0 * 1024.0):F2} MB.");
+    }
+
+    [Fact]
+    public void ToolpathGenerator_MultiPassAndOverscanFillExceedingMoveBudget_ThrowsInsidePrepareHatchPlan()
+    {
+        var doc = LaserDocument.CreateDefault();
+        doc.Layers[0].Mode = LaserOperationMode.Fill;
+        doc.Layers[0].Passes = 10;
+        doc.Layers[0].HatchIntervalMm = 1.0;
+        doc.Layers[0].OverscanMm = 2.0; // minMovesPerSegment = 3, * 10 passes = 30 moves/segment
+        doc.Shapes.Add(new RectangleShape
+        {
+            LayerId = doc.Layers[0].Id,
+            LocalWidth = 20,
+            LocalHeight = 100 // 100 scanlines -> 100 segments -> at least 3,000 moves
+        });
+
+        var strictLimits = new ToolpathLimits { MaxTotalMovesPerJob = 2_000 };
+        var ex = Assert.Throws<ToolpathLimitExceededException>(() =>
+            new ToolpathGenerator(strictLimits).Generate(doc, new MachineProfile()));
+
+        Assert.Equal(nameof(ToolpathLimits.MaxTotalMovesPerJob), ex.LimitName);
+        Assert.NotNull(ex.StackTrace);
+        Assert.Contains(nameof(HatchFillGenerator.PrepareHatchPlan), ex.StackTrace, StringComparison.Ordinal);
+        Assert.DoesNotContain("EmitMovesInto", ex.StackTrace, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ToolpathGenerator_ExistingMovesFromPreviousLayerCountTowardFillPrepareBudget()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var lineLayer = doc.Layers[0];
+        lineLayer.Mode = LaserOperationMode.Line;
+        lineLayer.Order = 0;
+        lineLayer.Passes = 5;
+        doc.Shapes.Add(new RectangleShape
+        {
+            LayerId = lineLayer.Id,
+            LocalWidth = 10,
+            LocalHeight = 10
+        }); // 5 passes * 4 cut moves = 20 moves (+ initial travel = 21 moves)
+
+        var fillLayer = new LaserLayer
+        {
+            Name = "Fill",
+            Mode = LaserOperationMode.Fill,
+            Order = 1,
+            Passes = 1,
+            HatchIntervalMm = 1.0,
+            OverscanMm = 0.0
+        };
+        doc.Layers.Add(fillLayer);
+        doc.Shapes.Add(new RectangleShape
+        {
+            LayerId = fillLayer.Id,
+            LocalWidth = 10,
+            LocalHeight = 30 // 30 segments -> at least 30 burn moves; 21 + 30 > 45
+        });
+
+        var strictLimits = new ToolpathLimits { MaxTotalMovesPerJob = 45 };
+        var ex = Assert.Throws<ToolpathLimitExceededException>(() =>
+            new ToolpathGenerator(strictLimits).Generate(doc, new MachineProfile()));
+
+        Assert.Equal(nameof(ToolpathLimits.MaxTotalMovesPerJob), ex.LimitName);
+        Assert.NotNull(ex.StackTrace);
+        Assert.Contains(nameof(HatchFillGenerator.PrepareHatchPlan), ex.StackTrace, StringComparison.Ordinal);
+        Assert.DoesNotContain("EmitMovesInto", ex.StackTrace, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void HatchFillGenerator_ValidFillAtExactMoveBudget_ProducesIdenticalMoves()
+    {
+        var rect = new Polyline2D(new[]
+        {
+            new Point2D(0, 0),
+            new Point2D(20, 0),
+            new Point2D(20, 10),
+            new Point2D(0, 10)
+        }, isClosed: true);
+
+        var layer = new LaserLayer
+        {
+            Mode = LaserOperationMode.Fill,
+            HatchIntervalMm = 1.0,
+            OverscanMm = 2.0
+        };
+        var profile = new MachineProfile();
+
+        var headDefault = Point2D.Zero;
+        var defaultMoves = HatchFillGenerator.GenerateHatchMoves(new[] { rect }, layer, profile, ref headDefault);
+
+        var headExact = Point2D.Zero;
+        var exactBudgetMoves = HatchFillGenerator.GenerateHatchMoves(
+            new[] { rect },
+            layer,
+            profile,
+            ref headExact,
+            ToolpathLimits.Default,
+            maxMoves: defaultMoves.Count);
+
+        Assert.Equal(defaultMoves, exactBudgetMoves);
+        Assert.Equal(headDefault, headExact);
+    }
+
+    private static string BuildMultiRectangleFillProjectJson(
+        int rectangleCount,
+        double heightMm,
+        double hatchIntervalMm,
+        double overscanMm)
+    {
+        var doc = LaserDocument.CreateDefault();
+        var layer = doc.Layers[0];
+        layer.Name = "DenseFill";
+        layer.Mode = LaserOperationMode.Fill;
+        layer.Passes = 1;
+        layer.HatchIntervalMm = hatchIntervalMm;
+        layer.OverscanMm = overscanMm;
+
+        for (int i = 0; i < rectangleCount; i++)
+        {
+            doc.Shapes.Add(new RectangleShape
+            {
+                LayerId = layer.Id,
+                LocalWidth = 1.0,
+                LocalHeight = heightMm,
+                Transform = Matrix2D.CreateTranslation(i * 2.0, 0.0)
+            });
+        }
+
+        return doc.SerializeToJson();
+    }
 }
