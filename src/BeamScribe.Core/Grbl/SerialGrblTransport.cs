@@ -1,6 +1,5 @@
 using System.IO.Ports;
 using System.Text;
-using System.Threading.Tasks.Sources;
 
 namespace BeamScribe.Core.Grbl;
 
@@ -26,7 +25,7 @@ public sealed class SerialGrblTransport : IGrblTransport
     private readonly Queue<EmergencyStopRequest> _emergencyStopQueue = new();
     private readonly Queue<byte> _realtimeQueue = new();
     private readonly Queue<LineWriteRequest> _lineQueue = new();
-    private readonly WriterSignal _writerSignal = new();
+    private readonly SingleWaiterSignal _writerSignal = new();
     private bool _pendingStatusPoll;
     private bool _writerStopping;
     private Task? _writerTask;
@@ -1117,38 +1116,6 @@ public sealed class SerialGrblTransport : IGrblTransport
         public void DisposeRegistration() => _callerCancel.Dispose();
         public void TrySetResult() => _tcs?.TrySetResult();
         public bool TrySetCanceled(CancellationToken cancellationToken) => _tcs?.TrySetCanceled(cancellationToken) ?? false;
-    }
-
-    private sealed class WriterSignal : IValueTaskSource<bool>
-    {
-        private ManualResetValueTaskSourceCore<bool> _core;
-        private bool _isWaiting;
-
-        public WriterSignal()
-        {
-            _core.RunContinuationsAsynchronously = true;
-        }
-
-        public ValueTask<bool> WaitAsync()
-        {
-            _core.Reset();
-            _isWaiting = true;
-            return new ValueTask<bool>(this, _core.Version);
-        }
-
-        public void Signal()
-        {
-            if (_isWaiting)
-            {
-                _isWaiting = false;
-                _core.SetResult(true);
-            }
-        }
-
-        public bool GetResult(short token) => _core.GetResult(token);
-        public ValueTaskSourceStatus GetStatus(short token) => _core.GetStatus(token);
-        public void OnCompleted(Action<object?> continuation, object? state, short token, ValueTaskSourceOnCompletedFlags flags)
-            => _core.OnCompleted(continuation, state, token, flags);
     }
 
     private void ReadLoop(SerialPort sp, CancellationToken ct)
