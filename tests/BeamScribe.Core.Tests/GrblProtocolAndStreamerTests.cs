@@ -732,6 +732,23 @@ public class GrblProtocolAndStreamerTests
         await transport.DisconnectAsync();
     }
 
+    [Fact]
+    public async Task VirtualGrblTransport_UnlockCommandReturnsOk()
+    {
+        using var transport = new VirtualGrblTransport(speedMultiplier: 100.0);
+        var receivedLines = new List<string>();
+        transport.LineReceived += line => receivedLines.Add(line);
+
+        await transport.ConnectAsync(SerialGrblTransport.VirtualPortName, 115200);
+        receivedLines.Clear();
+
+        await transport.SendLineAsync("$X");
+        await transport.SendLineAsync("$x");
+
+        Assert.Equal(new[] { "ok", "ok" }, receivedLines);
+        await transport.DisconnectAsync();
+    }
+
     private static Task<GrblStatus> WaitForIdleStatusAsync(VirtualGrblTransport sim, Func<GrblStatus?> getLatest)
         => WaitForStatusAsync(sim, getLatest, s => s.State == GrblState.Idle);
 
