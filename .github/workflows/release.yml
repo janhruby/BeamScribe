@@ -26,6 +26,7 @@ permissions:
 jobs:
   build-and-pack:
     runs-on: windows-latest
+    timeout-minutes: 30
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
@@ -139,6 +140,7 @@ jobs:
   publish-release:
     needs: build-and-pack
     runs-on: windows-latest
+    timeout-minutes: 15
     permissions:
       contents: write
       id-token: write
