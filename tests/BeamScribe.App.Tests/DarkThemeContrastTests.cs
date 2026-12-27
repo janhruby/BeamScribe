@@ -5,6 +5,9 @@ using System.IO;
 using System.Linq;
 using System.Xml.Linq;
 using BeamScribe.App.Theme;
+using BeamScribe.App.ViewModels;
+using BeamScribe.Core.Editing;
+using BeamScribe.Core.Models;
 using SkiaSharp;
 
 namespace BeamScribe.App.Tests;
@@ -15,6 +18,7 @@ public class DarkThemeContrastTests
     private static readonly XNamespace XamlNs = "http://schemas.microsoft.com/winfx/2006/xaml";
 
     [Theory]
+    [InlineData("DangerColor")]
     [InlineData("SuccessColor")]
     [InlineData("SuccessHoverColor")]
     [InlineData("SuccessPressedColor")]
@@ -124,6 +128,147 @@ public class DarkThemeContrastTests
 
         Assert.True(travelRatio >= 3.0, $"Travel contrast over bed fill was {travelRatio:F2}:1 (expected >= 3.0:1).");
         Assert.True(overscanRatio >= 3.0, $"Overscan contrast over bed fill was {overscanRatio:F2}:1 (expected >= 3.0:1).");
+    }
+
+    [Fact]
+    public void DangerBorderTokens_AreDefinedAppliedAndMeetWcagAaNonTextContrast()
+    {
+        var doc = LoadDarkTheme();
+        var root = doc.Root!;
+        var colors = LoadDarkThemeColors(root);
+        var brushes = LoadDarkThemeBrushes(root);
+
+        Assert.Equal("#F87171", colors["DangerBorderColor"], StringComparer.OrdinalIgnoreCase);
+        Assert.Equal("{StaticResource DangerBorderColor}", brushes["DangerBorderBrush"]);
+        Assert.Equal("#C42B1C", colors["DangerColor"], StringComparer.OrdinalIgnoreCase);
+        Assert.Equal("{StaticResource DangerColor}", brushes["DangerBrush"]);
+
+        string dangerBorderHex = colors["DangerBorderColor"];
+        Assert.True(ComputeContrastRatio(dangerBorderHex, colors["BgControlColor"]) >= 3.0);
+        Assert.True(ComputeContrastRatio(dangerBorderHex, colors["BgPanelColor"]) >= 3.0);
+        Assert.True(ComputeContrastRatio(dangerBorderHex, colors["BgWindowColor"]) >= 3.0);
+        Assert.True(ComputeContrastRatio(dangerBorderHex, "#1E1E1E") >= 3.0);
+        Assert.True(ComputeContrastRatio(dangerBorderHex, colors["DangerSurfaceColor"]) >= 3.0);
+
+        // AccessibleInputErrorTemplate: high-contrast border, white-on-DangerBrush '!' badge preserved
+        var errorTemplate = root.Elements(WpfNs + "ControlTemplate")
+            .Single(t => t.Attribute(XamlNs + "Key")?.Value == "AccessibleInputErrorTemplate");
+        Assert.Contains(
+            errorTemplate.Descendants(WpfNs + "Border"),
+            b => b.Attribute("BorderBrush")?.Value == "{StaticResource DangerBorderBrush}");
+        Assert.Contains(
+            errorTemplate.Descendants(WpfNs + "Border"),
+            b => b.Attribute("Background")?.Value == "{StaticResource DangerBrush}");
+
+        // ErrorSummaryBannerStyle
+        var errorBannerStyle = FindStyleByKey(root, "ErrorSummaryBannerStyle");
+        var bannerBorderSetter = errorBannerStyle.Elements(WpfNs + "Setter")
+            .Single(s => s.Attribute("Property")?.Value == "BorderBrush");
+        Assert.Equal("{StaticResource DangerBorderBrush}", bannerBorderSetter.Attribute("Value")?.Value);
+
+        // CompactTextBoxStyle Validation.HasError border and focus bar
+        var textBoxStyle = FindStyleByKey(root, "CompactTextBoxStyle");
+        var textBoxTriggers = textBoxStyle.Descendants(WpfNs + "ControlTemplate.Triggers").Elements(WpfNs + "Trigger").ToList();
+        AssertTriggerSetter(textBoxTriggers, "Validation.HasError", "Bd", "BorderBrush", "{StaticResource DangerBorderBrush}");
+        AssertTriggerSetter(textBoxTriggers, "Validation.HasError", "FocusBar", "Background", "{StaticResource DangerBorderBrush}");
+
+        // ImportValidationDialog error count badge border
+        var importDialog = XDocument.Load(FindRepoFile("src", "BeamScribe.App", "Views", "ImportValidationDialog.xaml"));
+        var errorBadgeBorder = importDialog.Descendants(WpfNs + "Border")
+            .Single(b => b.Attribute("Visibility")?.Value == "{Binding ErrorBadgeVisibility}");
+        Assert.Equal("{StaticResource DangerBorderBrush}", errorBadgeBorder.Attribute("BorderBrush")?.Value);
+    }
+
+    [Fact]
+    public void ToolpathPalette_CutOverlayAndRulerColorsMeetWcagAaNonTextContrast()
+    {
+        Assert.Equal(new SKColor(0x0F, 0x76, 0x6E, 0xE6), ToolpathPalette.CutOverlayColor);
+        double cutOverlayRatio = ComputeCompositedContrastRatio(ToolpathPalette.CutOverlayColor, ToolpathPalette.BedFillColor);
+        Assert.True(cutOverlayRatio >= 3.0, $"Cut overlay contrast over bed fill was {cutOverlayRatio:F2}:1 (expected >= 3.0:1).");
+
+        Assert.Equal(new SKColor(0x27, 0x27, 0x27), ToolpathPalette.RulerBackgroundColor);
+        Assert.Equal(new SKColor(0x8A, 0x92, 0xA3), ToolpathPalette.RulerLineColor);
+        double rulerRatio = ComputeCompositedContrastRatio(ToolpathPalette.RulerLineColor, ToolpathPalette.RulerBackgroundColor);
+        Assert.True(rulerRatio >= 3.0, $"Ruler line contrast over ruler background was {rulerRatio:F2}:1 (expected >= 3.0:1).");
+
+        string canvasRendererSource = File.ReadAllText(FindRepoFile("src", "BeamScribe.App", "Controls", "CanvasRenderer.cs"));
+        Assert.Contains("ToolpathPalette.RulerBackgroundColor", canvasRendererSource, StringComparison.Ordinal);
+        Assert.Contains("ToolpathPalette.RulerLineColor", canvasRendererSource, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PanelGridSplitterStyle_IsDefinedAppliedAndMeetsWcagAaNonTextContrast()
+    {
+        var darkTheme = LoadDarkTheme();
+        var root = darkTheme.Root!;
+        var colors = LoadDarkThemeColors(root);
+
+        var splitterStyle = FindStyleByKey(root, "PanelGridSplitterStyle");
+        Assert.Equal("GridSplitter", splitterStyle.Attribute("TargetType")?.Value);
+
+        var focusVisualSetter = splitterStyle.Elements(WpfNs + "Setter")
+            .Single(s => s.Attribute("Property")?.Value == "FocusVisualStyle");
+        Assert.Equal("{StaticResource SharedKeyboardFocusVisualStyle}", focusVisualSetter.Attribute("Value")?.Value);
+
+        var gripBar = splitterStyle.Descendants(WpfNs + "Border")
+            .Single(b => b.Attribute(XamlNs + "Name")?.Value == "GripBar");
+        Assert.Equal("{StaticResource ControlBorderBrush}", gripBar.Attribute("Background")?.Value);
+
+        var triggers = splitterStyle.Descendants(WpfNs + "ControlTemplate.Triggers").Elements(WpfNs + "Trigger").ToList();
+        AssertTriggerSetter(triggers, "IsMouseOver", "GripBar", "Background", "{StaticResource ControlBorderHoverBrush}");
+        AssertTriggerSetter(triggers, "IsKeyboardFocused", "GripBar", "Background", "{StaticResource ControlBorderHoverBrush}");
+
+        Assert.True(ComputeContrastRatio(colors["ControlBorderColor"], colors["BgPanelColor"]) >= 3.0);
+        Assert.True(ComputeContrastRatio(colors["ControlBorderHoverColor"], colors["BgPanelColor"]) >= 3.0);
+
+        var mainWindow = XDocument.Load(FindRepoFile("src", "BeamScribe.App", "MainWindow.xaml"));
+        var gridSplitter = mainWindow.Descendants(WpfNs + "GridSplitter").Single();
+        Assert.Equal("{StaticResource PanelGridSplitterStyle}", gridSplitter.Attribute("Style")?.Value);
+    }
+
+    [Fact]
+    public void LayerPaletteAndSwatches_MeetWcagAaNonTextContrast()
+    {
+        var colors = LoadDarkThemeColors();
+        var layersVm = new LayersViewModel(
+            static () => LaserDocument.CreateDefault(),
+            new SelectionState(),
+            new UndoRedoManager(),
+            null!,
+            null!,
+            static () => { });
+
+        Assert.Equal(8, DocumentEditor.LayerPalette.Count);
+        Assert.Equal(DocumentEditor.LayerPalette, layersVm.LayerPalette);
+        Assert.Contains("#C25E00", DocumentEditor.LayerPalette, StringComparer.OrdinalIgnoreCase);
+        Assert.DoesNotContain("#D97706", DocumentEditor.LayerPalette, StringComparer.OrdinalIgnoreCase);
+
+        string bedFillHex = $"#{ToolpathPalette.BedFillColor.Red:X2}{ToolpathPalette.BedFillColor.Green:X2}{ToolpathPalette.BedFillColor.Blue:X2}";
+        foreach (string layerColor in DocumentEditor.LayerPalette)
+        {
+            double ratioOnBed = ComputeContrastRatio(layerColor, bedFillHex);
+            Assert.True(ratioOnBed >= 3.0, $"Layer color {layerColor} on BedFillColor ({bedFillHex}) contrast was {ratioOnBed:F2}:1 (expected >= 3.0:1).");
+        }
+
+        Assert.True(ComputeContrastRatio("#C25E00", colors["BgPanelColor"]) >= 3.0);
+
+        string borderHex = colors["ControlBorderColor"];
+        Assert.True(ComputeContrastRatio(borderHex, colors["BgPanelColor"]) >= 3.0);
+        Assert.True(ComputeContrastRatio(borderHex, colors["BgControlColor"]) >= 3.0);
+        Assert.True(ComputeContrastRatio(borderHex, "#111827") >= 3.0);
+
+        var mainWindow = XDocument.Load(FindRepoFile("src", "BeamScribe.App", "MainWindow.xaml"));
+        var listSwatch = mainWindow.Descendants(WpfNs + "Border")
+            .Single(b => b.Attribute("Background")?.Value == "{Binding ColorHex}");
+        Assert.Equal("{StaticResource ControlBorderBrush}", listSwatch.Attribute("BorderBrush")?.Value);
+        Assert.Equal("1", listSwatch.Attribute("BorderThickness")?.Value);
+
+        var colorPicker = mainWindow.Descendants(WpfNs + "ComboBox")
+            .Single(c => c.Attribute(XamlNs + "Name")?.Value == "LayerColorComboBox");
+        var pickerSwatch = colorPicker.Descendants(WpfNs + "Border")
+            .Single(b => b.Attribute("Background")?.Value == "{Binding}");
+        Assert.Equal("{StaticResource ControlBorderBrush}", pickerSwatch.Attribute("BorderBrush")?.Value);
+        Assert.Equal("1", pickerSwatch.Attribute("BorderThickness")?.Value);
     }
 
     [Theory]

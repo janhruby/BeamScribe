@@ -76,8 +76,8 @@ public sealed class CanvasRenderer : IDisposable
     private readonly SKPaint _crosshairIdle = new() { Color = new SKColor(0xDC, 0x26, 0x26), StrokeWidth = 1.6f, IsAntialias = true, Style = SKPaintStyle.Stroke };
     private readonly SKPaint _crosshairFiring = new() { Color = new SKColor(0xEF, 0x44, 0x44), StrokeWidth = 1.6f, IsAntialias = true, Style = SKPaintStyle.Stroke };
 
-    private readonly SKPaint _rulerBg = new() { Color = new SKColor(0x27, 0x27, 0x27), Style = SKPaintStyle.Fill };
-    private readonly SKPaint _rulerLine = new() { Color = new SKColor(0x52, 0x58, 0x66), StrokeWidth = 1f };
+    private readonly SKPaint _rulerBg = new() { Color = ToolpathPalette.RulerBackgroundColor, Style = SKPaintStyle.Fill };
+    private readonly SKPaint _rulerLine = new() { Color = ToolpathPalette.RulerLineColor, StrokeWidth = 1f };
     private readonly SKPaint _rulerText = new() { Color = new SKColor(0xB8, 0xBF, 0xCC), IsAntialias = true };
     private readonly SKFont _rulerFont = new(SKTypeface.Default, 10f);
     private readonly SKPathBuilder _pathBuilder = new();

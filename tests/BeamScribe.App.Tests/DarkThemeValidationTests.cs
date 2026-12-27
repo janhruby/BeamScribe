@@ -24,7 +24,7 @@ public class DarkThemeValidationTests
         Assert.Contains(errorTemplate!.Descendants(WpfNs + "AdornedElementPlaceholder"), _ => true);
         Assert.Contains(
             errorTemplate.Descendants(WpfNs + "Border"),
-            b => b.Attribute("BorderBrush")?.Value == "{StaticResource DangerBrush}");
+            b => b.Attribute("BorderBrush")?.Value == "{StaticResource DangerBorderBrush}");
         Assert.Contains(
             errorTemplate.Descendants(WpfNs + "TextBlock"),
             tb => tb.Attribute("Text")?.Value == "!");
@@ -62,7 +62,7 @@ public class DarkThemeValidationTests
             templateHasErrorTrigger!.Elements(WpfNs + "Setter"),
             s => s.Attribute("TargetName")?.Value == "Bd"
                  && s.Attribute("Property")?.Value == "BorderBrush"
-                 && s.Attribute("Value")?.Value == "{StaticResource DangerBrush}");
+                 && s.Attribute("Value")?.Value == "{StaticResource DangerBorderBrush}");
     }
 
     [Fact]

@@ -415,7 +415,7 @@
                                     <ColumnDefinition Width="30"/>
                                     <ColumnDefinition Width="30"/>
                                 </Grid.ColumnDefinitions>
-                                <Border Grid.Column="0" Width="12" Height="12" CornerRadius="2" Background="{Binding ColorHex}" VerticalAlignment="Center"/>
+                                <Border Grid.Column="0" Width="12" Height="12" CornerRadius="2" Background="{Binding ColorHex}" BorderBrush="{StaticResource ControlBorderBrush}" BorderThickness="1" VerticalAlignment="Center"/>
                                 <TextBlock Grid.Column="1" Text="{Binding Name}" Margin="6,0,4,0" FontSize="12" TextTrimming="CharacterEllipsis"/>
                                 <TextBlock Grid.Column="2" Text="{Binding Mode}" FontSize="11" Foreground="{StaticResource TextMutedBrush}"/>
                                 <TextBlock Grid.Column="3" FontSize="11" Foreground="{StaticResource TextMutedBrush}">
@@ -459,7 +459,7 @@
                                       ToolTip="Layer display color used to identify shapes on the canvas and in toolpath previews.">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Width="26" Height="12" CornerRadius="2" Background="{Binding}"/>
+                                        <Border Width="26" Height="12" CornerRadius="2" Background="{Binding}" BorderBrush="{StaticResource ControlBorderBrush}" BorderThickness="1"/>
                                     </DataTemplate>
                                 </ComboBox.ItemTemplate>
                             </ComboBox>
@@ -590,7 +590,7 @@
                 </Border>
             </Grid>
 
-            <GridSplitter Grid.Row="1" Height="4" HorizontalAlignment="Stretch" Background="{StaticResource BorderBrushDark}"/>
+            <GridSplitter Grid.Row="1" Style="{StaticResource PanelGridSplitterStyle}"/>
 
             <!-- Bottom Machine Tabs -->
             <TabControl Grid.Row="2" Style="{StaticResource PanelTabControlStyle}">
