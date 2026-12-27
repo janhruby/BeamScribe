@@ -1,7 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using BeamScribe.App.Services;
 using BeamScribe.App.ViewModels;
 
 namespace BeamScribe.App.Views;
@@ -47,7 +46,7 @@ public partial class TextDialog : Window
     {
         if (!ViewModel.TrySubmit())
         {
-            LiveRegionHelper.Announce(ErrorSummaryText);
+            ErrorSummaryBanner.Announce();
             FocusFirstInvalidControl();
             return;
         }

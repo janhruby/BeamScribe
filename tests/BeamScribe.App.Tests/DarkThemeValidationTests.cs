@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Xml.Linq;
+using BeamScribe.App.Controls;
 
 namespace BeamScribe.App.Tests;
 
@@ -11,6 +12,7 @@ public class DarkThemeValidationTests
 {
     private static readonly XNamespace WpfNs = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
     private static readonly XNamespace XamlNs = "http://schemas.microsoft.com/winfx/2006/xaml";
+    private static readonly XNamespace ControlsNs = "clr-namespace:BeamScribe.App.Controls";
 
     [Fact]
     public void CompactTextBoxStyle_UsesAccessibleErrorTemplateAndExposesErrorMetadata()
@@ -80,11 +82,7 @@ public class DarkThemeValidationTests
 
     [Theory]
     [InlineData("src/BeamScribe.App/MainWindow.xaml", "TransformValidationSummaryText")]
-    [InlineData("src/BeamScribe.App/Views/GridArrayDialog.xaml", "ErrorSummaryText")]
-    [InlineData("src/BeamScribe.App/Views/OffsetDialog.xaml", "ErrorSummaryText")]
-    [InlineData("src/BeamScribe.App/Views/TextDialog.xaml", "ErrorSummaryText")]
-    [InlineData("src/BeamScribe.App/Views/MachineSettingsDialog.xaml", "ErrorSummaryText")]
-    [InlineData("src/BeamScribe.App/Views/PresetsDialog.xaml", "ErrorSummaryText")]
+    [InlineData("src/BeamScribe.App/Controls/ValidationSummaryBanner.xaml", "ErrorSummaryText")]
     public void Views_ExposeAssertiveLiveRegionForValidationSummaries(string relativePath, string expectedElementName)
     {
         var doc = LoadXaml(relativePath.Split('/'));
@@ -93,6 +91,72 @@ public class DarkThemeValidationTests
 
         Assert.NotNull(liveRegion);
         Assert.Equal("Assertive", liveRegion!.Attribute("AutomationProperties.LiveSetting")?.Value);
+    }
+
+    [Fact]
+    public void ValidationSummaryBanner_BindsAccessibleNameAndValidationState()
+    {
+        var doc = LoadXaml("src", "BeamScribe.App", "Controls", "ValidationSummaryBanner.xaml");
+        var bannerBorder = doc.Root!.Element(WpfNs + "Border");
+        Assert.NotNull(bannerBorder);
+        Assert.Equal("{StaticResource ErrorSummaryBannerStyle}", bannerBorder!.Attribute("Style")?.Value);
+        Assert.Equal("{Binding HasValidationErrors, Converter={StaticResource BoolToVis}}", bannerBorder.Attribute("Visibility")?.Value);
+
+        var summaryText = doc.Descendants(WpfNs + "TextBlock")
+            .Single(tb => tb.Attribute(XamlNs + "Name")?.Value == "ErrorSummaryText");
+        Assert.Equal("{Binding ValidationSummary}", summaryText.Attribute("Text")?.Value);
+        Assert.Equal("Assertive", summaryText.Attribute("AutomationProperties.LiveSetting")?.Value);
+        Assert.Contains("SummaryName", summaryText.Attribute("AutomationProperties.Name")?.Value ?? string.Empty, StringComparison.Ordinal);
+        Assert.Equal("Validation error summary", ValidationSummaryBanner.DefaultSummaryName);
+    }
+
+    [Theory]
+    [InlineData("src/BeamScribe.App/Views/GridArrayDialog.xaml", "Validation error summary")]
+    [InlineData("src/BeamScribe.App/Views/OffsetDialog.xaml", "Validation error summary")]
+    [InlineData("src/BeamScribe.App/Views/TextDialog.xaml", "Validation error summary")]
+    [InlineData("src/BeamScribe.App/Views/MachineSettingsDialog.xaml", "Machine profile validation error summary")]
+    [InlineData("src/BeamScribe.App/Views/PresetsDialog.xaml", "Preset validation error summary")]
+    public void ValidatedDialogs_HostValidationSummaryBannerWithExpectedAccessibleName(
+        string relativePath,
+        string expectedAccessibleName)
+    {
+        var doc = LoadXaml(relativePath.Split('/'));
+        var banner = doc.Descendants(ControlsNs + "ValidationSummaryBanner").SingleOrDefault();
+
+        Assert.NotNull(banner);
+        Assert.Equal("ErrorSummaryBanner", banner!.Attribute(XamlNs + "Name")?.Value);
+        Assert.Equal("0", banner.Attribute("Grid.Row")?.Value);
+        Assert.Equal("2", banner.Attribute("Grid.ColumnSpan")?.Value);
+
+        string effectiveName = banner.Attribute("SummaryName")?.Value ?? ValidationSummaryBanner.DefaultSummaryName;
+        Assert.Equal(expectedAccessibleName, effectiveName);
+    }
+
+    [Fact]
+    public void BoolToVisConverter_IsDeclaredOnlyInAppXaml()
+    {
+        var appDoc = LoadXaml("src", "BeamScribe.App", "App.xaml");
+        var appConverters = appDoc.Descendants(WpfNs + "BooleanToVisibilityConverter")
+            .Where(e => e.Attribute(XamlNs + "Key")?.Value == "BoolToVis")
+            .ToList();
+        Assert.Single(appConverters);
+
+        string appRoot = Path.GetDirectoryName(FindRepoFile("src", "BeamScribe.App", "App.xaml"))!;
+        string appXamlPath = Path.GetFullPath(Path.Combine(appRoot, "App.xaml"));
+
+        foreach (string xamlFile in Directory.EnumerateFiles(appRoot, "*.xaml", SearchOption.AllDirectories))
+        {
+            if (string.Equals(Path.GetFullPath(xamlFile), appXamlPath, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var doc = XDocument.Load(xamlFile);
+            Assert.Empty(doc.Descendants(WpfNs + "BooleanToVisibilityConverter"));
+            Assert.DoesNotContain(
+                doc.Descendants(),
+                e => e.Attribute(XamlNs + "Key")?.Value == "BoolToVis");
+        }
     }
 
     [Theory]

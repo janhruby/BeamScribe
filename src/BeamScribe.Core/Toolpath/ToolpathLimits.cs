@@ -1,3 +1,4 @@
+using System.Globalization;
 using BeamScribe.Core.Geometry;
 using BeamScribe.Core.Models;
 
@@ -221,7 +222,7 @@ public sealed class ToolpathLimits
             string scope = string.IsNullOrWhiteSpace(layerName) ? "Fill layer" : $"Layer '{layerName}'";
             throw new ToolpathLimitExceededException(
                 nameof(MaxScanlinesPerLayer),
-                $"{scope} requires {(double.IsFinite(rawCount) ? rawCount.ToString("0") : "an unbounded number of")} hatch scanlines, exceeding the maximum allowed limit of {MaxScanlinesPerLayer}.");
+                $"{scope} requires {(double.IsFinite(rawCount) ? rawCount.ToString("0", CultureInfo.InvariantCulture) : "an unbounded number of")} hatch scanlines, exceeding the maximum allowed limit of {MaxScanlinesPerLayer}.");
         }
     }
 
@@ -231,7 +232,7 @@ public sealed class ToolpathLimits
         {
             throw new ToolpathLimitExceededException(
                 nameof(MaxDashesPerPolyline),
-                $"Dashed path requires {(double.IsFinite(estimatedDashes) ? estimatedDashes.ToString("0") : "an unbounded number of")} dashes, exceeding the maximum allowed limit of {MaxDashesPerPolyline} per polyline.");
+                $"Dashed path requires {(double.IsFinite(estimatedDashes) ? estimatedDashes.ToString("0", CultureInfo.InvariantCulture) : "an unbounded number of")} dashes, exceeding the maximum allowed limit of {MaxDashesPerPolyline} per polyline.");
         }
     }
 

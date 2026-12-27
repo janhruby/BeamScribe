@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using BeamScribe.App.Services;
@@ -439,5 +440,58 @@ public class ValidationViewModelsTests
         Assert.False(vm.HasValidationErrors);
         Assert.Equal(string.Empty, vm.ValidationSummary);
         Assert.True(validationSummaryChanges >= changesBeforeSync);
+    }
+
+    [Theory]
+    [InlineData("th-TH")]
+    [InlineData("ar-SA")]
+    [InlineData("de-DE")]
+    public void ImportValidationViewModel_BuildPlainTextReport_IsDeterministicAcrossLocales(string cultureName)
+    {
+        var result = new ImportResult
+        {
+            RootGroup = new GroupShape
+            {
+                Children = { new LineShape { X1 = 0, Y1 = 0, X2 = 12.5, Y2 = 25.5 } }
+            },
+            Summary = new ImportSummary
+            {
+                FileFormat = "SVG",
+                DetectedUnits = "mm",
+                BoundsWidthMm = 12.5,
+                BoundsHeightMm = 25.5,
+                ShapeCount = 1,
+                ClosedPathCount = 0,
+                OpenPathCount = 1,
+                TotalVertices = 1200
+            }
+        };
+        result.AddIssue(new ImportIssue(
+            ImportIssueSeverity.Warning,
+            "SVG_UNSUPPORTED_FILTER",
+            "Unsupported filter ignored",
+            "Filter elements are skipped during import.",
+            "Flatten filters to vector paths before exporting.",
+            Count: 3));
+
+        var originalCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(cultureName);
+
+            var vm = new ImportValidationViewModel("panel.svg", result);
+            string report = vm.BuildPlainTextReport();
+
+            Assert.Contains("BeamScribe Import Validation Report - panel.svg (SVG)", report, StringComparison.Ordinal);
+            Assert.Contains("Import warnings detected", report, StringComparison.Ordinal);
+            Assert.Contains("Units: mm  |  Size: 12.5 x 25.5 mm  |  Shapes: 1 (0 closed, 1 open, 1,200 vertices)", report, StringComparison.Ordinal);
+            Assert.Contains("[WARNING] Unsupported filter ignored (x3) [SVG_UNSUPPORTED_FILTER]", report, StringComparison.Ordinal);
+            Assert.Contains("  Detail: Filter elements are skipped during import.", report, StringComparison.Ordinal);
+            Assert.Contains("  How to fix: Flatten filters to vector paths before exporting.", report, StringComparison.Ordinal);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = originalCulture;
+        }
     }
 }

@@ -31,8 +31,7 @@ public sealed class SerialGrblTransport : IGrblTransport
     private Task? _writerTask;
     private long _writeQueueGeneration;
 
-    private LineWriteRequest? _activeLineRequest;
-    private EmergencyStopRequest? _activeEmergencyStopRequest;
+    private ICancellableWriteRequest? _activeRequest;
     private ReusableWriteCts? _activeWriteCts;
     private int _activeWriteAbortReason;
     private byte[] _writeBuffer = new byte[256];
@@ -446,7 +445,7 @@ public sealed class SerialGrblTransport : IGrblTransport
                 }
             }
 
-            if (_activeLineRequest != null || disposing)
+            if (_activeRequest is LineWriteRequest || disposing)
             {
                 if (_activeWriteAbortReason == AbortNone)
                 {
@@ -652,7 +651,7 @@ public sealed class SerialGrblTransport : IGrblTransport
                 return;
             }
 
-            ReusableWriteCts? currentWriteCts = null;
+            ReusableWriteCts currentWriteCts;
             CancellationToken writeToken;
             lock (_queueLock)
             {
@@ -669,22 +668,12 @@ public sealed class SerialGrblTransport : IGrblTransport
                     return;
                 }
 
-                _activeEmergencyStopRequest = request;
-                _activeWriteAbortReason = AbortNone;
-                currentWriteCts = AcquireWriteCtsLocked();
-                currentWriteCts.Cts.CancelAfter(_writeTimeoutMs);
-                writeToken = currentWriteCts.Cts.Token;
+                currentWriteCts = BeginActiveWriteLocked(request, out writeToken);
             }
 
-            CancellationTokenRegistration cancelReg = default;
             try
             {
-                cancelReg = writeToken.UnsafeRegister(
-                    static state => SafeDiscardOutBuffer((SerialWriteChannel)state!),
-                    channel!);
-
-                Stream stream = channel!.GetBaseStream();
-                await stream.WriteAsync(s_singleByteBuffers[0x18].AsMemory(), writeToken).ConfigureAwait(false);
+                await WriteWithAbortAsync(channel!, s_singleByteBuffers[0x18].AsMemory(), writeToken).ConfigureAwait(false);
                 request.TrySetResult();
             }
             catch (Exception ex)
@@ -707,7 +696,6 @@ public sealed class SerialGrblTransport : IGrblTransport
             }
             finally
             {
-                cancelReg.Dispose();
                 ReleaseActiveWrite(currentWriteCts);
             }
         }
@@ -723,26 +711,17 @@ public sealed class SerialGrblTransport : IGrblTransport
         var channel = _writeChannel;
         if (!IsChannelConnected(channel) || _writerStopping || _disposed) return;
 
-        ReusableWriteCts? currentWriteCts = null;
+        ReusableWriteCts currentWriteCts;
         CancellationToken writeToken;
         lock (_queueLock)
         {
             if (_writerStopping || _disposed) return;
-            _activeWriteAbortReason = AbortNone;
-            currentWriteCts = AcquireWriteCtsLocked();
-            currentWriteCts.Cts.CancelAfter(_writeTimeoutMs);
-            writeToken = currentWriteCts.Cts.Token;
+            currentWriteCts = BeginActiveWriteLocked(request: null, out writeToken);
         }
 
-        CancellationTokenRegistration cancelReg = default;
         try
         {
-            cancelReg = writeToken.UnsafeRegister(
-                static state => SafeDiscardOutBuffer((SerialWriteChannel)state!),
-                channel!);
-
-            Stream stream = channel!.GetBaseStream();
-            await stream.WriteAsync(s_singleByteBuffers[value].AsMemory(), writeToken).ConfigureAwait(false);
+            await WriteWithAbortAsync(channel!, s_singleByteBuffers[value].AsMemory(), writeToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -753,7 +732,6 @@ public sealed class SerialGrblTransport : IGrblTransport
         }
         finally
         {
-            cancelReg.Dispose();
             ReleaseActiveWrite(currentWriteCts);
         }
     }
@@ -780,7 +758,7 @@ public sealed class SerialGrblTransport : IGrblTransport
                 return;
             }
 
-            ReusableWriteCts? currentWriteCts = null;
+            ReusableWriteCts currentWriteCts;
             CancellationToken writeToken;
             lock (_queueLock)
             {
@@ -796,14 +774,9 @@ public sealed class SerialGrblTransport : IGrblTransport
                     return;
                 }
 
-                _activeLineRequest = request;
-                _activeWriteAbortReason = AbortNone;
-                currentWriteCts = AcquireWriteCtsLocked();
-                currentWriteCts.Cts.CancelAfter(_writeTimeoutMs);
-                writeToken = currentWriteCts.Cts.Token;
+                currentWriteCts = BeginActiveWriteLocked(request, out writeToken);
             }
 
-            CancellationTokenRegistration cancelReg = default;
             try
             {
                 string sanitized = request.SanitizedLine;
@@ -818,12 +791,7 @@ public sealed class SerialGrblTransport : IGrblTransport
                 int byteCount = Encoding.ASCII.GetBytes(sanitized, _writeBuffer);
                 byteCount += Encoding.ASCII.GetBytes(lineEnding, _writeBuffer.AsSpan(byteCount));
 
-                cancelReg = writeToken.UnsafeRegister(
-                    static state => SafeDiscardOutBuffer((SerialWriteChannel)state!),
-                    channel!);
-
-                Stream stream = channel!.GetBaseStream();
-                await stream.WriteAsync(_writeBuffer.AsMemory(0, byteCount), writeToken).ConfigureAwait(false);
+                await WriteWithAbortAsync(channel!, _writeBuffer.AsMemory(0, byteCount), writeToken).ConfigureAwait(false);
                 request.TrySetResult();
             }
             catch (Exception ex)
@@ -848,7 +816,6 @@ public sealed class SerialGrblTransport : IGrblTransport
             }
             finally
             {
-                cancelReg.Dispose();
                 ReleaseActiveWrite(currentWriteCts);
             }
         }
@@ -856,6 +823,29 @@ public sealed class SerialGrblTransport : IGrblTransport
         {
             request.DisposeRegistration();
         }
+    }
+
+    private ReusableWriteCts BeginActiveWriteLocked(ICancellableWriteRequest? request, out CancellationToken writeToken)
+    {
+        _activeRequest = request;
+        _activeWriteAbortReason = AbortNone;
+        ReusableWriteCts writeCts = AcquireWriteCtsLocked();
+        writeCts.Cts.CancelAfter(_writeTimeoutMs);
+        writeToken = writeCts.Cts.Token;
+        return writeCts;
+    }
+
+    private static async ValueTask WriteWithAbortAsync(
+        SerialWriteChannel channel,
+        ReadOnlyMemory<byte> payload,
+        CancellationToken writeToken)
+    {
+        using CancellationTokenRegistration cancelReg = writeToken.UnsafeRegister(
+            static state => SafeDiscardOutBuffer((SerialWriteChannel)state!),
+            channel);
+
+        Stream stream = channel.GetBaseStream();
+        await stream.WriteAsync(payload, writeToken).ConfigureAwait(false);
     }
 
     private ReusableWriteCts AcquireWriteCtsLocked()
@@ -901,8 +891,7 @@ public sealed class SerialGrblTransport : IGrblTransport
         ReusableWriteCts? toRelease = null;
         lock (_queueLock)
         {
-            _activeLineRequest = null;
-            _activeEmergencyStopRequest = null;
+            _activeRequest = null;
             _activeWriteAbortReason = AbortNone;
 
             if (ReferenceEquals(_activeWriteCts, currentWriteCts))
@@ -953,43 +942,13 @@ public sealed class SerialGrblTransport : IGrblTransport
         }
     }
 
-    private void OnLineCallerCanceled(LineWriteRequest req, CancellationToken token)
+    private void OnCallerCanceled(ICancellableWriteRequest req, CancellationToken token)
     {
         ReusableWriteCts? ctsToCancel = null;
         bool completeImmediately = false;
         lock (_queueLock)
         {
-            if (ReferenceEquals(_activeLineRequest, req))
-            {
-                if (_activeWriteAbortReason == AbortNone)
-                {
-                    _activeWriteAbortReason = AbortCallerCancel;
-                }
-                ctsToCancel = DetachActiveWriteCtsLocked();
-            }
-            else
-            {
-                completeImmediately = true;
-            }
-        }
-
-        if (ctsToCancel != null)
-        {
-            CancelDetachedWriteCts(ctsToCancel);
-        }
-        else if (completeImmediately)
-        {
-            req.TrySetCanceled(token);
-        }
-    }
-
-    private void OnEmergencyStopCallerCanceled(EmergencyStopRequest req, CancellationToken token)
-    {
-        ReusableWriteCts? ctsToCancel = null;
-        bool completeImmediately = false;
-        lock (_queueLock)
-        {
-            if (ReferenceEquals(_activeEmergencyStopRequest, req))
+            if (ReferenceEquals(_activeRequest, req))
             {
                 if (_activeWriteAbortReason == AbortNone)
                 {
@@ -1085,53 +1044,63 @@ public sealed class SerialGrblTransport : IGrblTransport
         }
     }
 
-    private sealed class LineWriteRequest : TaskCompletionSource
+    private interface ICancellableWriteRequest
     {
-        private readonly SerialGrblTransport _owner;
-        private CancellationTokenRegistration _callerCancelReg;
+        SerialGrblTransport Owner { get; }
+        CancellationToken CallerToken { get; }
+        bool TrySetCanceled(CancellationToken cancellationToken);
+    }
+
+    private struct CallerCancellationRegistration
+    {
+        private CancellationTokenRegistration _registration;
+
+        public void Register(ICancellableWriteRequest request)
+        {
+            if (request.CallerToken.CanBeCanceled)
+            {
+                _registration = request.CallerToken.UnsafeRegister(
+                    static (state, token) =>
+                    {
+                        var req = (ICancellableWriteRequest)state!;
+                        req.Owner.OnCallerCanceled(req, token);
+                    },
+                    request);
+            }
+        }
+
+        public void Dispose() => _registration.Dispose();
+    }
+
+    private sealed class LineWriteRequest : TaskCompletionSource, ICancellableWriteRequest
+    {
+        private CallerCancellationRegistration _callerCancel;
 
         public LineWriteRequest(SerialGrblTransport owner, string sanitizedLine, CancellationToken callerToken)
             : base(TaskCreationOptions.RunContinuationsAsynchronously)
         {
-            _owner = owner;
+            Owner = owner;
             SanitizedLine = sanitizedLine;
             CallerToken = callerToken;
         }
 
+        public SerialGrblTransport Owner { get; }
         public string SanitizedLine { get; }
         public CancellationToken CallerToken { get; }
         public long Generation { get; set; }
 
-        public void RegisterCallerCancellation()
-        {
-            if (CallerToken.CanBeCanceled)
-            {
-                _callerCancelReg = CallerToken.UnsafeRegister(
-                    static (state, token) => ((LineWriteRequest)state!).OnCallerCanceled(token),
-                    this);
-            }
-        }
-
-        public void DisposeRegistration()
-        {
-            _callerCancelReg.Dispose();
-        }
-
-        private void OnCallerCanceled(CancellationToken token)
-        {
-            _owner.OnLineCallerCanceled(this, token);
-        }
+        public void RegisterCallerCancellation() => _callerCancel.Register(this);
+        public void DisposeRegistration() => _callerCancel.Dispose();
     }
 
-    private sealed class EmergencyStopRequest
+    private sealed class EmergencyStopRequest : ICancellableWriteRequest
     {
-        private readonly SerialGrblTransport _owner;
         private readonly TaskCompletionSource? _tcs;
-        private CancellationTokenRegistration _callerCancelReg;
+        private CallerCancellationRegistration _callerCancel;
 
         public EmergencyStopRequest(SerialGrblTransport owner, bool trackCompletion, CancellationToken callerToken)
         {
-            _owner = owner;
+            Owner = owner;
             CallerToken = callerToken;
             if (trackCompletion)
             {
@@ -1139,27 +1108,14 @@ public sealed class SerialGrblTransport : IGrblTransport
             }
         }
 
+        public SerialGrblTransport Owner { get; }
         public CancellationToken CallerToken { get; }
         public Task? Task => _tcs?.Task;
 
-        public void RegisterCallerCancellation()
-        {
-            if (CallerToken.CanBeCanceled)
-            {
-                _callerCancelReg = CallerToken.UnsafeRegister(
-                    static (state, token) => ((EmergencyStopRequest)state!).OnCallerCanceled(token),
-                    this);
-            }
-        }
-
-        public void DisposeRegistration() => _callerCancelReg.Dispose();
+        public void RegisterCallerCancellation() => _callerCancel.Register(this);
+        public void DisposeRegistration() => _callerCancel.Dispose();
         public void TrySetResult() => _tcs?.TrySetResult();
-        public void TrySetCanceled(CancellationToken token) => _tcs?.TrySetCanceled(token);
-
-        private void OnCallerCanceled(CancellationToken token)
-        {
-            _owner.OnEmergencyStopCallerCanceled(this, token);
-        }
+        public bool TrySetCanceled(CancellationToken cancellationToken) => _tcs?.TrySetCanceled(cancellationToken) ?? false;
     }
 
     private void ReadLoop(SerialPort sp, CancellationToken ct)

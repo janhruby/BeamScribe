@@ -400,20 +400,6 @@ public sealed class Polyline2D
         }
         return sum;
     }
-
-    public double SignedArea()
-    {
-        var src = _points;
-        if (!IsClosed || src is null || src.Length < 3) return 0;
-        double area = 0;
-        for (int i = 0; i < src.Length; i++)
-        {
-            var a = src[i];
-            var b = src[(i + 1) % src.Length];
-            area += (a.X * b.Y - b.X * a.Y);
-        }
-        return area * 0.5;
-    }
 }
 
 public static class PathFlattener

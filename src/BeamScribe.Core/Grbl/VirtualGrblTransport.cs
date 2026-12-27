@@ -13,7 +13,7 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
 
     private readonly Lock _stateLock = new();
     private readonly double _speedMultiplier;
-    private readonly Queue<(double X, double Y, double Feed, int S, bool IsRapid)> _motionQueue = new();
+    private readonly Queue<(double X, double Y, double Feed, int S)> _motionQueue = new();
     private readonly Queue<string> _pendingCommands = new();
 
     private CancellationTokenSource? _simCts;
@@ -60,7 +60,7 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
         _state = GrblState.Idle;
         _modalIsRapid = false;
         _simCts = new CancellationTokenSource();
-        _simTask = Task.Run(() => SimulationLoopAsync(_simCts.Token));
+        _simTask = Task.Run(() => SimulationLoopAsync(_simCts.Token), _simCts.Token);
         LineReceived?.Invoke("Grbl 1.1h ['$' for help] (Virtual Simulator)");
         return Task.CompletedTask;
     }
@@ -187,7 +187,7 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
     {
         while (IsConnected)
         {
-            string? nextCmd = null;
+            string nextCmd;
             lock (_stateLock)
             {
                 if (_pendingCommands.Count == 0 || _holdRequested || _motionQueue.Count >= MaxPlannerBlocks)
@@ -196,10 +196,7 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
                 }
                 nextCmd = _pendingCommands.Dequeue();
             }
-            if (nextCmd != null)
-            {
-                ProcessCommand(nextCmd);
-            }
+            ProcessCommand(nextCmd);
         }
     }
 
@@ -228,16 +225,6 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
                 _mposX = 0;
                 _mposY = 0;
                 _state = GrblState.Idle;
-            }
-            LineReceived?.Invoke("ok");
-            return;
-        }
-
-        if (cmd.Equals("$X", StringComparison.OrdinalIgnoreCase))
-        {
-            lock (_stateLock)
-            {
-                if (_state == GrblState.Alarm) _state = GrblState.Idle;
             }
             LineReceived?.Invoke("ok");
             return;
@@ -273,12 +260,6 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
 
         lock (_stateLock)
         {
-            if (_state == GrblState.Alarm)
-            {
-                LineReceived?.Invoke("error:9");
-                return;
-            }
-
             if (G90Regex().IsMatch(cmd)) _isAbsolute = true;
             if (G91Regex().IsMatch(cmd)) _isAbsolute = false;
             if (M3Regex().IsMatch(cmd)) _laserMode = 3;
@@ -306,7 +287,7 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
 
                 int effectiveS = (!isRapid && _laserMode > 0) ? _modalS : 0;
                 double feed = isRapid ? 4000.0 : _modalFeed;
-                _motionQueue.Enqueue((targetX, targetY, feed, effectiveS, isRapid));
+                _motionQueue.Enqueue((targetX, targetY, feed, effectiveS));
                 if (!_holdRequested) _state = GrblState.Run;
             }
         }
@@ -329,7 +310,7 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
             double tx = useAbs ? (hasX ? rx + _wcoX : lastX) : lastX + (hasX ? rx : 0);
             double ty = useAbs ? (hasY ? ry + _wcoY : lastY) : lastY + (hasY ? ry : 0);
 
-            _motionQueue.Enqueue((tx, ty, feed, 0, false));
+            _motionQueue.Enqueue((tx, ty, feed, 0));
             _jogActive = true;
             if (!_holdRequested) _state = GrblState.Jog;
         }
@@ -339,7 +320,7 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
     {
         if (_motionQueue.Count > 0)
         {
-            (double X, double Y, double, int, bool) last = default;
+            (double X, double Y, double, int) last = default;
             foreach (var item in _motionQueue) last = item;
             return (last.X, last.Y);
         }
@@ -362,7 +343,7 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
 
             lock (_stateLock)
             {
-                if (_holdRequested || _state == GrblState.Alarm) continue;
+                if (_holdRequested) continue;
 
                 double dtSec = (tickMs / 1000.0) * _speedMultiplier;
 

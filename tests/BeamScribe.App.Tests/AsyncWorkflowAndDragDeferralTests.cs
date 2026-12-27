@@ -9,11 +9,13 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Input;
 using BeamScribe.App.Controls;
 using BeamScribe.App.Services;
 using BeamScribe.App.ViewModels;
 using BeamScribe.Core.Editing;
 using BeamScribe.Core.Geometry;
+using BeamScribe.Core.Grbl;
 using BeamScribe.Core.Import;
 using BeamScribe.Core.Models;
 using BeamScribe.Core.Storage;
@@ -862,6 +864,154 @@ public class AsyncWorkflowAndDragDeferralTests
                     Directory.Delete(tempDir, recursive: true);
             }
         });
+    }
+
+    [Fact]
+    public Task MachineControlViewModel_RunFrameAsync_EmergencyStopCancelsFramingStreamViaForwardedToken()
+    {
+        return RunOnStaThreadAsync(async () =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeFrameStreamCancelTest_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var doc = LaserDocument.CreateDefault();
+                doc.Shapes.Add(new RectangleShape
+                {
+                    LayerId = doc.Layers[0].Id,
+                    LocalWidth = 20,
+                    LocalHeight = 20,
+                    Transform = Matrix2D.CreateTranslation(10, 10)
+                });
+                var machine = new MachineProfile { HomeBeforeStart = false };
+                var store = new JsonStore(tempDir);
+                var settings = store.LoadSettings();
+                var dialogs = new RecordingDialogService();
+
+                var streamStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var streamCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                bool grblEmergencyStopStarted = false;
+                bool cancelledBeforeGrblEmergencyStop = false;
+
+                var transport = new BlockingFrameTransport(
+                    streamStarted,
+                    streamCancelled,
+                    onStreamCancelled: () =>
+                        Volatile.Write(ref cancelledBeforeGrblEmergencyStop, !Volatile.Read(ref grblEmergencyStopStarted)));
+                var grbl = new GrblController(transportFactory: _ => transport);
+                grbl.LogAdded += entry =>
+                {
+                    if (entry.Text.Contains("EMERGENCY STOP", StringComparison.Ordinal))
+                    {
+                        Volatile.Write(ref grblEmergencyStopStarted, true);
+                    }
+                };
+
+                using var vm = new MachineControlViewModel(
+                    () => doc,
+                    () => machine,
+                    settings,
+                    store,
+                    dialogs,
+                    generateToolpath: null,
+                    grbl: grbl);
+
+                await vm.ToggleConnectCommand.ExecuteAsync(null);
+                Assert.True(vm.IsConnected);
+
+                var frameTask = vm.RunFrameCommand.ExecuteAsync(null);
+                await streamStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                Assert.True(vm.IsJobRunning);
+                Assert.Equal("Framing...", vm.JobProgressText);
+
+                await vm.EmergencyStopCommand.ExecuteAsync(null);
+                await streamCancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                await frameTask;
+
+                Assert.True(Volatile.Read(ref cancelledBeforeGrblEmergencyStop));
+                Assert.False(vm.IsJobRunning);
+                Assert.Equal("E-STOP", vm.JobProgressText);
+                Assert.Equal(0, dialogs.ErrorCalls);
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+        });
+    }
+
+    private sealed class BlockingFrameTransport : IGrblTransport
+    {
+        private readonly TaskCompletionSource _streamStarted;
+        private readonly TaskCompletionSource _streamCancelled;
+        private readonly Action _onStreamCancelled;
+        private int _blockedFirstLine;
+
+        public BlockingFrameTransport(
+            TaskCompletionSource streamStarted,
+            TaskCompletionSource streamCancelled,
+            Action onStreamCancelled)
+        {
+            _streamStarted = streamStarted;
+            _streamCancelled = streamCancelled;
+            _onStreamCancelled = onStreamCancelled;
+        }
+
+        public bool IsConnected { get; private set; }
+        public string PortName { get; private set; } = string.Empty;
+
+        public event Action<string>? LineReceived
+        {
+            add { }
+            remove { }
+        }
+
+        public event Action<string>? ErrorOccurred
+        {
+            add { }
+            remove { }
+        }
+
+        public Task ConnectAsync(string port, int baudRate, CancellationToken ct = default)
+        {
+            ct.ThrowIfCancellationRequested();
+            IsConnected = true;
+            PortName = port;
+            return Task.CompletedTask;
+        }
+
+        public Task DisconnectAsync()
+        {
+            IsConnected = false;
+            PortName = string.Empty;
+            return Task.CompletedTask;
+        }
+
+        public async Task SendLineAsync(string line, CancellationToken ct = default)
+        {
+            if (Interlocked.Exchange(ref _blockedFirstLine, 1) != 0)
+            {
+                return;
+            }
+
+            _streamStarted.TrySetResult();
+            using var registration = ct.Register(() =>
+            {
+                _onStreamCancelled();
+                _streamCancelled.TrySetResult();
+            });
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+        }
+
+        public void SendRealtimeByte(byte value)
+        {
+        }
+
+        public void Dispose()
+        {
+            IsConnected = false;
+        }
     }
 
     [Fact]
@@ -1804,6 +1954,121 @@ public class AsyncWorkflowAndDragDeferralTests
                     Directory.Delete(tempDir, recursive: true);
             }
         });
+    }
+
+    [Fact]
+    public void MainViewModel_TogglingBusyFlags_RaisesCanExecuteChangedForAllGatedCommands()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeBusyNotifyTest_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var store = new JsonStore(tempDir);
+            var dialogs = new RecordingDialogService();
+            using var vm = new MainViewModel(dialogs, store, new StubUpdateService());
+
+            var rect = new RectangleShape
+            {
+                Name = "BusyGateRect",
+                LayerId = vm.Document.EnsureDefaultLayer().Id,
+                LocalWidth = 20,
+                LocalHeight = 10
+            };
+            vm.Document.Shapes.Add(rect);
+            vm.UndoRedo.PushCheckpoint("First", vm.Document);
+            vm.UndoRedo.PushCheckpoint("Second", vm.Document);
+            Assert.True(vm.UndoRedo.Undo(vm.Document));
+            vm.Selection.SelectSingle(vm.Document.Shapes[0].Id);
+
+            Assert.True(vm.UndoRedo.CanUndo);
+            Assert.True(vm.UndoRedo.CanRedo);
+
+            (string Name, ICommand Command, object? Parameter)[] gatedCommands =
+            [
+                (nameof(vm.NewProjectCommand), vm.NewProjectCommand, null),
+                (nameof(vm.OpenProjectCommand), vm.OpenProjectCommand, null),
+                (nameof(vm.SaveProjectCommand), vm.SaveProjectCommand, null),
+                (nameof(vm.SaveProjectAsCommand), vm.SaveProjectAsCommand, null),
+                (nameof(vm.ImportFileCommand), vm.ImportFileCommand, null),
+                (nameof(vm.UndoCommand), vm.UndoCommand, null),
+                (nameof(vm.RedoCommand), vm.RedoCommand, null),
+                (nameof(vm.DeleteSelectedCommand), vm.DeleteSelectedCommand, null),
+                (nameof(vm.PasteCommand), vm.PasteCommand, null),
+                (nameof(vm.DuplicateSelectedCommand), vm.DuplicateSelectedCommand, null),
+                (nameof(vm.GroupSelectedCommand), vm.GroupSelectedCommand, null),
+                (nameof(vm.UngroupSelectedCommand), vm.UngroupSelectedCommand, null),
+                (nameof(vm.GridArrayCommand), vm.GridArrayCommand, null),
+                (nameof(vm.OffsetSelectedCommand), vm.OffsetSelectedCommand, null),
+                (nameof(vm.AlignLeftCommand), vm.AlignLeftCommand, null),
+                (nameof(vm.AlignRightCommand), vm.AlignRightCommand, null),
+                (nameof(vm.AlignCenterXCommand), vm.AlignCenterXCommand, null),
+                (nameof(vm.AlignTopCommand), vm.AlignTopCommand, null),
+                (nameof(vm.AlignBottomCommand), vm.AlignBottomCommand, null),
+                (nameof(vm.AlignCenterYCommand), vm.AlignCenterYCommand, null),
+                (nameof(vm.CenterOnBedCommand), vm.CenterOnBedCommand, null),
+                (nameof(vm.FlipHorizontalCommand), vm.FlipHorizontalCommand, null),
+                (nameof(vm.FlipVerticalCommand), vm.FlipVerticalCommand, null),
+                (nameof(vm.NudgeCommand), vm.NudgeCommand, "L")
+            ];
+
+            var eventCounts = new Dictionary<string, int>(gatedCommands.Length);
+            var lastObservedCanExecute = new Dictionary<string, bool>(gatedCommands.Length);
+            foreach (var (name, command, parameter) in gatedCommands)
+            {
+                Assert.True(command.CanExecute(parameter), $"{name} should start enabled.");
+                eventCounts[name] = 0;
+                command.CanExecuteChanged += (_, _) =>
+                {
+                    eventCounts[name]++;
+                    lastObservedCanExecute[name] = command.CanExecute(parameter);
+                };
+            }
+
+            vm.IsFileOperationBusy = true;
+            foreach (var (name, command, parameter) in gatedCommands)
+            {
+                Assert.Equal(1, eventCounts[name]);
+                Assert.False(lastObservedCanExecute[name], $"{name} should observe CanExecute=false when IsFileOperationBusy becomes true.");
+                Assert.False(command.CanExecute(parameter), $"{name} should be disabled while IsFileOperationBusy is true.");
+            }
+
+            vm.IsFileOperationBusy = false;
+            foreach (var (name, command, parameter) in gatedCommands)
+            {
+                Assert.Equal(2, eventCounts[name]);
+                Assert.True(lastObservedCanExecute[name], $"{name} should observe CanExecute=true when IsFileOperationBusy becomes false.");
+                Assert.True(command.CanExecute(parameter), $"{name} should be enabled once IsFileOperationBusy is false.");
+            }
+
+            vm.IsEditOperationBusy = true;
+            foreach (var (name, command, parameter) in gatedCommands)
+            {
+                Assert.Equal(3, eventCounts[name]);
+                Assert.False(lastObservedCanExecute[name], $"{name} should observe CanExecute=false when IsEditOperationBusy becomes true.");
+                Assert.False(command.CanExecute(parameter), $"{name} should be disabled while IsEditOperationBusy is true.");
+            }
+
+            vm.IsEditOperationBusy = false;
+            foreach (var (name, command, parameter) in gatedCommands)
+            {
+                Assert.Equal(4, eventCounts[name]);
+                Assert.True(lastObservedCanExecute[name], $"{name} should observe CanExecute=true when IsEditOperationBusy becomes false.");
+                Assert.True(command.CanExecute(parameter), $"{name} should be enabled once IsEditOperationBusy is false.");
+            }
+
+            // Re-assigning the same value must not emit redundant CanExecuteChanged notifications
+            vm.IsFileOperationBusy = false;
+            vm.IsEditOperationBusy = false;
+            foreach (var (name, _, _) in gatedCommands)
+            {
+                Assert.Equal(4, eventCounts[name]);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
     }
 
     private sealed class SingleThreadSynchronizationContext : SynchronizationContext, IDisposable

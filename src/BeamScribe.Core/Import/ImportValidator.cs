@@ -18,20 +18,17 @@ public static class ImportValidator
         ImportOptions options,
         string fileFormat,
         string detectedUnits,
-        int autoJoinedCount = 0,
         int degenerateEntityCount = 0)
     {
         var summary = result.Summary;
         summary.FileFormat = fileFormat;
         summary.DetectedUnits = detectedUnits;
-        summary.AutoJoinedCount = autoJoinedCount;
 
         var shapeItems = CollectShapes(result.RootGroup);
         summary.ShapeCount = shapeItems.Count;
 
         var bounds = Rect2D.Empty;
         var allPolys = new List<(Guid LayerId, Polyline2D Poly)>();
-        int subPathCount = 0;
         int closedCount = 0;
         int openCount = 0;
         int totalVertices = 0;
@@ -43,7 +40,6 @@ public static class ImportValidator
             for (int i = 0; i < polylines.Count; i++)
             {
                 var poly = polylines[i];
-                subPathCount++;
                 totalVertices += poly.Points.Count;
                 if (poly.IsClosed) closedCount++;
                 else openCount++;
@@ -51,7 +47,6 @@ public static class ImportValidator
             }
         }
 
-        summary.SubPathCount = subPathCount;
         summary.ClosedPathCount = closedCount;
         summary.OpenPathCount = openCount;
         summary.TotalVertices = totalVertices;

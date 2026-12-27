@@ -15,7 +15,7 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace BeamScribe.App.ViewModels;
 
-public partial class MainViewModel : ObservableObject, IDisposable
+public sealed partial class MainViewModel : ObservableObject, IDisposable
 {
     private readonly JsonStore _store;
     private readonly IDialogService _dialogs;
@@ -80,58 +80,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [NotifyCanExecuteChangedFor(nameof(ExportGCodeCommand))]
     [NotifyCanExecuteChangedFor(nameof(PreviewToolpathCommand))]
     public partial bool IsGeneratingToolpath { get; set; }
-    [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(NewProjectCommand))]
-    [NotifyCanExecuteChangedFor(nameof(OpenProjectCommand))]
-    [NotifyCanExecuteChangedFor(nameof(SaveProjectCommand))]
-    [NotifyCanExecuteChangedFor(nameof(SaveProjectAsCommand))]
-    [NotifyCanExecuteChangedFor(nameof(ImportFileCommand))]
-    [NotifyCanExecuteChangedFor(nameof(UndoCommand))]
-    [NotifyCanExecuteChangedFor(nameof(RedoCommand))]
-    [NotifyCanExecuteChangedFor(nameof(DeleteSelectedCommand))]
-    [NotifyCanExecuteChangedFor(nameof(PasteCommand))]
-    [NotifyCanExecuteChangedFor(nameof(DuplicateSelectedCommand))]
-    [NotifyCanExecuteChangedFor(nameof(GroupSelectedCommand))]
-    [NotifyCanExecuteChangedFor(nameof(UngroupSelectedCommand))]
-    [NotifyCanExecuteChangedFor(nameof(GridArrayCommand))]
-    [NotifyCanExecuteChangedFor(nameof(OffsetSelectedCommand))]
-    [NotifyCanExecuteChangedFor(nameof(AlignLeftCommand))]
-    [NotifyCanExecuteChangedFor(nameof(AlignRightCommand))]
-    [NotifyCanExecuteChangedFor(nameof(AlignCenterXCommand))]
-    [NotifyCanExecuteChangedFor(nameof(AlignTopCommand))]
-    [NotifyCanExecuteChangedFor(nameof(AlignBottomCommand))]
-    [NotifyCanExecuteChangedFor(nameof(AlignCenterYCommand))]
-    [NotifyCanExecuteChangedFor(nameof(CenterOnBedCommand))]
-    [NotifyCanExecuteChangedFor(nameof(FlipHorizontalCommand))]
-    [NotifyCanExecuteChangedFor(nameof(FlipVerticalCommand))]
-    [NotifyCanExecuteChangedFor(nameof(NudgeCommand))]
-    public partial bool IsFileOperationBusy { get; set; }
-    [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(NewProjectCommand))]
-    [NotifyCanExecuteChangedFor(nameof(OpenProjectCommand))]
-    [NotifyCanExecuteChangedFor(nameof(SaveProjectCommand))]
-    [NotifyCanExecuteChangedFor(nameof(SaveProjectAsCommand))]
-    [NotifyCanExecuteChangedFor(nameof(ImportFileCommand))]
-    [NotifyCanExecuteChangedFor(nameof(UndoCommand))]
-    [NotifyCanExecuteChangedFor(nameof(RedoCommand))]
-    [NotifyCanExecuteChangedFor(nameof(DeleteSelectedCommand))]
-    [NotifyCanExecuteChangedFor(nameof(PasteCommand))]
-    [NotifyCanExecuteChangedFor(nameof(DuplicateSelectedCommand))]
-    [NotifyCanExecuteChangedFor(nameof(GroupSelectedCommand))]
-    [NotifyCanExecuteChangedFor(nameof(UngroupSelectedCommand))]
-    [NotifyCanExecuteChangedFor(nameof(GridArrayCommand))]
-    [NotifyCanExecuteChangedFor(nameof(OffsetSelectedCommand))]
-    [NotifyCanExecuteChangedFor(nameof(AlignLeftCommand))]
-    [NotifyCanExecuteChangedFor(nameof(AlignRightCommand))]
-    [NotifyCanExecuteChangedFor(nameof(AlignCenterXCommand))]
-    [NotifyCanExecuteChangedFor(nameof(AlignTopCommand))]
-    [NotifyCanExecuteChangedFor(nameof(AlignBottomCommand))]
-    [NotifyCanExecuteChangedFor(nameof(AlignCenterYCommand))]
-    [NotifyCanExecuteChangedFor(nameof(CenterOnBedCommand))]
-    [NotifyCanExecuteChangedFor(nameof(FlipHorizontalCommand))]
-    [NotifyCanExecuteChangedFor(nameof(FlipVerticalCommand))]
-    [NotifyCanExecuteChangedFor(nameof(NudgeCommand))]
-    public partial bool IsEditOperationBusy { get; set; }
+    [ObservableProperty] public partial bool IsFileOperationBusy { get; set; }
+    [ObservableProperty] public partial bool IsEditOperationBusy { get; set; }
 
     public string? CurrentProjectPath { get; private set; }
     public Array OriginModes => Enum.GetValues<OriginMode>();
@@ -340,6 +290,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     partial void OnIsDirtyChanged(bool value) => UpdateWindowTitle();
 
+    partial void OnIsFileOperationBusyChanged(bool value) => NotifyDocumentCommandsCanExecuteChanged();
+
+    partial void OnIsEditOperationBusyChanged(bool value) => NotifyDocumentCommandsCanExecuteChanged();
+
     public void MarkDocumentDirty() => MarkDirty();
 
     private void MarkDirty()
@@ -526,25 +480,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            _suppressDirtyTracking = true;
-            try
-            {
-                Document = LaserDocument.CreateDefault();
-                Document.OriginMode = ActiveMachine.DefaultOriginMode;
-                OriginMode = Document.OriginMode;
-                JobAnchor = Document.JobAnchor;
-                CurrentProjectPath = null;
-                UndoRedo.Clear();
-                Selection.Clear();
-                MarkClean();
-                Layers.SyncFromDocument();
-                RefreshCanvas();
-                _canvas?.ZoomToFit();
-            }
-            finally
-            {
-                _suppressDirtyTracking = false;
-            }
+            var document = LaserDocument.CreateDefault();
+            document.OriginMode = ActiveMachine.DefaultOriginMode;
+            ActivateDocument(document, projectPath: null);
         }
         finally
         {
@@ -577,24 +515,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             string json = await _readAllTextAsync(path);
             LaserDocument loadedDocument = await Task.Run(() => _deserializeProject(json));
 
-            _suppressDirtyTracking = true;
-            try
-            {
-                Document = loadedDocument;
-                OriginMode = Document.OriginMode;
-                JobAnchor = Document.JobAnchor;
-                CurrentProjectPath = path;
-                UndoRedo.Clear();
-                Selection.Clear();
-                MarkClean();
-                Layers.SyncFromDocument();
-                RefreshCanvas();
-                _canvas?.ZoomToFit();
-            }
-            finally
-            {
-                _suppressDirtyTracking = false;
-            }
+            ActivateDocument(loadedDocument, path);
         }
         catch (Exception ex)
         {
@@ -603,6 +524,28 @@ public partial class MainViewModel : ObservableObject, IDisposable
         finally
         {
             IsFileOperationBusy = false;
+        }
+    }
+
+    private void ActivateDocument(LaserDocument document, string? projectPath)
+    {
+        _suppressDirtyTracking = true;
+        try
+        {
+            Document = document;
+            OriginMode = Document.OriginMode;
+            JobAnchor = Document.JobAnchor;
+            CurrentProjectPath = projectPath;
+            UndoRedo.Clear();
+            Selection.Clear();
+            MarkClean();
+            Layers.SyncFromDocument();
+            RefreshCanvas();
+            _canvas?.ZoomToFit();
+        }
+        finally
+        {
+            _suppressDirtyTracking = false;
         }
     }
 
@@ -1333,6 +1276,34 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 CheckForUpdatesCommand.Execute(null);
             }
         });
+    }
+
+    private void NotifyDocumentCommandsCanExecuteChanged()
+    {
+        NewProjectCommand.NotifyCanExecuteChanged();
+        OpenProjectCommand.NotifyCanExecuteChanged();
+        SaveProjectCommand.NotifyCanExecuteChanged();
+        SaveProjectAsCommand.NotifyCanExecuteChanged();
+        ImportFileCommand.NotifyCanExecuteChanged();
+        UndoCommand.NotifyCanExecuteChanged();
+        RedoCommand.NotifyCanExecuteChanged();
+        DeleteSelectedCommand.NotifyCanExecuteChanged();
+        PasteCommand.NotifyCanExecuteChanged();
+        DuplicateSelectedCommand.NotifyCanExecuteChanged();
+        GroupSelectedCommand.NotifyCanExecuteChanged();
+        UngroupSelectedCommand.NotifyCanExecuteChanged();
+        GridArrayCommand.NotifyCanExecuteChanged();
+        OffsetSelectedCommand.NotifyCanExecuteChanged();
+        AlignLeftCommand.NotifyCanExecuteChanged();
+        AlignRightCommand.NotifyCanExecuteChanged();
+        AlignCenterXCommand.NotifyCanExecuteChanged();
+        AlignTopCommand.NotifyCanExecuteChanged();
+        AlignBottomCommand.NotifyCanExecuteChanged();
+        AlignCenterYCommand.NotifyCanExecuteChanged();
+        CenterOnBedCommand.NotifyCanExecuteChanged();
+        FlipHorizontalCommand.NotifyCanExecuteChanged();
+        FlipVerticalCommand.NotifyCanExecuteChanged();
+        NudgeCommand.NotifyCanExecuteChanged();
     }
 
     private void RefreshCanExecute()

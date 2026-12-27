@@ -31,11 +31,9 @@ public sealed class ImportSummary
     public string FileFormat { get; set; } = string.Empty;
     public string DetectedUnits { get; set; } = string.Empty;
     public int ShapeCount { get; set; }
-    public int SubPathCount { get; set; }
     public int ClosedPathCount { get; set; }
     public int OpenPathCount { get; set; }
     public int TotalVertices { get; set; }
-    public int AutoJoinedCount { get; set; }
     public double BoundsWidthMm { get; set; }
     public double BoundsHeightMm { get; set; }
 }
@@ -57,21 +55,15 @@ public sealed class ImportResult
 {
     public GroupShape RootGroup { get; set; } = new();
     public List<LaserLayer> CreatedLayers { get; set; } = new();
-    public List<string> Warnings { get; set; } = new();
     public List<ImportIssue> Issues { get; set; } = new();
     public ImportSummary Summary { get; set; } = new();
 
     public bool HasGeometry => RootGroup.Children.Count > 0;
     public bool HasErrors => Issues.Any(i => i.Severity == ImportIssueSeverity.Error);
-    public bool HasWarnings => Issues.Any(i => i.Severity == ImportIssueSeverity.Warning);
     public bool HasIssues => Issues.Count > 0;
 
     public void AddIssue(ImportIssue issue)
     {
         Issues.Add(issue);
-        if (issue.Severity != ImportIssueSeverity.Info)
-        {
-            Warnings.Add($"[{issue.Severity}] {issue.Title}: {issue.Details}");
-        }
     }
 }

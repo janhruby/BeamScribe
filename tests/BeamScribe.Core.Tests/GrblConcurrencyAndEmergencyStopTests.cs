@@ -330,6 +330,77 @@ public class GrblConcurrencyAndEmergencyStopTests
     }
 
     [Fact]
+    public async Task SerialGrblTransport_SendEmergencyStopAsync_WhenCallerCancelsMidFlight_ThrowsOperationCanceledExceptionWithCallerToken()
+    {
+        using var stream = new ControlledAsyncWriteStream(stallNextWrite: true, ignoreCancellationToken: true);
+        int discardCalls = 0;
+        var errors = new ConcurrentQueue<string>();
+        using var transport = new SerialGrblTransport(
+            streamProvider: () => stream,
+            discardOutBuffer: () =>
+            {
+                Interlocked.Increment(ref discardCalls);
+                stream.AbortActiveWrite();
+            });
+        transport.ErrorOccurred += errors.Enqueue;
+        using var cts = new CancellationTokenSource();
+
+        Task estopTask = transport.SendEmergencyStopAsync(cts.Token);
+        await stream.WaitForWriteStartAsync(TimeSpan.FromSeconds(3));
+
+        cts.Cancel();
+
+        OperationCanceledException ex = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => estopTask);
+        Assert.Equal(cts.Token, ex.CancellationToken);
+        Assert.True(Volatile.Read(ref discardCalls) >= 1, "Expected DiscardOutBuffer to abort active emergency-stop write.");
+        Assert.Empty(errors);
+
+        // Confirm writer state was released and subsequent writes succeed.
+        stream.StallNextWrite = false;
+        await transport.SendLineAsync("G0 X0");
+        Assert.Equal("G0 X0\n", Encoding.ASCII.GetString(stream.WrittenBytes));
+    }
+
+    [Fact]
+    public async Task SerialGrblTransport_SendEmergencyStopAsync_WhenCallerCancelsWhileQueued_CancelsWithoutPreemptingActiveEmergencyStop()
+    {
+        using var stream = new ControlledAsyncWriteStream(stallNextWrite: true, ignoreCancellationToken: true);
+        int discardCalls = 0;
+        var errors = new ConcurrentQueue<string>();
+        using var transport = new SerialGrblTransport(
+            streamProvider: () => stream,
+            discardOutBuffer: () =>
+            {
+                Interlocked.Increment(ref discardCalls);
+                stream.AbortActiveWrite();
+            });
+        transport.ErrorOccurred += errors.Enqueue;
+
+        Task firstEstopTask = transport.SendEmergencyStopAsync();
+        await stream.WaitForWriteStartAsync(TimeSpan.FromSeconds(3));
+
+        using var queuedCts = new CancellationTokenSource();
+        Task queuedEstopTask = transport.SendEmergencyStopAsync(queuedCts.Token);
+
+        // CancelPendingWrites(disposing: false) from the second emergency stop must not abort the active one.
+        Assert.Equal(0, Volatile.Read(ref discardCalls));
+        Assert.False(firstEstopTask.IsCompleted);
+
+        queuedCts.Cancel();
+
+        OperationCanceledException ex = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => queuedEstopTask);
+        Assert.Equal(queuedCts.Token, ex.CancellationToken);
+        Assert.Equal(0, Volatile.Read(ref discardCalls));
+        Assert.False(firstEstopTask.IsCompleted);
+
+        stream.CompleteActiveWrite();
+        await firstEstopTask;
+
+        Assert.Equal([(byte)0x18], stream.WrittenBytes);
+        Assert.Empty(errors);
+    }
+
+    [Fact]
     public async Task SerialGrblTransport_SendLineAsync_WhenStreamThrowsIOExceptionWithoutCancellation_PropagatesIOException()
     {
         using var stream = new ControlledAsyncWriteStream(stallNextWrite: false)

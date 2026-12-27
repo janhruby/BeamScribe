@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Controls;
-using BeamScribe.App.Services;
 using BeamScribe.App.ViewModels;
 
 namespace BeamScribe.App.Views;
@@ -37,7 +36,7 @@ public partial class GridArrayDialog : Window
     {
         if (!ViewModel.TrySubmit())
         {
-            LiveRegionHelper.Announce(ErrorSummaryText);
+            ErrorSummaryBanner.Announce();
             FocusFirstInvalidControl();
             return;
         }
