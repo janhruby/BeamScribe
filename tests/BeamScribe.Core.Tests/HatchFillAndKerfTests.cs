@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using BeamScribe.Core.Geometry;
 using BeamScribe.Core.Models;
 using BeamScribe.Core.Toolpath;
@@ -375,6 +376,47 @@ public class HatchFillAndKerfTests
         var moves = AssertMatchesClipperReference(new[] { square }, layer);
         Assert.DoesNotContain(moves, m => m.IsOverscan);
         Assert.Contains(moves, m => !m.IsTravel && !m.IsOverscan);
+    }
+
+    [Fact]
+    public void HatchFill_CancellationBeforePolylineValidation_ThrowsOperationCanceledException()
+    {
+        using var cts = new CancellationTokenSource();
+
+        // Cancel during polyline enumeration so PrepareHatchPlan passes its initial
+        // cancellation check and must propagate the token into ValidatePolylines.
+        // Yield a non-finite point so omitting the token would throw ToolpathLimitExceededException.
+        IEnumerable<Polyline2D> PolylinesCancellingBeforeValidation()
+        {
+            cts.Cancel();
+            yield return new Polyline2D(new[]
+            {
+                new Point2D(double.NaN, 0),
+                new Point2D(10, 0),
+                new Point2D(10, 10),
+                new Point2D(0, 10)
+            }, isClosed: true);
+        }
+
+        var layer = new LaserLayer
+        {
+            Mode = LaserOperationMode.Fill,
+            SpeedMmPerMin = 2000,
+            PowerPercent = 50,
+            HatchIntervalMm = 1.0,
+            HatchAngleDeg = 0,
+            OverscanMm = 0.0
+        };
+        var machine = new MachineProfile { MaxSValue = 1000, TravelSpeedEstimateMmPerMin = 6000 };
+        var head = Point2D.Zero;
+
+        Assert.Throws<OperationCanceledException>(() =>
+            HatchFillGenerator.GenerateHatchMoves(
+                PolylinesCancellingBeforeValidation(),
+                layer,
+                machine,
+                ref head,
+                cancellationToken: cts.Token));
     }
 
     private static Polyline2D CreateRect(double x, double y, double width, double height)
