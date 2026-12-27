@@ -853,14 +853,19 @@ public sealed class GroupShape : ShapeItem
         public Matrix2D[] ChildWorldTransforms = Array.Empty<Matrix2D>();
         public Rect2D[] ChildBounds = Array.Empty<Rect2D>();
         public Dictionary<(int X, int Y), int[]> SpatialBuckets = new();
+        public int[] LargeChildIndices = Array.Empty<int>();
         public double SpatialOriginX;
         public double SpatialOriginY;
         public double SpatialCellWidth;
         public double SpatialCellHeight;
         public int SpatialRadiusX;
         public int SpatialRadiusY;
+        public bool SpatialGridEnabled;
         public bool Valid;
     }
+
+    private const double MaxSpatialChildSizeMultiplier = 4.0;
+    private const int MaxSpatialScanCells = 256;
 
     private List<ShapeItem> _children = new();
     private long _cachedGeometryStamp;
@@ -972,8 +977,6 @@ public sealed class GroupShape : ShapeItem
         var bounds = Rect2D.Empty;
         double widthSum = 0;
         double heightSum = 0;
-        double maxWidth = 0;
-        double maxHeight = 0;
         int vi = 0;
         for (int i = 0; i < totalCount; i++)
         {
@@ -989,46 +992,105 @@ public sealed class GroupShape : ShapeItem
             {
                 widthSum += cb.Width;
                 heightSum += cb.Height;
-                maxWidth = Math.Max(maxWidth, cb.Width);
-                maxHeight = Math.Max(maxHeight, cb.Height);
             }
             vi++;
         }
 
-        if (visibleCount > 0)
-        {
-            entry.SpatialOriginX = bounds.X;
-            entry.SpatialOriginY = bounds.Y;
-            entry.SpatialCellWidth = Math.Max(1.0, widthSum / visibleCount);
-            entry.SpatialCellHeight = Math.Max(1.0, heightSum / visibleCount);
-            entry.SpatialRadiusX = (int)Math.Ceiling(maxWidth / (2.0 * entry.SpatialCellWidth)) + 1;
-            entry.SpatialRadiusY = (int)Math.Ceiling(maxHeight / (2.0 * entry.SpatialCellHeight)) + 1;
+        entry.SpatialBuckets.Clear();
+        entry.LargeChildIndices = Array.Empty<int>();
+        entry.SpatialRadiusX = 0;
+        entry.SpatialRadiusY = 0;
+        entry.SpatialGridEnabled = false;
 
-            var bucketLists = new Dictionary<(int X, int Y), List<int>>();
-            for (int i = 0; i < childBounds.Length; i++)
+        if (visibleCount > 0 &&
+            double.IsFinite(bounds.X) && double.IsFinite(bounds.Y) &&
+            double.IsFinite(bounds.Width) && double.IsFinite(bounds.Height) &&
+            double.IsFinite(widthSum) && double.IsFinite(heightSum))
+        {
+            double cellWidth = Math.Max(1.0, widthSum / visibleCount);
+            double cellHeight = Math.Max(1.0, heightSum / visibleCount);
+            if (double.IsFinite(cellWidth) && cellWidth > 0.0 &&
+                double.IsFinite(cellHeight) && cellHeight > 0.0)
             {
-                var cb = childBounds[i];
-                if (cb.IsEmpty) continue;
-                int cx = (int)Math.Floor(((cb.X + cb.Width * 0.5) - entry.SpatialOriginX) / entry.SpatialCellWidth);
-                int cy = (int)Math.Floor(((cb.Y + cb.Height * 0.5) - entry.SpatialOriginY) / entry.SpatialCellHeight);
-                var key = (cx, cy);
-                if (!bucketLists.TryGetValue(key, out var bucket))
+                double maxGridChildWidth = cellWidth * MaxSpatialChildSizeMultiplier;
+                double maxGridChildHeight = cellHeight * MaxSpatialChildSizeMultiplier;
+                double maxBucketWidth = 0.0;
+                double maxBucketHeight = 0.0;
+
+                var bucketLists = new Dictionary<(int X, int Y), List<int>>();
+                List<int>? largeChildren = null;
+                bool canUseGrid = true;
+
+                for (int i = 0; i < childBounds.Length; i++)
                 {
-                    bucket = new List<int>();
-                    bucketLists[key] = bucket;
-                }
-                bucket.Add(i);
-            }
+                    var cb = childBounds[i];
+                    if (cb.IsEmpty) continue;
 
-            entry.SpatialBuckets.Clear();
-            foreach (var bucket in bucketLists)
-            {
-                entry.SpatialBuckets[bucket.Key] = bucket.Value.ToArray();
+                    if (!double.IsFinite(cb.X) || !double.IsFinite(cb.Y) ||
+                        !double.IsFinite(cb.Width) || !double.IsFinite(cb.Height))
+                    {
+                        canUseGrid = false;
+                        break;
+                    }
+
+                    if (cb.Width > maxGridChildWidth || cb.Height > maxGridChildHeight)
+                    {
+                        largeChildren ??= new List<int>();
+                        largeChildren.Add(i);
+                        continue;
+                    }
+
+                    double rawCx = Math.Floor(((cb.X + cb.Width * 0.5) - bounds.X) / cellWidth);
+                    double rawCy = Math.Floor(((cb.Y + cb.Height * 0.5) - bounds.Y) / cellHeight);
+                    if (!TryToInt32(rawCx, out int cx) || !TryToInt32(rawCy, out int cy))
+                    {
+                        largeChildren ??= new List<int>();
+                        largeChildren.Add(i);
+                        continue;
+                    }
+
+                    var key = (cx, cy);
+                    if (!bucketLists.TryGetValue(key, out var bucket))
+                    {
+                        bucket = new List<int>();
+                        bucketLists[key] = bucket;
+                    }
+                    bucket.Add(i);
+
+                    if (cb.Width > maxBucketWidth) maxBucketWidth = cb.Width;
+                    if (cb.Height > maxBucketHeight) maxBucketHeight = cb.Height;
+                }
+
+                if (canUseGrid && bucketLists.Count > 0)
+                {
+                    double rawRadiusX = Math.Ceiling(maxBucketWidth / (2.0 * cellWidth)) + 1.0;
+                    double rawRadiusY = Math.Ceiling(maxBucketHeight / (2.0 * cellHeight)) + 1.0;
+                    if (TryToInt32(rawRadiusX, out int radiusX) &&
+                        TryToInt32(rawRadiusY, out int radiusY) &&
+                        radiusX >= 0 && radiusY >= 0)
+                    {
+                        long baseWindowX = 2L * radiusX + 1L;
+                        long baseWindowY = 2L * radiusY + 1L;
+                        int maxBaseBudget = Math.Min(visibleCount, MaxSpatialScanCells);
+                        if (baseWindowX <= maxBaseBudget && baseWindowY <= maxBaseBudget &&
+                            baseWindowX * baseWindowY <= maxBaseBudget)
+                        {
+                            entry.SpatialOriginX = bounds.X;
+                            entry.SpatialOriginY = bounds.Y;
+                            entry.SpatialCellWidth = cellWidth;
+                            entry.SpatialCellHeight = cellHeight;
+                            entry.SpatialRadiusX = radiusX;
+                            entry.SpatialRadiusY = radiusY;
+                            entry.LargeChildIndices = largeChildren != null ? largeChildren.ToArray() : Array.Empty<int>();
+                            foreach (var bucket in bucketLists)
+                            {
+                                entry.SpatialBuckets[bucket.Key] = bucket.Value.ToArray();
+                            }
+                            entry.SpatialGridEnabled = true;
+                        }
+                    }
+                }
             }
-        }
-        else
-        {
-            entry.SpatialBuckets.Clear();
         }
 
         entry.WorldTransform = worldTransform;
@@ -1093,36 +1155,122 @@ public sealed class GroupShape : ShapeItem
         var visibleChildren = entry.VisibleChildren;
         var childTransforms = entry.ChildWorldTransforms;
 
-        int queryCx = (int)Math.Floor((px - entry.SpatialOriginX) / entry.SpatialCellWidth);
-        int queryCy = (int)Math.Floor((py - entry.SpatialOriginY) / entry.SpatialCellHeight);
-        int toleranceRadiusX = entry.SpatialRadiusX + (int)Math.Ceiling(toleranceMm / entry.SpatialCellWidth);
-        int toleranceRadiusY = entry.SpatialRadiusY + (int)Math.Ceiling(toleranceMm / entry.SpatialCellHeight);
-
-        for (int cy = queryCy - toleranceRadiusY; cy <= queryCy + toleranceRadiusY; cy++)
+        if (entry.SpatialGridEnabled &&
+            TryComputeSpatialWindow(px, entry.SpatialOriginX, entry.SpatialCellWidth, entry.SpatialRadiusX, toleranceMm, out int minCx, out int maxCx, out long spanX) &&
+            TryComputeSpatialWindow(py, entry.SpatialOriginY, entry.SpatialCellHeight, entry.SpatialRadiusY, toleranceMm, out int minCy, out int maxCy, out long spanY))
         {
-            for (int cx = queryCx - toleranceRadiusX; cx <= queryCx + toleranceRadiusX; cx++)
+            int scanBudget = Math.Min(visibleChildren.Length, MaxSpatialScanCells);
+            if (spanX <= scanBudget && spanY <= scanBudget && spanX * spanY <= scanBudget)
             {
-                if (!entry.SpatialBuckets.TryGetValue((cx, cy), out var candidates)) continue;
-                for (int ci = 0; ci < candidates.Length; ci++)
+                var largeChildren = entry.LargeChildIndices;
+                for (int li = 0; li < largeChildren.Length; li++)
                 {
-                    int i = candidates[ci];
-                    var cb = childBounds[i];
-                    if (cb.IsEmpty ||
-                        px < cb.X - toleranceMm || px > cb.X + cb.Width + toleranceMm ||
-                        py < cb.Y - toleranceMm || py > cb.Y + cb.Height + toleranceMm)
-                    {
-                        continue;
-                    }
-
-                    if (visibleChildren[i].HitTestWithTransform(worldPoint, toleranceMm, childTransforms[i]))
+                    if (HitTestChildAt(largeChildren[li], worldPoint, px, py, toleranceMm, childBounds, visibleChildren, childTransforms))
                     {
                         return true;
                     }
                 }
+
+                for (long cy = minCy; cy <= maxCy; cy++)
+                {
+                    for (long cx = minCx; cx <= maxCx; cx++)
+                    {
+                        if (!entry.SpatialBuckets.TryGetValue(((int)cx, (int)cy), out var candidates)) continue;
+                        for (int ci = 0; ci < candidates.Length; ci++)
+                        {
+                            if (HitTestChildAt(candidates[ci], worldPoint, px, py, toleranceMm, childBounds, visibleChildren, childTransforms))
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                }
+
+                return false;
+            }
+        }
+
+        for (int i = 0; i < visibleChildren.Length; i++)
+        {
+            if (HitTestChildAt(i, worldPoint, px, py, toleranceMm, childBounds, visibleChildren, childTransforms))
+            {
+                return true;
             }
         }
 
         return false;
+    }
+
+    private static bool TryToInt32(double value, out int result)
+    {
+        if (double.IsFinite(value) && value >= int.MinValue && value <= int.MaxValue)
+        {
+            result = (int)value;
+            return true;
+        }
+
+        result = 0;
+        return false;
+    }
+
+    private static bool TryComputeSpatialWindow(
+        double worldCoord,
+        double origin,
+        double cellSize,
+        int baseRadius,
+        double toleranceMm,
+        out int minCell,
+        out int maxCell,
+        out long cellSpan)
+    {
+        minCell = 0;
+        maxCell = 0;
+        cellSpan = 0;
+
+        if (!double.IsFinite(worldCoord) || !double.IsFinite(origin) || !double.IsFinite(cellSize) || cellSize <= 0.0 ||
+            !double.IsFinite(toleranceMm) || toleranceMm < 0.0)
+        {
+            return false;
+        }
+
+        double rawQueryCell = Math.Floor((worldCoord - origin) / cellSize);
+        double rawTolCells = Math.Ceiling(toleranceMm / cellSize);
+        if (!double.IsFinite(rawQueryCell) || !double.IsFinite(rawTolCells))
+        {
+            return false;
+        }
+
+        double rawRadius = baseRadius + rawTolCells;
+        double rawMin = rawQueryCell - rawRadius;
+        double rawMax = rawQueryCell + rawRadius;
+        if (!TryToInt32(rawMin, out minCell) || !TryToInt32(rawMax, out maxCell))
+        {
+            return false;
+        }
+
+        cellSpan = (long)maxCell - minCell + 1L;
+        return cellSpan > 0;
+    }
+
+    private static bool HitTestChildAt(
+        int index,
+        Point2D worldPoint,
+        double px,
+        double py,
+        double toleranceMm,
+        Rect2D[] childBounds,
+        ShapeItem[] visibleChildren,
+        Matrix2D[] childTransforms)
+    {
+        var cb = childBounds[index];
+        if (cb.IsEmpty ||
+            px < cb.X - toleranceMm || px > cb.X + cb.Width + toleranceMm ||
+            py < cb.Y - toleranceMm || py > cb.Y + cb.Height + toleranceMm)
+        {
+            return false;
+        }
+
+        return visibleChildren[index].HitTestWithTransform(worldPoint, toleranceMm, childTransforms[index]);
     }
 
     public override IEnumerable<ShapeItem> EnumerateLeafShapes()
