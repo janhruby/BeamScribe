@@ -13,7 +13,7 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace BeamScribe.App.ViewModels;
 
-public partial class MachineControlViewModel : ObservableObject, IDisposable
+public sealed partial class MachineControlViewModel : ObservableObject, IDisposable
 {
     private const int MaxConsoleLines = 500;
 
