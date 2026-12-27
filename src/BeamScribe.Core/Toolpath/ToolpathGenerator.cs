@@ -74,7 +74,15 @@ public sealed class ToolpathGenerator
                 }
                 if (closed.Count == 0) continue;
 
-                var hatchPlan = HatchFillGenerator.PrepareHatchPlan(closed, layer, profile, _limits, cancellationToken);
+                var hatchPlan = HatchFillGenerator.PrepareHatchPlan(
+                    closed,
+                    layer,
+                    profile,
+                    _limits,
+                    existingMoveCount: job.Moves.Count,
+                    moveBudget: _limits.MaxTotalMovesPerJob,
+                    passes: passes,
+                    cancellationToken: cancellationToken);
                 if (hatchPlan.IsEmpty) continue;
 
                 for (int pass = 0; pass < passes; pass++)
