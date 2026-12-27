@@ -177,6 +177,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO_URL: https://github.com/${{ github.repository }}
           TAG: ${{ needs.build-and-pack.outputs.tag }}
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET_COMMITISH: ${{ github.sha }}
         run: |
           $uploadArgs = @(
             "vpk", "upload", "github",
@@ -186,6 +188,12 @@ jobs:
             "--tag", $env:TAG,
             "--releaseName", "BeamScribe $env:TAG"
           )
+          if ($env:EVENT_NAME -eq "workflow_dispatch") {
+            if ([string]::IsNullOrWhiteSpace($env:TARGET_COMMITISH)) {
+              throw "TARGET_COMMITISH environment variable is not set."
+            }
+            $uploadArgs += @("--targetCommitish", $env:TARGET_COMMITISH)
+          }
           & dotnet @uploadArgs
           if ($LASTEXITCODE -ne 0) {
             throw "vpk upload github failed with exit code $LASTEXITCODE."
