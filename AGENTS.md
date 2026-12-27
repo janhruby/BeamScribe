@@ -78,7 +78,7 @@ dotnet test BeamScribe.slnx -c Release --no-build
 
 ## 5. Branch Governance & Required Status Checks
 
-Merges into `main` are governed by GitHub repository ruleset **`Main`** (`id 30359000`, targeting `~DEFAULT_BRANCH`, `enforcement: "active"`). Before opening or updating a pull request, run the matching local format, build, and test commands in Sections 2 and 3.
+Merges into `main` are governed by GitHub repository ruleset **`Main`** (`id 30589878`, targeting `~DEFAULT_BRANCH`, `enforcement: "active"`). Before opening or updating a pull request, run the matching local format, build, and test commands in Sections 2 and 3.
 
 ### Required Status Checks
 
@@ -92,16 +92,16 @@ Both checks are bound to GitHub Actions (`integration_id: 15368`) with non-stric
 ### Workflow & Governance Guardrails
 
 - Do **not** add `paths` or `paths-ignore` filters to `.github/workflows/ci.yml` or `.github/workflows/format.yml`; skipped workflows leave required checks stuck in a pending state.
-- Do **not** rename the `Build and Test` or `Verify dotnet format` job display names without updating ruleset `Main` (`id 30359000`) and [`.github/rulesets/main.json`](.github/rulesets/main.json) in the same change.
+- Do **not** rename the `Build and Test` or `Verify dotnet format` job display names without updating ruleset `Main` (`id 30589878`) and [`.github/rulesets/main.json`](.github/rulesets/main.json) in the same change.
 - Keep both required checks bound to `integration_id: 15368` (GitHub Actions) so untrusted third-party apps cannot spoof a passing status check.
-- Do **not** enable legacy branch protection on `main` alongside ruleset `Main` (`id 30359000`).
+- Do **not** enable legacy branch protection on `main` alongside ruleset `Main` (`id 30589878`).
 - Do **not** add `.github/workflows/ruleset-drift.yml` (`Check Ruleset Drift`) as a required status check in `.github/rulesets/main.json`, because an intentional PR that updates `.github/rulesets/main.json` will report drift until a repository administrator applies the change.
 
 ### Ruleset Drift Detection (`.github/workflows/ruleset-drift.yml`)
 
 A read-only GitHub Actions workflow ([`.github/workflows/ruleset-drift.yml`](.github/workflows/ruleset-drift.yml)) runs on `pull_request` to `main`, a daily `schedule`, and `workflow_dispatch` using only `GITHUB_TOKEN` with `permissions: contents: read` (no admin secrets or PATs). It invokes [`scripts/check-ruleset-drift.sh`](scripts/check-ruleset-drift.sh) to:
 
-1. Query `GET /repos/janhruby/BeamScribe/rules/branches/main`, filter effective rules to `ruleset_id == 30359000`, normalize rule objects, and compare them against `.rules` in [`.github/rulesets/main.json`](.github/rulesets/main.json).
+1. Query `GET /repos/janhruby/BeamScribe/rules/branches/main`, filter effective rules to `ruleset_id == 30589878`, normalize rule objects, and compare them against `.rules` in [`.github/rulesets/main.json`](.github/rulesets/main.json).
 2. Verify that [`.github/workflows/ci.yml`](.github/workflows/ci.yml) and [`.github/workflows/format.yml`](.github/workflows/format.yml) define the exact job display names listed in `.github/rulesets/main.json` (`Build and Test` and `Verify dotnet format`) on `pull_request` with no `paths` or `paths-ignore` filters.
 3. Fail on any mismatch, write a unified diff and any workflow guardrail violations to the GitHub Actions job summary, and print the admin `gh api --method PUT` apply command below.
 
@@ -119,7 +119,7 @@ To test the comparison logic offline against a saved branch rules JSON response:
 
 ### Ruleset Payload (`.github/rulesets/main.json`)
 
-The canonical payload for ruleset `Main` (`id 30359000`) is stored in [`.github/rulesets/main.json`](.github/rulesets/main.json) (`bypass_actors` is intentionally omitted so existing admin-configured bypass actors are preserved on update):
+The canonical payload for ruleset `Main` (`id 30589878`) is stored in [`.github/rulesets/main.json`](.github/rulesets/main.json) (`bypass_actors` is intentionally omitted so existing admin-configured bypass actors are preserved on update):
 
 ```json
 {
@@ -181,24 +181,24 @@ The canonical payload for ruleset `Main` (`id 30359000`) is stored in [`.github/
 
 ### Applying & Verifying via `gh api`
 
-A repository administrator can apply or reapply ruleset `Main` (`id 30359000`) directly from the checked-in payload:
+A repository administrator can apply or reapply ruleset `Main` (`id 30589878`) directly from the checked-in payload:
 
 ```sh
 gh api --method PUT \
   -H "Accept: application/vnd.github+json" \
   -H "X-GitHub-Api-Version: 2022-11-28" \
-  repos/janhruby/BeamScribe/rulesets/30359000 \
+  repos/janhruby/BeamScribe/rulesets/30589878 \
   --input .github/rulesets/main.json
 ```
 
-Verify that ruleset `Main` (`id 30359000`) and the effective rules on `main` enforce both required status checks:
+Verify that ruleset `Main` (`id 30589878`) and the effective rules on `main` enforce both required status checks:
 
 ```sh
-# Inspect ruleset Main (id 30359000)
+# Inspect ruleset Main (id 30589878)
 gh api \
   -H "Accept: application/vnd.github+json" \
   -H "X-GitHub-Api-Version: 2022-11-28" \
-  repos/janhruby/BeamScribe/rulesets/30359000 \
+  repos/janhruby/BeamScribe/rulesets/30589878 \
   --jq '.rules[] | select(.type == "required_status_checks")'
 
 # Confirm effective rules active on main
