@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using BeamScribe.Core.Editing;
 using BeamScribe.Core.Geometry;
@@ -508,5 +509,111 @@ public class HoverHitTestingAndSelectionQueryTests
         }
 
         return doc;
+    }
+
+    [Fact]
+    public void HitTestShape_MixedOversizedAndTinyChildrenGroup_CompletesQuicklyAndHitsAccurately()
+    {
+        var template = LaserDocument.CreateDefault();
+        var layerId = template.Layers[0].Id;
+
+        var group = new GroupShape { Name = "DosGroup", LayerId = layerId };
+        group.Children.Add(new RectangleShape
+        {
+            LayerId = layerId,
+            LocalWidth = 10_000.0,
+            LocalHeight = 10_000.0
+        });
+        group.Children.Add(new RectangleShape
+        {
+            LayerId = layerId,
+            LocalWidth = 0.1,
+            LocalHeight = 0.1,
+            Transform = Matrix2D.CreateTranslation(10_050.0, 50.0)
+        });
+        for (int i = 0; i < 9_999; i++)
+        {
+            group.Children.Add(new RectangleShape
+            {
+                LayerId = layerId,
+                LocalWidth = 0.1,
+                LocalHeight = 0.1
+            });
+        }
+        template.Shapes.Add(group);
+
+        var doc = LaserDocument.DeserializeFromJson(template.SerializeToJson());
+        var deserializedGroup = Assert.IsType<GroupShape>(doc.Shapes[0]);
+        var bounds = deserializedGroup.GetWorldBounds();
+        var centerProbe = new Point2D(bounds.X + bounds.Width * 0.5, bounds.Y + bounds.Height * 0.5);
+
+        var tester = new DocumentHitTester();
+        var sw = Stopwatch.StartNew();
+        var centerHit = tester.HitTestShape(doc, centerProbe, 2.0);
+        sw.Stop();
+
+        Assert.True(sw.Elapsed.TotalMilliseconds < 100.0,
+            $"Expected HitTestShape on mixed-size group to complete well under 100 ms, actual: {sw.Elapsed.TotalMilliseconds:F3} ms");
+        Assert.Same(BaselineHitTestShape(doc, centerProbe, 2.0), centerHit);
+
+        // Edge of the 10,000x10,000 mm large rectangle must hit
+        Assert.Same(deserializedGroup, tester.HitTestShape(doc, new Point2D(0.0, 5_000.0), 2.0));
+        // Small rectangle at origin must hit
+        Assert.Same(deserializedGroup, tester.HitTestShape(doc, new Point2D(0.05, 0.05), 0.5));
+        // Distant small rectangle outside the large rectangle must hit
+        Assert.Same(deserializedGroup, tester.HitTestShape(doc, new Point2D(10_050.05, 50.05), 0.5));
+        // Empty space between large rectangle and distant small rectangle must miss
+        Assert.Null(tester.HitTestShape(doc, new Point2D(10_025.0, 50.0), 2.0));
+    }
+
+    [Fact]
+    public void HitTestShape_ExtremeCoordinatesLargeToleranceAndNonFiniteInputs_DoNotOverflowOrHang()
+    {
+        var doc = LaserDocument.CreateDefault();
+        var layerId = doc.Layers[0].Id;
+
+        var group = new GroupShape { Name = "ExtremeGroup", LayerId = layerId };
+        for (int i = 0; i < 64; i++)
+        {
+            group.Children.Add(new RectangleShape
+            {
+                LayerId = layerId,
+                LocalWidth = 10.0,
+                LocalHeight = 10.0,
+                Transform = Matrix2D.CreateTranslation(i * 15.0, 0.0)
+            });
+        }
+
+        // Child at extreme coordinate beyond int32 cell range
+        group.Children.Add(new RectangleShape
+        {
+            LayerId = layerId,
+            LocalWidth = 10.0,
+            LocalHeight = 10.0,
+            Transform = Matrix2D.CreateTranslation(1e12, 1e12)
+        });
+        doc.Shapes.Add(group);
+
+        var tester = new DocumentHitTester();
+        var sw = Stopwatch.StartNew();
+
+        // Hit near origin cluster
+        Assert.Same(group, tester.HitTestShape(doc, new Point2D(5.0, 0.0), 2.0));
+        // Hit on extreme-coordinate child (triggers linear fallback without int overflow)
+        Assert.Same(group, tester.HitTestShape(doc, new Point2D(1e12 + 5.0, 1e12), 2.0));
+        // Miss far between them
+        Assert.Null(tester.HitTestShape(doc, new Point2D(5e11, 5e11), 2.0));
+        // Huge zoomed-out tolerance (triggers linear fallback instead of scanning millions of cells)
+        Assert.Same(group, tester.HitTestShape(doc, new Point2D(500.0, 500.0), 1e6));
+        Assert.Same(group, tester.HitTestShape(doc, new Point2D(5e11, 5e11), 1e12));
+        // Non-finite probe points and tolerances must not throw or hang
+        Assert.Null(tester.HitTestShape(doc, new Point2D(double.NaN, 0.0), 2.0));
+        Assert.Null(tester.HitTestShape(doc, new Point2D(double.PositiveInfinity, 0.0), 2.0));
+        Assert.Null(tester.HitTestShape(doc, new Point2D(5.0, 0.0), double.NaN));
+        Assert.Null(tester.HitTestShape(doc, new Point2D(5.0, 0.0), double.PositiveInfinity));
+
+        sw.Stop();
+        Assert.True(sw.Elapsed.TotalMilliseconds < 100.0,
+            $"Expected extreme-coordinate hit tests to complete quickly, actual: {sw.Elapsed.TotalMilliseconds:F3} ms");
     }
 }
