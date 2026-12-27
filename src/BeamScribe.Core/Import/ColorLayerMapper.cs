@@ -131,13 +131,13 @@ public sealed class ColorLayerMapper
             return null;
         }
 
-        if (s.StartsWith("rgb(") && s.EndsWith(')'))
+        if (s.StartsWith("rgb(", StringComparison.Ordinal) && s.EndsWith(')'))
         {
             var parts = s[4..^1].Split(',', StringSplitOptions.TrimEntries);
             if (parts.Length == 3 &&
-                int.TryParse(parts[0], out int r) &&
-                int.TryParse(parts[1], out int g) &&
-                int.TryParse(parts[2], out int b))
+                int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int r) &&
+                int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int g) &&
+                int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int b))
             {
                 return $"#{Math.Clamp(r, 0, 255):X2}{Math.Clamp(g, 0, 255):X2}{Math.Clamp(b, 0, 255):X2}";
             }

@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -124,6 +125,44 @@ public class ProjectSerializationTests
         }
         finally
         {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("th-TH")]
+    [InlineData("ar-SA")]
+    public void JsonStore_BacksUpCorruptFile_UsesInvariantGregorianTimestampAcrossLocales(string cultureName)
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeTest_" + Guid.NewGuid().ToString("N"));
+        var originalCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(cultureName);
+            var store = new JsonStore(tempDir);
+            File.WriteAllText(store.CuttingPresetsPath, "{ invalid json !!!");
+
+            DateTime before = DateTime.Now;
+            var presets = store.LoadCuttingPresets();
+            DateTime after = DateTime.Now;
+
+            Assert.NotEmpty(presets);
+            var backupPath = Assert.Single(Directory.GetFiles(tempDir, "cutting_presets.json.corrupt.*.bak"));
+            string fileName = Path.GetFileName(backupPath);
+            const string prefix = "cutting_presets.json.corrupt.";
+            const string suffix = ".bak";
+            string stamp = fileName[prefix.Length..^suffix.Length];
+
+            Assert.Equal(14, stamp.Length);
+            Assert.All(stamp, c => Assert.True(char.IsAsciiDigit(c)));
+
+            int year = int.Parse(stamp[..4], CultureInfo.InvariantCulture);
+            Assert.InRange(year, before.Year, after.Year);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = originalCulture;
             if (Directory.Exists(tempDir))
                 Directory.Delete(tempDir, recursive: true);
         }
