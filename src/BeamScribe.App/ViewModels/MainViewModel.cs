@@ -15,7 +15,7 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace BeamScribe.App.ViewModels;
 
-public partial class MainViewModel : ObservableObject, IDisposable
+public sealed partial class MainViewModel : ObservableObject, IDisposable
 {
     private readonly JsonStore _store;
     private readonly IDialogService _dialogs;
