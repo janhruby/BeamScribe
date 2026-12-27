@@ -60,7 +60,7 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
         _state = GrblState.Idle;
         _modalIsRapid = false;
         _simCts = new CancellationTokenSource();
-        _simTask = Task.Run(() => SimulationLoopAsync(_simCts.Token));
+        _simTask = Task.Run(() => SimulationLoopAsync(_simCts.Token), _simCts.Token);
         LineReceived?.Invoke("Grbl 1.1h ['$' for help] (Virtual Simulator)");
         return Task.CompletedTask;
     }

@@ -14,6 +14,7 @@ using BeamScribe.App.Services;
 using BeamScribe.App.ViewModels;
 using BeamScribe.Core.Editing;
 using BeamScribe.Core.Geometry;
+using BeamScribe.Core.Grbl;
 using BeamScribe.Core.Import;
 using BeamScribe.Core.Models;
 using BeamScribe.Core.Storage;
@@ -862,6 +863,154 @@ public class AsyncWorkflowAndDragDeferralTests
                     Directory.Delete(tempDir, recursive: true);
             }
         });
+    }
+
+    [Fact]
+    public Task MachineControlViewModel_RunFrameAsync_EmergencyStopCancelsFramingStreamViaForwardedToken()
+    {
+        return RunOnStaThreadAsync(async () =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeFrameStreamCancelTest_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var doc = LaserDocument.CreateDefault();
+                doc.Shapes.Add(new RectangleShape
+                {
+                    LayerId = doc.Layers[0].Id,
+                    LocalWidth = 20,
+                    LocalHeight = 20,
+                    Transform = Matrix2D.CreateTranslation(10, 10)
+                });
+                var machine = new MachineProfile { HomeBeforeStart = false };
+                var store = new JsonStore(tempDir);
+                var settings = store.LoadSettings();
+                var dialogs = new RecordingDialogService();
+
+                var streamStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var streamCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                bool grblEmergencyStopStarted = false;
+                bool cancelledBeforeGrblEmergencyStop = false;
+
+                var transport = new BlockingFrameTransport(
+                    streamStarted,
+                    streamCancelled,
+                    onStreamCancelled: () =>
+                        Volatile.Write(ref cancelledBeforeGrblEmergencyStop, !Volatile.Read(ref grblEmergencyStopStarted)));
+                var grbl = new GrblController(transportFactory: _ => transport);
+                grbl.LogAdded += entry =>
+                {
+                    if (entry.Text.Contains("EMERGENCY STOP", StringComparison.Ordinal))
+                    {
+                        Volatile.Write(ref grblEmergencyStopStarted, true);
+                    }
+                };
+
+                using var vm = new MachineControlViewModel(
+                    () => doc,
+                    () => machine,
+                    settings,
+                    store,
+                    dialogs,
+                    generateToolpath: null,
+                    grbl: grbl);
+
+                await vm.ToggleConnectCommand.ExecuteAsync(null);
+                Assert.True(vm.IsConnected);
+
+                var frameTask = vm.RunFrameCommand.ExecuteAsync(null);
+                await streamStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                Assert.True(vm.IsJobRunning);
+                Assert.Equal("Framing...", vm.JobProgressText);
+
+                await vm.EmergencyStopCommand.ExecuteAsync(null);
+                await streamCancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                await frameTask;
+
+                Assert.True(Volatile.Read(ref cancelledBeforeGrblEmergencyStop));
+                Assert.False(vm.IsJobRunning);
+                Assert.Equal("E-STOP", vm.JobProgressText);
+                Assert.Equal(0, dialogs.ErrorCalls);
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+        });
+    }
+
+    private sealed class BlockingFrameTransport : IGrblTransport
+    {
+        private readonly TaskCompletionSource _streamStarted;
+        private readonly TaskCompletionSource _streamCancelled;
+        private readonly Action _onStreamCancelled;
+        private int _blockedFirstLine;
+
+        public BlockingFrameTransport(
+            TaskCompletionSource streamStarted,
+            TaskCompletionSource streamCancelled,
+            Action onStreamCancelled)
+        {
+            _streamStarted = streamStarted;
+            _streamCancelled = streamCancelled;
+            _onStreamCancelled = onStreamCancelled;
+        }
+
+        public bool IsConnected { get; private set; }
+        public string PortName { get; private set; } = string.Empty;
+
+        public event Action<string>? LineReceived
+        {
+            add { }
+            remove { }
+        }
+
+        public event Action<string>? ErrorOccurred
+        {
+            add { }
+            remove { }
+        }
+
+        public Task ConnectAsync(string port, int baudRate, CancellationToken ct = default)
+        {
+            ct.ThrowIfCancellationRequested();
+            IsConnected = true;
+            PortName = port;
+            return Task.CompletedTask;
+        }
+
+        public Task DisconnectAsync()
+        {
+            IsConnected = false;
+            PortName = string.Empty;
+            return Task.CompletedTask;
+        }
+
+        public async Task SendLineAsync(string line, CancellationToken ct = default)
+        {
+            if (Interlocked.Exchange(ref _blockedFirstLine, 1) != 0)
+            {
+                return;
+            }
+
+            _streamStarted.TrySetResult();
+            using var registration = ct.Register(() =>
+            {
+                _onStreamCancelled();
+                _streamCancelled.TrySetResult();
+            });
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+        }
+
+        public void SendRealtimeByte(byte value)
+        {
+        }
+
+        public void Dispose()
+        {
+            IsConnected = false;
+        }
     }
 
     [Fact]

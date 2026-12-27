@@ -167,7 +167,7 @@ public static class HatchFillGenerator
         var closedList = closedPolylines.Where(p => p.IsClosed && p.Points.Count >= 3).ToList();
         if (closedList.Count == 0) return PreparedHatchPlan.Empty;
 
-        activeLimits.ValidatePolylines(closedList);
+        activeLimits.ValidatePolylines(closedList, cancellationToken);
 
         var normalized = Clipper2Helper.NormalizeClosedPolygons(closedList);
         if (Math.Abs(layer.KerfOffsetMm) > 1e-5)

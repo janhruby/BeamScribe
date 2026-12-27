@@ -17,7 +17,7 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
 {
     private const int MaxConsoleLines = 500;
 
-    private readonly GrblController _grbl = new();
+    private readonly GrblController _grbl;
     private readonly Func<LaserDocument, MachineProfile, CancellationToken, ToolpathJob> _generateToolpath;
     private readonly Func<LaserDocument> _getDocument;
     private readonly Func<MachineProfile> _getMachine;
@@ -63,7 +63,7 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
         AppSettings settings,
         JsonStore store,
         IDialogService dialogs)
-        : this(getDocument, getMachine, settings, store, dialogs, generateToolpath: null)
+        : this(getDocument, getMachine, settings, store, dialogs, generateToolpath: null, grbl: null)
     {
     }
 
@@ -73,8 +73,10 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
         AppSettings settings,
         JsonStore store,
         IDialogService dialogs,
-        Func<LaserDocument, MachineProfile, CancellationToken, ToolpathJob>? generateToolpath)
+        Func<LaserDocument, MachineProfile, CancellationToken, ToolpathJob>? generateToolpath,
+        GrblController? grbl = null)
     {
+        _grbl = grbl ?? new GrblController();
         _getDocument = getDocument;
         _getMachine = getMachine;
         _settings = settings;
@@ -428,7 +430,7 @@ public partial class MachineControlViewModel : ObservableObject, IDisposable
                 token.ThrowIfCancellationRequested();
 
                 JobProgressText = "Framing...";
-                await _grbl.RunFrameAsync(frameGcode);
+                await _grbl.RunFrameAsync(frameGcode, token);
                 JobProgressText = "Frame complete";
             },
             onUnexpectedError: ex => AppendConsole($"Frame error: {ex.Message}"));
