@@ -23,6 +23,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  ContinuousIntegrationBuild: 'true'
+
 jobs:
   build-and-pack:
     runs-on: windows-latest
@@ -87,7 +90,7 @@ jobs:
         run: dotnet restore BeamScribe.slnx
 
       - name: Run tests
-        run: dotnet test BeamScribe.slnx -c Release --no-restore -p:ContinuousIntegrationBuild=true
+        run: dotnet test BeamScribe.slnx -c Release --no-restore
 
       - name: Publish framework-dependent win-x64 app
         run: |
@@ -97,7 +100,6 @@ jobs:
             -r win-x64 `
             --self-contained false `
             --no-restore `
-            -p:ContinuousIntegrationBuild=true `
             -p:Version=$env:VERSION `
             -p:IncludeSourceRevisionInInformationalVersion=false `
             -o publish/win-x64
