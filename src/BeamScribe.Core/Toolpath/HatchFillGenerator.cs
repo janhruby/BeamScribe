@@ -129,7 +129,15 @@ public static class HatchFillGenerator
         activeLimits.ValidateFinite(profile.TravelSpeedEstimateMmPerMin, nameof(profile.TravelSpeedEstimateMmPerMin));
         activeLimits.ValidatePoint(headPos);
 
-        var plan = PrepareHatchPlan(closedPolylines, layer, profile, activeLimits, cancellationToken);
+        var plan = PrepareHatchPlan(
+            closedPolylines,
+            layer,
+            profile,
+            activeLimits,
+            existingMoveCount: 0,
+            moveBudget: moveBudget,
+            passes: ToolpathLimits.MinPasses,
+            cancellationToken: cancellationToken);
         return plan.EmitMoves(ref headPos, activeLimits, moveBudget, cancellationToken);
     }
 
@@ -138,6 +146,9 @@ public static class HatchFillGenerator
         LaserLayer layer,
         MachineProfile profile,
         ToolpathLimits? limits = null,
+        int existingMoveCount = 0,
+        int? moveBudget = null,
+        int passes = ToolpathLimits.MinPasses,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(closedPolylines);
@@ -146,6 +157,9 @@ public static class HatchFillGenerator
         cancellationToken.ThrowIfCancellationRequested();
 
         var activeLimits = limits ?? ToolpathLimits.Default;
+        int effectiveMoveBudget = moveBudget ?? activeLimits.MaxTotalMovesPerJob;
+        int effectivePasses = Math.Max(ToolpathLimits.MinPasses, passes);
+        int effectiveExistingMoves = Math.Max(0, existingMoveCount);
 
         activeLimits.ValidateLayerForToolpath(layer);
         activeLimits.ValidateFinite(profile.TravelSpeedEstimateMmPerMin, nameof(profile.TravelSpeedEstimateMmPerMin));
@@ -245,8 +259,13 @@ public static class HatchFillGenerator
         double travelSpeed = MachineProfileLimits.ClampTravelSpeedMmPerMin(profile.TravelSpeedEstimateMmPerMin);
         double overscan = Math.Max(ToolpathLimits.MinOverscanMm, layer.OverscanMm);
         bool hasOverscan = overscan > 1e-4;
+        int minMovesPerSegment = hasOverscan ? 3 : 1;
+        long minMovesPerSegmentAllPasses = (long)minMovesPerSegment * effectivePasses;
+        long remainingMoves = Math.Max(0L, (long)effectiveMoveBudget - effectiveExistingMoves);
+        long maxSegmentsWithinBudget = remainingMoves / minMovesPerSegmentAllPasses;
+        int initialSegmentCapacity = (int)Math.Min(scanlineCount, maxSegmentsWithinBudget);
 
-        var preparedSegments = new List<HatchSegment>(scanlineCount);
+        var preparedSegments = new List<HatchSegment>(initialSegmentCapacity);
         var activeEdges = new List<SweepEdge>();
         var intersections = new List<double>();
         int nextEdgeIndex = 0;
@@ -328,6 +347,9 @@ public static class HatchFillGenerator
                         ? new Point2D(segRight + overscan, yLocal)
                         : localBurnEnd;
 
+                    activeLimits.ValidateMoveCount(
+                        effectiveExistingMoves + (long)(preparedSegments.Count + 1) * minMovesPerSegmentAllPasses,
+                        effectiveMoveBudget);
                     preparedSegments.Add(new HatchSegment(
                         toWorld.TransformPoint(localLeadStart),
                         toWorld.TransformPoint(localBurnStart),
@@ -356,6 +378,9 @@ public static class HatchFillGenerator
                         ? new Point2D(segLeft - overscan, yLocal)
                         : localBurnEnd;
 
+                    activeLimits.ValidateMoveCount(
+                        effectiveExistingMoves + (long)(preparedSegments.Count + 1) * minMovesPerSegmentAllPasses,
+                        effectiveMoveBudget);
                     preparedSegments.Add(new HatchSegment(
                         toWorld.TransformPoint(localLeadStart),
                         toWorld.TransformPoint(localBurnStart),
