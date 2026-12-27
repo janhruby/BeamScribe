@@ -16,7 +16,6 @@ public static class MachineProfileLimits
 
     public const int MinMaxSValue = 1;
     public const int MaxMaxSValue = 10_000;
-    public const int DefaultMaxSValue = 1_000;
 
     public const double MinSafetyPowerPercent = 0.1;
     public const double MaxSafetyPowerPercent = 20.0;

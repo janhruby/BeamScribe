@@ -32,7 +32,6 @@ public sealed class GrblController : IDisposable
 
     public bool IsConnected => _transport is { IsConnected: true };
     public bool IsStreaming => _isStreaming;
-    public GrblConnectionOptions ActiveOptions => _options;
     public int CurrentRxBufferBytes { get { lock (_streamLock) return _rxBufferUsed; } }
     public int PeakRxBufferBytes { get; private set; }
     public int PeakInFlightLines { get; private set; }
@@ -207,11 +206,6 @@ public sealed class GrblController : IDisposable
             "$J=G91 X{0:0.###} Y{1:0.###} F{2:0}",
             dxMm, dyMm, Math.Max(10, feedMmPerMin));
         return SendRawCommandAsync(cmd, ct);
-    }
-
-    public void CancelJog()
-    {
-        _transport?.SendRealtimeByte(0x85);
     }
 
     public Task HomeAsync(CancellationToken ct = default) => SendRawCommandAsync("$H", ct);
