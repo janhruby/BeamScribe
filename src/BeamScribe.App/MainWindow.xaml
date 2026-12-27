@@ -19,7 +19,6 @@
     </WindowChrome.WindowChrome>
 
     <Window.Resources>
-        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
         <conv:EnumEqualsConverter x:Key="EnumEquals"/>
     </Window.Resources>
 

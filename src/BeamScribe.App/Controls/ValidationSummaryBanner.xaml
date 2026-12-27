@@ -1,0 +1,19 @@
+<UserControl x:Class="BeamScribe.App.Controls.ValidationSummaryBanner"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Border Style="{StaticResource ErrorSummaryBannerStyle}"
+            Visibility="{Binding HasValidationErrors, Converter={StaticResource BoolToVis}}">
+        <StackPanel Orientation="Horizontal">
+            <Border Width="14" Height="14" CornerRadius="7" Background="{StaticResource DangerBrush}" Margin="0,1,8,0" VerticalAlignment="Top">
+                <TextBlock Text="!" Foreground="White" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <TextBlock x:Name="ErrorSummaryText"
+                       Text="{Binding ValidationSummary}"
+                       Foreground="{StaticResource DangerTextBrush}"
+                       FontSize="12"
+                       TextWrapping="Wrap"
+                       AutomationProperties.LiveSetting="Assertive"
+                       AutomationProperties.Name="{Binding SummaryName, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+        </StackPanel>
+    </Border>
+</UserControl>

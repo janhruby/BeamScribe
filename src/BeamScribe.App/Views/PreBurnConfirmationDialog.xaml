@@ -12,9 +12,6 @@
         Background="{StaticResource BgWindowBrush}"
         AutomationProperties.Name="Pre-Burn Safety Check"
         AutomationProperties.HelpText="Review machine settings, job bounds, peak power, and warnings, then check the safety confirmation before starting the laser job.">
-    <Window.Resources>
-        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
-    </Window.Resources>
 
     <Grid Margin="16">
         <Grid.RowDefinitions>

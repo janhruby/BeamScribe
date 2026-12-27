@@ -7,9 +7,6 @@
         Width="800" Height="660"
         MinWidth="680" MinHeight="500"
         WindowStartupLocation="CenterOwner">
-    <Window.Resources>
-        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
-    </Window.Resources>
     <Grid Margin="12">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="230"/>
@@ -92,22 +89,10 @@
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
 
-                        <Border Grid.Row="0" Grid.ColumnSpan="2"
-                                Style="{StaticResource ErrorSummaryBannerStyle}"
-                                Visibility="{Binding HasValidationErrors, Converter={StaticResource BoolToVis}}">
-                            <StackPanel Orientation="Horizontal">
-                                <Border Width="14" Height="14" CornerRadius="7" Background="{StaticResource DangerBrush}" Margin="0,1,8,0" VerticalAlignment="Top">
-                                    <TextBlock Text="!" Foreground="White" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                </Border>
-                                <TextBlock x:Name="ErrorSummaryText"
-                                           Text="{Binding ValidationSummary}"
-                                           Foreground="{StaticResource DangerTextBrush}"
-                                           FontSize="12"
-                                           TextWrapping="Wrap"
-                                           AutomationProperties.LiveSetting="Assertive"
-                                           AutomationProperties.Name="Machine profile validation error summary"/>
-                            </StackPanel>
-                        </Border>
+                        <controls:ValidationSummaryBanner x:Name="ErrorSummaryBanner"
+                                                          Grid.Row="0"
+                                                          Grid.ColumnSpan="2"
+                                                          SummaryName="Machine profile validation error summary"/>
 
                         <TextBlock Grid.Row="1" Grid.Column="0" Text="Profile Name:" VerticalAlignment="Top" Margin="0,5,8,6"/>
                         <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,0,0,4">
