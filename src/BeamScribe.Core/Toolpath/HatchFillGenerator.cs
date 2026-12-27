@@ -327,67 +327,39 @@ public static class HatchFillGenerator
             intersections.Sort();
 
             bool emittedOnRow = false;
-            if (leftToRight)
+            int startIndex = leftToRight ? 0 : pairLimit - 2;
+            int step = leftToRight ? 2 : -2;
+            double signedOverscan = leftToRight ? overscan : -overscan;
+
+            for (int k = startIndex; k >= 0 && k < pairLimit; k += step)
             {
-                for (int k = 0; k < pairLimit; k += 2)
+                double segLeft = intersections[k];
+                double segRight = intersections[k + 1];
+                if (segRight - segLeft < 1e-4)
                 {
-                    double segLeft = intersections[k];
-                    double segRight = intersections[k + 1];
-                    if (segRight - segLeft < 1e-4)
-                    {
-                        continue;
-                    }
-
-                    var localBurnStart = new Point2D(segLeft, yLocal);
-                    var localBurnEnd = new Point2D(segRight, yLocal);
-                    var localLeadStart = hasOverscan
-                        ? new Point2D(segLeft - overscan, yLocal)
-                        : localBurnStart;
-                    var localLeadEnd = hasOverscan
-                        ? new Point2D(segRight + overscan, yLocal)
-                        : localBurnEnd;
-
-                    activeLimits.ValidateMoveCount(
-                        effectiveExistingMoves + (long)(preparedSegments.Count + 1) * minMovesPerSegmentAllPasses,
-                        effectiveMoveBudget);
-                    preparedSegments.Add(new HatchSegment(
-                        toWorld.TransformPoint(localLeadStart),
-                        toWorld.TransformPoint(localBurnStart),
-                        toWorld.TransformPoint(localBurnEnd),
-                        toWorld.TransformPoint(localLeadEnd)));
-                    emittedOnRow = true;
+                    continue;
                 }
-            }
-            else
-            {
-                for (int k = pairLimit - 2; k >= 0; k -= 2)
-                {
-                    double segLeft = intersections[k];
-                    double segRight = intersections[k + 1];
-                    if (segRight - segLeft < 1e-4)
-                    {
-                        continue;
-                    }
 
-                    var localBurnStart = new Point2D(segRight, yLocal);
-                    var localBurnEnd = new Point2D(segLeft, yLocal);
-                    var localLeadStart = hasOverscan
-                        ? new Point2D(segRight + overscan, yLocal)
-                        : localBurnStart;
-                    var localLeadEnd = hasOverscan
-                        ? new Point2D(segLeft - overscan, yLocal)
-                        : localBurnEnd;
+                double burnStartX = leftToRight ? segLeft : segRight;
+                double burnEndX = leftToRight ? segRight : segLeft;
+                var localBurnStart = new Point2D(burnStartX, yLocal);
+                var localBurnEnd = new Point2D(burnEndX, yLocal);
+                var localLeadStart = hasOverscan
+                    ? new Point2D(burnStartX - signedOverscan, yLocal)
+                    : localBurnStart;
+                var localLeadEnd = hasOverscan
+                    ? new Point2D(burnEndX + signedOverscan, yLocal)
+                    : localBurnEnd;
 
-                    activeLimits.ValidateMoveCount(
-                        effectiveExistingMoves + (long)(preparedSegments.Count + 1) * minMovesPerSegmentAllPasses,
-                        effectiveMoveBudget);
-                    preparedSegments.Add(new HatchSegment(
-                        toWorld.TransformPoint(localLeadStart),
-                        toWorld.TransformPoint(localBurnStart),
-                        toWorld.TransformPoint(localBurnEnd),
-                        toWorld.TransformPoint(localLeadEnd)));
-                    emittedOnRow = true;
-                }
+                activeLimits.ValidateMoveCount(
+                    effectiveExistingMoves + (long)(preparedSegments.Count + 1) * minMovesPerSegmentAllPasses,
+                    effectiveMoveBudget);
+                preparedSegments.Add(new HatchSegment(
+                    toWorld.TransformPoint(localLeadStart),
+                    toWorld.TransformPoint(localBurnStart),
+                    toWorld.TransformPoint(localBurnEnd),
+                    toWorld.TransformPoint(localLeadEnd)));
+                emittedOnRow = true;
             }
 
             if (emittedOnRow)
