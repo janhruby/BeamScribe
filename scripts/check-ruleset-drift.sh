@@ -3,22 +3,23 @@ set -euo pipefail
 
 REPO="${GITHUB_REPOSITORY:-janhruby/BeamScribe}"
 BRANCH="main"
-RULESET_ID="30589878"
+DEFAULT_RULESET_ID="30589878"
+RULESET_ID="$DEFAULT_RULESET_ID"
 RULESET_FILE=".github/rulesets/main.json"
 WORKFLOW_FILES=".github/workflows/ci.yml,.github/workflows/format.yml"
 LIVE_RULES_FILE=""
 
 usage() {
-  cat <<'EOF'
+  cat <<EOF
 Usage: ./scripts/check-ruleset-drift.sh [options]
 
 Compares live effective GitHub branch rules for ruleset Main against the
 checked-in ruleset payload and validates required workflow guardrails.
 
 Options:
-  --repo <owner/repo>        GitHub repository (default: $GITHUB_REPOSITORY or janhruby/BeamScribe)
+  --repo <owner/repo>        GitHub repository (default: \$GITHUB_REPOSITORY or janhruby/BeamScribe)
   --branch <branch>          Target branch name (default: main)
-  --ruleset-id <id>          Numeric GitHub ruleset ID (default: 30359000)
+  --ruleset-id <id>          Numeric GitHub ruleset ID (default: ${DEFAULT_RULESET_ID})
   --ruleset-file <path>      Checked-in ruleset JSON path (default: .github/rulesets/main.json)
   --workflows <csv>          Comma-separated workflow files to validate
                              (default: .github/workflows/ci.yml,.github/workflows/format.yml)
