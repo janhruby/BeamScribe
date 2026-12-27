@@ -74,16 +74,22 @@ public partial class LaserCanvasControl : UserControl
     private Point2D _dragCurrentWorld;
     private int _activeHandleIndex = -1;
     private Rect2D _dragStartBounds;
-    private Dictionary<Guid, Matrix2D> _dragStartTransforms = new();
-    private Dictionary<Guid, (double W, double H)> _dragStartRectSizes = new();
+    private Rect2D _dragPreviewBounds;
+    private Matrix2D _dragDeltaMatrix = Matrix2D.Identity;
+    private readonly List<ShapeItem> _draggedShapes = new();
+    private readonly List<Matrix2D> _dragStartTransforms = new();
+    private (double W, double H) _dragStartSingleSize;
+    private double? _dragStartSingleCornerRadius;
+    private double _dragStartSingleRotationDeg;
     private bool _spacePanDown;
     private string? _pendingUndoLabel;
-    private bool _undoPushedForDrag;
+    private bool _dragMovedPastThreshold;
+    private bool _isLiveSizedResize;
 
     public double ZoomPercent => _viewport.ZoomPercent;
 
     public event Action<string>? AboutToMutateDocument;
-    public event Action? InteractiveTransformChanged;
+    public event Action<InteractiveTransformPreview>? InteractiveTransformChanged;
     public event Action? DocumentMutated;
     public event Action<Point2D>? CursorMovedMm;
     public event Action<double>? ZoomChanged;
@@ -109,6 +115,8 @@ public partial class LaserCanvasControl : UserControl
 
     public void Bind(LaserDocument doc, MachineProfile machine, Guid activeLayerId, SelectionState? selection = null)
     {
+        CancelActiveDrag(notifyTransformBar: false, invalidate: false);
+
         Document = doc;
         Machine = machine;
         ActiveLayerId = activeLayerId;
@@ -348,12 +356,24 @@ public partial class LaserCanvasControl : UserControl
         {
             CommitMutationDrag();
         }
+        else
+        {
+            ClearDragState();
+        }
 
-        _pendingUndoLabel = null;
-        _undoPushedForDrag = false;
         var upPx = e.GetPosition(SkCanvas);
         UpdateHoverCursor(upPx, _viewport.ScreenToWorld(upPx));
         InvalidateCanvas();
+    }
+
+    private void OnCanvasLostMouseCapture(object sender, MouseEventArgs e)
+    {
+        CancelActiveDrag(notifyTransformBar: true, invalidate: true);
+    }
+
+    internal void HandleLostMouseCaptureForTest()
+    {
+        CancelActiveDrag(notifyTransformBar: true, invalidate: true);
     }
 
     private void OnCanvasMouseLeave(object sender, MouseEventArgs e)
@@ -512,56 +532,116 @@ public partial class LaserCanvasControl : UserControl
     private void BeginMutationDrag(string label, Rect2D bounds)
     {
         _pendingUndoLabel = label;
-        _undoPushedForDrag = false;
+        _dragMovedPastThreshold = false;
+        _isLiveSizedResize = false;
         _dragStartBounds = bounds;
-        _dragStartTransforms = new Dictionary<Guid, Matrix2D>();
-        _dragStartRectSizes = new Dictionary<Guid, (double, double)>();
+        _dragPreviewBounds = bounds;
+        _dragDeltaMatrix = Matrix2D.Identity;
+        _draggedShapes.Clear();
+        _dragStartTransforms.Clear();
+        _dragStartSingleSize = default;
+        _dragStartSingleCornerRadius = null;
+        _dragStartSingleRotationDeg = 0.0;
 
         foreach (var s in Selection.GetSelectedShapes(Document))
         {
-            _dragStartTransforms[s.Id] = s.Transform;
-            if (s is SizedShape sized) _dragStartRectSizes[s.Id] = (sized.LocalWidth, sized.LocalHeight);
+            _draggedShapes.Add(s);
+            _dragStartTransforms.Add(s.Transform);
+        }
+
+        if (_draggedShapes.Count == 1)
+        {
+            var single = _draggedShapes[0];
+            _dragStartSingleRotationDeg = _dragStartTransforms[0].GetRotationDegrees();
+            if (single is SizedShape sized)
+            {
+                _dragStartSingleSize = (sized.LocalWidth, sized.LocalHeight);
+            }
+            if (single is RectangleShape rect)
+            {
+                _dragStartSingleCornerRadius = rect.CornerRadius;
+            }
         }
     }
 
-    private void EnsureUndoCheckpointForDrag()
+    private void ClearDragState()
     {
-        if (_undoPushedForDrag || _pendingUndoLabel == null) return;
-        _undoPushedForDrag = true;
+        _dragMode = DragMode.None;
+        _activeHandleIndex = -1;
+        _pendingUndoLabel = null;
+        _dragMovedPastThreshold = false;
+        _isLiveSizedResize = false;
+        _dragStartBounds = Rect2D.Empty;
+        _dragPreviewBounds = Rect2D.Empty;
+        _dragDeltaMatrix = Matrix2D.Identity;
+        _draggedShapes.Clear();
+        _dragStartTransforms.Clear();
+        _dragStartSingleSize = default;
+        _dragStartSingleCornerRadius = null;
+        _dragStartSingleRotationDeg = 0.0;
+    }
 
-        // Restore pre-drag state briefly so UndoRedo captures clean before-drag snapshot
-        var currentTransforms = new Dictionary<Guid, Matrix2D>();
-        var currentSizes = new Dictionary<Guid, (double W, double H)>();
-        var selected = Selection.GetSelectedShapes(Document);
+    private void CancelActiveDrag(bool notifyTransformBar, bool invalidate)
+    {
+        if (_dragMode == DragMode.None) return;
 
-        foreach (var s in selected)
+        bool wasMutationDrag = _dragMode is DragMode.MoveShapes or DragMode.ResizeHandle or DragMode.RotateHandle;
+        bool hadMoved = _dragMovedPastThreshold;
+        InteractiveTransformPreview? restorePreview = null;
+
+        if (_isLiveSizedResize && _draggedShapes.Count == 1 && _draggedShapes[0] is SizedShape sized)
         {
-            currentTransforms[s.Id] = s.Transform;
-            if (s is SizedShape sized)
+            sized.LocalWidth = _dragStartSingleSize.W;
+            sized.LocalHeight = _dragStartSingleSize.H;
+            if (sized is RectangleShape rect && _dragStartSingleCornerRadius.HasValue)
             {
-                currentSizes[s.Id] = (sized.LocalWidth, sized.LocalHeight);
-                if (_dragStartRectSizes.TryGetValue(s.Id, out var origSz))
-                {
-                    sized.LocalWidth = origSz.W;
-                    sized.LocalHeight = origSz.H;
-                }
+                rect.CornerRadius = _dragStartSingleCornerRadius.Value;
             }
-
-            if (_dragStartTransforms.TryGetValue(s.Id, out var origT))
-                s.Transform = origT;
+            sized.Transform = _dragStartTransforms[0];
         }
 
-        AboutToMutateDocument?.Invoke(_pendingUndoLabel);
-
-        foreach (var s in selected)
+        if (notifyTransformBar && wasMutationDrag && hadMoved && _draggedShapes.Count > 0)
         {
-            s.Transform = currentTransforms[s.Id];
-            if (s is SizedShape sized && currentSizes.TryGetValue(s.Id, out var sz))
-            {
-                sized.LocalWidth = sz.W;
-                sized.LocalHeight = sz.H;
-            }
+            restorePreview = BuildInteractivePreview(
+                _dragStartBounds,
+                _draggedShapes.Count == 1 ? _dragStartSingleRotationDeg : null,
+                _draggedShapes.Count == 1 ? _dragStartSingleCornerRadius : null);
         }
+
+        ClearDragState();
+
+        if (restorePreview.HasValue)
+        {
+            InteractiveTransformChanged?.Invoke(restorePreview.Value);
+        }
+
+        if (invalidate)
+        {
+            InvalidateCanvas();
+        }
+    }
+
+    private InteractiveTransformPreview BuildInteractivePreview(
+        Rect2D bounds,
+        double? singleRotationDegrees,
+        double? singleCornerRadius)
+    {
+        if (_draggedShapes.Count == 1)
+        {
+            return new InteractiveTransformPreview(
+                bounds,
+                1,
+                _draggedShapes[0].Name,
+                singleRotationDegrees,
+                singleCornerRadius);
+        }
+
+        return new InteractiveTransformPreview(
+            bounds,
+            _draggedShapes.Count,
+            SingleShapeName: null,
+            SingleRotationDegrees: null,
+            SingleCornerRadius: null);
     }
 
     internal void BeginMoveDragForTest(Point2D startWorld)
@@ -589,6 +669,8 @@ public partial class LaserCanvasControl : UserControl
 
     internal void ApplyMoveDrag(Point2D world)
     {
+        if (_draggedShapes.Count == 0) return;
+
         double dx = world.X - _dragStartWorld.X;
         double dy = world.Y - _dragStartWorld.Y;
         if (SnapToGrid && GridSpacingMm > 0)
@@ -601,21 +683,28 @@ public partial class LaserCanvasControl : UserControl
 
         if (Math.Abs(dx) > 1e-3 || Math.Abs(dy) > 1e-3)
         {
-            EnsureUndoCheckpointForDrag();
+            _dragMovedPastThreshold = true;
         }
 
-        var shiftMat = Matrix2D.CreateTranslation(dx, dy);
-        foreach (var s in Selection.GetSelectedShapes(Document))
+        _isLiveSizedResize = false;
+        _dragDeltaMatrix = Matrix2D.CreateTranslation(dx, dy);
+        _dragPreviewBounds = _dragStartBounds.IsEmpty
+            ? Rect2D.Empty
+            : new Rect2D(_dragStartBounds.X + dx, _dragStartBounds.Y + dy, _dragStartBounds.Width, _dragStartBounds.Height);
+
+        if (_dragMovedPastThreshold)
         {
-            if (_dragStartTransforms.TryGetValue(s.Id, out var orig))
-                s.Transform = Matrix2D.Multiply(shiftMat, orig);
+            InteractiveTransformChanged?.Invoke(BuildInteractivePreview(
+                _dragPreviewBounds,
+                _draggedShapes.Count == 1 ? _dragStartSingleRotationDeg : null,
+                _draggedShapes.Count == 1 ? _dragStartSingleCornerRadius : null));
         }
-
-        if (_undoPushedForDrag) InteractiveTransformChanged?.Invoke();
     }
 
     internal void ApplyRotateDrag(Point2D world, bool snapTo15Deg = false)
     {
+        if (_draggedShapes.Count == 0) return;
+
         var c = _dragStartBounds.Center;
         double a0 = Math.Atan2(_dragStartWorld.Y - c.Y, _dragStartWorld.X - c.X);
         double a1 = Math.Atan2(world.Y - c.Y, world.X - c.X);
@@ -627,27 +716,78 @@ public partial class LaserCanvasControl : UserControl
 
         if (Math.Abs(deg) > 1e-2)
         {
-            EnsureUndoCheckpointForDrag();
+            _dragMovedPastThreshold = true;
         }
 
-        var rot = Matrix2D.CreateRotationDegrees(deg, c.X, c.Y);
-        foreach (var s in Selection.GetSelectedShapes(Document))
+        _isLiveSizedResize = false;
+        _dragDeltaMatrix = Matrix2D.CreateRotationDegrees(deg, c.X, c.Y);
+        _dragPreviewBounds = _dragDeltaMatrix.TransformBounds(_dragStartBounds);
+
+        if (_dragMovedPastThreshold)
         {
-            if (_dragStartTransforms.TryGetValue(s.Id, out var orig))
-                s.Transform = Matrix2D.Multiply(rot, orig);
+            double? singleRot = _draggedShapes.Count == 1
+                ? Matrix2D.Multiply(_dragDeltaMatrix, _dragStartTransforms[0]).GetRotationDegrees()
+                : null;
+            InteractiveTransformChanged?.Invoke(BuildInteractivePreview(
+                _dragPreviewBounds,
+                singleRot,
+                _draggedShapes.Count == 1 ? _dragStartSingleCornerRadius : null));
         }
-
-        if (_undoPushedForDrag) InteractiveTransformChanged?.Invoke();
     }
 
     internal void CommitMutationDrag()
     {
-        bool pushed = _undoPushedForDrag;
-        _dragMode = DragMode.None;
-        _pendingUndoLabel = null;
-        _undoPushedForDrag = false;
+        bool shouldCommit = _dragMovedPastThreshold && _draggedShapes.Count > 0;
+        string? undoLabel = _pendingUndoLabel;
 
-        if (pushed)
+        if (shouldCommit)
+        {
+            if (_isLiveSizedResize && _draggedShapes.Count == 1 && _draggedShapes[0] is SizedShape sized)
+            {
+                double finalW = sized.LocalWidth;
+                double finalH = sized.LocalHeight;
+                Matrix2D finalTransform = sized.Transform;
+                double? finalCornerRadius = sized is RectangleShape rectFinal ? rectFinal.CornerRadius : null;
+
+                sized.LocalWidth = _dragStartSingleSize.W;
+                sized.LocalHeight = _dragStartSingleSize.H;
+                if (sized is RectangleShape rectOrig && _dragStartSingleCornerRadius.HasValue)
+                {
+                    rectOrig.CornerRadius = _dragStartSingleCornerRadius.Value;
+                }
+                sized.Transform = _dragStartTransforms[0];
+
+                if (undoLabel != null)
+                {
+                    AboutToMutateDocument?.Invoke(undoLabel);
+                }
+
+                sized.LocalWidth = finalW;
+                sized.LocalHeight = finalH;
+                if (sized is RectangleShape rectRestore && finalCornerRadius.HasValue)
+                {
+                    rectRestore.CornerRadius = finalCornerRadius.Value;
+                }
+                sized.Transform = finalTransform;
+            }
+            else
+            {
+                if (undoLabel != null)
+                {
+                    AboutToMutateDocument?.Invoke(undoLabel);
+                }
+
+                Matrix2D delta = _dragDeltaMatrix;
+                for (int i = 0; i < _draggedShapes.Count; i++)
+                {
+                    _draggedShapes[i].Transform = Matrix2D.Multiply(delta, _dragStartTransforms[i]);
+                }
+            }
+        }
+
+        ClearDragState();
+
+        if (shouldCommit)
         {
             DocumentMutated?.Invoke();
         }
@@ -655,6 +795,8 @@ public partial class LaserCanvasControl : UserControl
 
     internal void ApplyResizeDrag(Point2D world, bool preserveAspect = false)
     {
+        if (_draggedShapes.Count == 0) return;
+
         var snapped = _viewport.SnapIfEnabled(world);
         double minX = _dragStartBounds.MinX;
         double minY = _dragStartBounds.MinY;
@@ -690,7 +832,7 @@ public partial class LaserCanvasControl : UserControl
 
         if (Math.Abs(sx - 1.0) > 1e-4 || Math.Abs(sy - 1.0) > 1e-4)
         {
-            EnsureUndoCheckpointForDrag();
+            _dragMovedPastThreshold = true;
         }
 
         double anchorX = adjLeft ? _dragStartBounds.MaxX : _dragStartBounds.MinX;
@@ -699,22 +841,39 @@ public partial class LaserCanvasControl : UserControl
         if (!adjBottom && !adjTop) anchorY = _dragStartBounds.Center.Y;
 
         var scaleMat = Matrix2D.CreateScale(sx, sy, anchorX, anchorY);
-        var selected = Selection.GetSelectedShapes(Document);
 
-        foreach (var s in selected)
+        if (_draggedShapes.Count == 1 && _dragStartTransforms[0].IsAxisAlignedNoRotation() && _draggedShapes[0] is SizedShape sized)
         {
-            if (!_dragStartTransforms.TryGetValue(s.Id, out var orig)) continue;
+            _isLiveSizedResize = true;
+            _dragDeltaMatrix = Matrix2D.Identity;
+            sized.ResizeAxisAligned(_dragStartSingleSize.W * sx, _dragStartSingleSize.H * sy, _dragStartTransforms[0], scaleMat);
+            _dragPreviewBounds = sized.GetWorldBounds();
 
-            if (selected.Count == 1 && orig.IsAxisAlignedNoRotation() && s is SizedShape sized && _dragStartRectSizes.TryGetValue(s.Id, out var sz))
+            if (_dragMovedPastThreshold)
             {
-                sized.ResizeAxisAligned(sz.W * sx, sz.H * sy, orig, scaleMat);
-                continue;
+                double? liveCornerRadius = sized is RectangleShape rect ? rect.CornerRadius : null;
+                InteractiveTransformChanged?.Invoke(BuildInteractivePreview(
+                    _dragPreviewBounds,
+                    sized.Transform.GetRotationDegrees(),
+                    liveCornerRadius));
             }
-
-            s.Transform = Matrix2D.Multiply(scaleMat, orig);
+            return;
         }
 
-        if (_undoPushedForDrag) InteractiveTransformChanged?.Invoke();
+        _isLiveSizedResize = false;
+        _dragDeltaMatrix = scaleMat;
+        _dragPreviewBounds = scaleMat.TransformBounds(_dragStartBounds);
+
+        if (_dragMovedPastThreshold)
+        {
+            double? singleRot = _draggedShapes.Count == 1
+                ? Matrix2D.Multiply(scaleMat, _dragStartTransforms[0]).GetRotationDegrees()
+                : null;
+            InteractiveTransformChanged?.Invoke(BuildInteractivePreview(
+                _dragPreviewBounds,
+                singleRot,
+                _draggedShapes.Count == 1 ? _dragStartSingleCornerRadius : null));
+        }
     }
 
     private void CommitDrawnShape()
@@ -797,15 +956,23 @@ public partial class LaserCanvasControl : UserControl
         ToolCompleted?.Invoke(ActiveTool);
     }
 
-    private void OnPaintSurface(object? sender, SKPaintSurfaceEventArgs e)
-    {
-        if (_renderer == null) return;
+    internal CanvasRenderState BuildRenderStateForTest() => CreateRenderState();
 
-        var state = new CanvasRenderState(
+    private CanvasRenderState CreateRenderState()
+    {
+        bool isMutationDrag = _dragMode is DragMode.MoveShapes or DragMode.ResizeHandle or DragMode.RotateHandle;
+        Rect2D selectionBounds = isMutationDrag
+            ? _dragPreviewBounds
+            : Selection.GetSelectionBounds(Document);
+        Matrix2D? dragDelta = isMutationDrag && !_isLiveSizedResize && _dragDeltaMatrix != Matrix2D.Identity
+            ? _dragDeltaMatrix
+            : null;
+
+        return new CanvasRenderState(
             Document,
             Machine,
             Selection.SelectedIds,
-            Selection.GetSelectionBounds(Document),
+            selectionBounds,
             ShowToolpathOverlay,
             ToolpathOverlay,
             LaserHeadPosMm,
@@ -815,7 +982,15 @@ public partial class LaserCanvasControl : UserControl
             ActiveTool,
             _dragStartWorld,
             _dragCurrentWorld,
-            (Keyboard.Modifiers & ModifierKeys.Shift) != 0);
+            (Keyboard.Modifiers & ModifierKeys.Shift) != 0,
+            dragDelta);
+    }
+
+    private void OnPaintSurface(object? sender, SKPaintSurfaceEventArgs e)
+    {
+        if (_renderer == null) return;
+
+        var state = CreateRenderState();
 
         _renderer.Render(
             e.Surface.Canvas,

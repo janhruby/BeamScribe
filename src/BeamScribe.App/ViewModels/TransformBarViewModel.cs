@@ -7,6 +7,13 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace BeamScribe.App.ViewModels;
 
+public readonly record struct InteractiveTransformPreview(
+    Rect2D Bounds,
+    int SelectedCount,
+    string? SingleShapeName,
+    double? SingleRotationDegrees,
+    double? SingleCornerRadius);
+
 public partial class TransformBarViewModel : ValidatedViewModelBase
 {
     private static readonly string[] FieldOrder =
@@ -140,6 +147,60 @@ public partial class TransformBarViewModel : ValidatedViewModelBase
                 CanEditCornerRadius = false;
                 NumRot = "0.0";
                 SelectionStatusText = string.Format(CultureInfo.InvariantCulture, "{0} items ({1:0.0} × {2:0.0} mm)", selected.Count, bounds.Width, bounds.Height);
+            }
+        }
+        finally
+        {
+            _suppressSync = false;
+        }
+    }
+
+    public void SyncFromInteractivePreview(InteractiveTransformPreview preview)
+    {
+        HasSelection = preview.SelectedCount > 0;
+
+        if (HasErrors)
+        {
+            ClearErrors();
+        }
+
+        if (preview.SelectedCount == 0 || preview.Bounds.IsEmpty)
+        {
+            CanEditCornerRadius = false;
+            SelectionStatusText = "No selection";
+            return;
+        }
+
+        var bounds = preview.Bounds;
+        var anchorPt = bounds.GetAnchorPoint(TransformAnchor);
+        _suppressSync = true;
+        try
+        {
+            NumX = anchorPt.X.ToString("0.00", CultureInfo.InvariantCulture);
+            NumY = anchorPt.Y.ToString("0.00", CultureInfo.InvariantCulture);
+            NumW = bounds.Width.ToString("0.00", CultureInfo.InvariantCulture);
+            NumH = bounds.Height.ToString("0.00", CultureInfo.InvariantCulture);
+
+            if (preview.SelectedCount == 1)
+            {
+                NumRot = (preview.SingleRotationDegrees ?? 0.0).ToString("0.0", CultureInfo.InvariantCulture);
+                if (preview.SingleCornerRadius.HasValue)
+                {
+                    CanEditCornerRadius = true;
+                    NumCornerRadius = preview.SingleCornerRadius.Value.ToString("0.00", CultureInfo.InvariantCulture);
+                }
+                else
+                {
+                    CanEditCornerRadius = false;
+                    NumCornerRadius = "0.00";
+                }
+                SelectionStatusText = string.Format(CultureInfo.InvariantCulture, "{0} ({1:0.0} × {2:0.0} mm)", preview.SingleShapeName ?? string.Empty, bounds.Width, bounds.Height);
+            }
+            else
+            {
+                CanEditCornerRadius = false;
+                NumRot = "0.0";
+                SelectionStatusText = string.Format(CultureInfo.InvariantCulture, "{0} items ({1:0.0} × {2:0.0} mm)", preview.SelectedCount, bounds.Width, bounds.Height);
             }
         }
         finally

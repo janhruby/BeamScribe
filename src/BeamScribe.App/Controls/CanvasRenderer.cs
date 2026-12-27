@@ -22,7 +22,8 @@ public sealed record CanvasRenderState(
     CanvasTool ActiveTool,
     Point2D DragStartWorld,
     Point2D DragCurrentWorld,
-    bool ShiftPressed);
+    bool ShiftPressed,
+    Matrix2D? DragDeltaMatrix = null);
 
 public sealed class CanvasRenderer : IDisposable
 {
@@ -130,7 +131,7 @@ public sealed class CanvasRenderer : IDisposable
         canvas.Save();
         canvas.ClipRect(new SKRect(CanvasViewport.RulerPx, CanvasViewport.RulerPx, viewW, viewH));
         DrawWorkBed(canvas, viewport, viewW, viewH, state.Machine);
-        DrawShapes(canvas, viewport, viewW, viewH, state.Document, state.SelectedIds);
+        DrawShapes(canvas, viewport, viewW, viewH, state.Document, state.SelectedIds, state.DragDeltaMatrix);
         DrawToolpathOverlay(canvas, viewport, state);
         DrawSelectionGizmo(canvas, viewport, state.SelectionBounds);
         DrawInteractivePreview(canvas, viewport, state);
@@ -234,7 +235,14 @@ public sealed class CanvasRenderer : IDisposable
             Math.Max(bl.Y, tr.Y)).Inflate(marginMm);
     }
 
-    private void DrawShapes(SKCanvas canvas, CanvasViewport viewport, float viewW, float viewH, LaserDocument doc, IReadOnlySet<Guid> selectedIds)
+    private void DrawShapes(
+        SKCanvas canvas,
+        CanvasViewport viewport,
+        float viewW,
+        float viewH,
+        LaserDocument doc,
+        IReadOnlySet<Guid> selectedIds,
+        Matrix2D? dragDeltaMatrix)
     {
         const double renderToleranceMm = 0.08;
         LastDrawnLeafCount = 0;
@@ -270,6 +278,35 @@ public sealed class CanvasRenderer : IDisposable
         float normalStrokeWidth = 1.4f / zoomF;
         float minDashWorld = 1.0f / zoomF;
 
+        bool hasDragDelta = dragDeltaMatrix.HasValue && dragDeltaMatrix.Value != Matrix2D.Identity && selectedIds.Count > 0;
+        Matrix2D dragDelta = hasDragDelta ? dragDeltaMatrix!.Value : Matrix2D.Identity;
+        SKMatrix skDragDelta = SKMatrix.Identity;
+        float dragStrokeWidth = selectedStrokeWidth;
+        if (hasDragDelta)
+        {
+            skDragDelta = new SKMatrix(
+                (float)dragDelta.M11,
+                (float)dragDelta.M12,
+                (float)dragDelta.Tx,
+                (float)dragDelta.M21,
+                (float)dragDelta.M22,
+                (float)dragDelta.Ty,
+                0f,
+                0f,
+                1f);
+
+            var (dsx, dsy) = dragDelta.GetScaleFactors();
+            double scaleMag = Math.Sqrt(Math.Abs(dsx * dsy));
+            if (double.IsFinite(scaleMag) && scaleMag > 1e-4)
+            {
+                float compensated = (float)(selectedStrokeWidth / scaleMag);
+                if (float.IsFinite(compensated) && compensated > 0f)
+                {
+                    dragStrokeWidth = compensated;
+                }
+            }
+        }
+
         canvas.Save();
         canvas.Translate(panXF, panYF);
         canvas.Scale(zoomF, -zoomF);
@@ -278,69 +315,90 @@ public sealed class CanvasRenderer : IDisposable
             foreach (var shape in doc.Shapes)
             {
                 if (!shape.IsVisible) continue;
+                bool isSelected = selectedIds.Contains(shape.Id);
+                bool applyDragDelta = hasDragDelta && isSelected;
+
                 var shapeBounds = shape.GetWorldBounds(renderToleranceMm);
+                if (applyDragDelta && !shapeBounds.IsEmpty)
+                {
+                    shapeBounds = dragDelta.TransformBounds(shapeBounds);
+                }
                 if (shapeBounds.IsEmpty || !shapeBounds.Intersects(visibleWorldBounds))
                 {
                     LastCulledShapeCount++;
                     continue;
                 }
 
-                bool isSelected = selectedIds.Contains(shape.Id);
-
-                foreach (var (leaf, worldTransform) in shape.EnumerateLeafShapesWithTransform())
+                if (applyDragDelta)
                 {
-                    if (!leaf.IsVisible) continue;
-                    LaserLayer? layer = null;
-                    SKColor color = DefaultShapeColor;
-                    if (_layerMap.TryGetValue(leaf.LayerId, out var layerInfo))
+                    canvas.Save();
+                    canvas.Concat(in skDragDelta);
+                }
+                try
+                {
+                    foreach (var (leaf, worldTransform) in shape.EnumerateLeafShapesWithTransform())
                     {
-                        layer = layerInfo.Layer;
-                        if (!layer.IsVisible) continue;
-                        color = layerInfo.Color;
-                    }
-
-                    var leafBounds = leaf.GetWorldBounds(worldTransform, renderToleranceMm);
-                    if (leafBounds.IsEmpty || !leafBounds.Intersects(visibleWorldBounds))
-                    {
-                        LastCulledShapeCount++;
-                        continue;
-                    }
-
-                    bool isFill = layer?.Mode == LaserOperationMode.Fill;
-
-                    var polys = leaf.GetCachedWorldPolylines(worldTransform, renderToleranceMm);
-                    if (polys.Count == 0) continue;
-
-                    LastDrawnLeafCount++;
-
-                    var skPath = GetOrBuildWorldPath(leaf, polys);
-                    if (isFill)
-                    {
-                        _shapeFill.Color = color.WithAlpha(65);
-                        canvas.DrawPath(skPath, _shapeFill);
-                    }
-
-                    _shapeStroke.Color = color;
-                    _shapeStroke.StrokeWidth = isSelected ? selectedStrokeWidth : normalStrokeWidth;
-                    bool isDashed = layer?.Mode == LaserOperationMode.Dashed;
-                    if (isDashed)
-                    {
-                        double dashMm = Math.Max(DashedPathGenerator.MinDashLengthMm, double.IsFinite(layer!.DashLengthMm) ? layer.DashLengthMm : 3.0);
-                        double gapMm = double.IsFinite(layer.DashGapMm) ? Math.Max(0.0, layer.DashGapMm) : 0.0;
-                        if (gapMm > 1e-4)
+                        if (!leaf.IsVisible) continue;
+                        LaserLayer? layer = null;
+                        SKColor color = DefaultShapeColor;
+                        if (_layerMap.TryGetValue(leaf.LayerId, out var layerInfo))
                         {
-                            float dashWorld = Math.Max(minDashWorld, (float)dashMm);
-                            float gapWorld = Math.Max(minDashWorld, (float)gapMm);
-                            if (float.IsFinite(dashWorld) && float.IsFinite(gapWorld) && dashWorld > 0f && gapWorld > 0f)
+                            layer = layerInfo.Layer;
+                            if (!layer.IsVisible) continue;
+                            color = layerInfo.Color;
+                        }
+
+                        var leafBounds = leaf.GetWorldBounds(worldTransform, renderToleranceMm);
+                        if (applyDragDelta && !leafBounds.IsEmpty)
+                        {
+                            leafBounds = dragDelta.TransformBounds(leafBounds);
+                        }
+                        if (leafBounds.IsEmpty || !leafBounds.Intersects(visibleWorldBounds))
+                        {
+                            LastCulledShapeCount++;
+                            continue;
+                        }
+
+                        bool isFill = layer?.Mode == LaserOperationMode.Fill;
+
+                        var polys = leaf.GetCachedWorldPolylines(worldTransform, renderToleranceMm);
+                        if (polys.Count == 0) continue;
+
+                        LastDrawnLeafCount++;
+
+                        var skPath = GetOrBuildWorldPath(leaf, polys);
+                        if (isFill)
+                        {
+                            _shapeFill.Color = color.WithAlpha(65);
+                            canvas.DrawPath(skPath, _shapeFill);
+                        }
+
+                        _shapeStroke.Color = color;
+                        _shapeStroke.StrokeWidth = applyDragDelta ? dragStrokeWidth : (isSelected ? selectedStrokeWidth : normalStrokeWidth);
+                        bool isDashed = layer?.Mode == LaserOperationMode.Dashed;
+                        if (isDashed)
+                        {
+                            double dashMm = Math.Max(DashedPathGenerator.MinDashLengthMm, double.IsFinite(layer!.DashLengthMm) ? layer.DashLengthMm : 3.0);
+                            double gapMm = double.IsFinite(layer.DashGapMm) ? Math.Max(0.0, layer.DashGapMm) : 0.0;
+                            if (gapMm > 1e-4)
                             {
-                                _shapeStroke.PathEffect = GetOrCreateDashEffect(dashWorld, gapWorld);
-                                try
+                                float dashWorld = Math.Max(minDashWorld, (float)dashMm);
+                                float gapWorld = Math.Max(minDashWorld, (float)gapMm);
+                                if (float.IsFinite(dashWorld) && float.IsFinite(gapWorld) && dashWorld > 0f && gapWorld > 0f)
+                                {
+                                    _shapeStroke.PathEffect = GetOrCreateDashEffect(dashWorld, gapWorld);
+                                    try
+                                    {
+                                        canvas.DrawPath(skPath, _shapeStroke);
+                                    }
+                                    finally
+                                    {
+                                        _shapeStroke.PathEffect = null;
+                                    }
+                                }
+                                else
                                 {
                                     canvas.DrawPath(skPath, _shapeStroke);
-                                }
-                                finally
-                                {
-                                    _shapeStroke.PathEffect = null;
                                 }
                             }
                             else
@@ -353,9 +411,12 @@ public sealed class CanvasRenderer : IDisposable
                             canvas.DrawPath(skPath, _shapeStroke);
                         }
                     }
-                    else
+                }
+                finally
+                {
+                    if (applyDragDelta)
                     {
-                        canvas.DrawPath(skPath, _shapeStroke);
+                        canvas.Restore();
                     }
                 }
             }

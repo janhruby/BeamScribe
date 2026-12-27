@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -191,6 +192,227 @@ public class AsyncWorkflowAndDragDeferralTests
                 canvas.CommitMutationDrag();
                 vm.LastOverlayBuildTask?.GetAwaiter().GetResult();
                 Assert.Equal(1, Volatile.Read(ref generateCalls));
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+        });
+    }
+
+    [Fact]
+    public void LaserCanvasControl_DragMoveRotateAndMultiResize_ZeroPathRebuildsAndAccurateCommitUndoAndLostCapture()
+    {
+        RunOnStaThread(() =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeGpuDragTest_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var store = new JsonStore(tempDir);
+                using var vm = new MainViewModel(new RecordingDialogService(), store, new StubUpdateService());
+                vm.SnapToGrid = false;
+
+                var ellipse1 = new EllipseShape
+                {
+                    Name = "Ellipse 1",
+                    LayerId = vm.Document.Layers[0].Id,
+                    LocalWidth = 40,
+                    LocalHeight = 40,
+                    Transform = Matrix2D.CreateTranslation(20, 20)
+                };
+                var ellipse2 = new EllipseShape
+                {
+                    Name = "Ellipse 2",
+                    LayerId = vm.Document.Layers[0].Id,
+                    LocalWidth = 40,
+                    LocalHeight = 40,
+                    Transform = Matrix2D.CreateTranslation(80, 20)
+                };
+                vm.Document.Shapes.Add(ellipse1);
+                vm.Document.Shapes.Add(ellipse2);
+                vm.Selection.AddRange([ellipse1.Id, ellipse2.Id]);
+
+                var canvas = new LaserCanvasControl();
+                vm.AttachCanvas(canvas);
+                int undoPushCount = 0;
+                canvas.AboutToMutateDocument += _ => undoPushCount++;
+
+                var viewport = new CanvasViewport();
+                viewport.ZoomToFit(824, 624, 400, 400);
+                using var surface = SkiaSharp.SKSurface.Create(new SkiaSharp.SKImageInfo(824, 624));
+                using var renderer = new CanvasRenderer();
+
+                // Initial warm render
+                renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, canvas.BuildRenderStateForTest());
+                Assert.Equal(2, renderer.LastRebuiltPathCount);
+                renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, canvas.BuildRenderStateForTest());
+                Assert.Equal(0, renderer.LastRebuiltPathCount);
+
+                var origT1 = ellipse1.Transform;
+                var origT2 = ellipse2.Transform;
+                var startBounds = vm.Selection.GetSelectionBounds(vm.Document);
+
+                // 1. Move drag: zero SKPath rebuilds, transforms untouched until commit, TransformBar updates live
+                canvas.BeginMoveDragForTest(new Point2D(50, 40));
+                canvas.ApplyMoveDrag(new Point2D(60, 45));
+                Assert.Equal(origT1, ellipse1.Transform);
+                Assert.Equal(origT2, ellipse2.Transform);
+                Assert.Equal((startBounds.MinX + 10).ToString("0.00", CultureInfo.InvariantCulture), vm.TransformBar.NumX);
+                Assert.Equal((startBounds.MinY + 5).ToString("0.00", CultureInfo.InvariantCulture), vm.TransformBar.NumY);
+                Assert.Equal(
+                    string.Format(CultureInfo.InvariantCulture, "2 items ({0:0.0} × {1:0.0} mm)", startBounds.Width, startBounds.Height),
+                    vm.TransformBar.SelectionStatusText);
+                renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, canvas.BuildRenderStateForTest());
+                Assert.Equal(0, renderer.LastRebuiltPathCount);
+
+                canvas.ApplyMoveDrag(new Point2D(75, 55));
+                Assert.Equal(origT1, ellipse1.Transform);
+                Assert.Equal((startBounds.MinX + 25).ToString("0.00", CultureInfo.InvariantCulture), vm.TransformBar.NumX);
+                Assert.Equal((startBounds.MinY + 15).ToString("0.00", CultureInfo.InvariantCulture), vm.TransformBar.NumY);
+                renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, canvas.BuildRenderStateForTest());
+                Assert.Equal(0, renderer.LastRebuiltPathCount);
+                Assert.False(vm.UndoRedo.CanUndo);
+
+                canvas.CommitMutationDrag();
+                Assert.True(vm.UndoRedo.CanUndo);
+                Assert.Equal(1, undoPushCount);
+                Assert.Equal(Matrix2D.CreateTranslation(45, 35), ellipse1.Transform);
+                Assert.Equal(Matrix2D.CreateTranslation(105, 35), ellipse2.Transform);
+                Assert.Null(canvas.BuildRenderStateForTest().DragDeltaMatrix);
+
+                // Warm renderer after commit
+                renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, canvas.BuildRenderStateForTest());
+                Assert.Equal(2, renderer.LastRebuiltPathCount);
+
+                // 2. Rotate drag: zero SKPath rebuilds
+                var preRotT1 = ellipse1.Transform;
+                var preRotT2 = ellipse2.Transform;
+                canvas.BeginRotateDragForTest(new Point2D(95, 75));
+                canvas.ApplyRotateDrag(new Point2D(115, 55));
+                Assert.Equal(preRotT1, ellipse1.Transform);
+                Assert.Equal(preRotT2, ellipse2.Transform);
+                renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, canvas.BuildRenderStateForTest());
+                Assert.Equal(0, renderer.LastRebuiltPathCount);
+
+                canvas.ApplyRotateDrag(new Point2D(115, 35));
+                renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, canvas.BuildRenderStateForTest());
+                Assert.Equal(0, renderer.LastRebuiltPathCount);
+
+                canvas.CommitMutationDrag();
+                Assert.Equal(2, undoPushCount);
+                Assert.NotEqual(preRotT1, ellipse1.Transform);
+
+                // Warm renderer after rotate commit
+                renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, canvas.BuildRenderStateForTest());
+                Assert.Equal(2, renderer.LastRebuiltPathCount);
+
+                // 3. Multi-shape resize drag: zero SKPath rebuilds
+                var preResizeT1 = ellipse1.Transform;
+                var preResizeBounds = vm.Selection.GetSelectionBounds(vm.Document);
+                canvas.BeginResizeDragForTest(handleIndex: 4, new Point2D(preResizeBounds.MaxX, preResizeBounds.Center.Y));
+                canvas.ApplyResizeDrag(new Point2D(preResizeBounds.MaxX + 20, preResizeBounds.Center.Y));
+                Assert.Equal(preResizeT1, ellipse1.Transform);
+                renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, canvas.BuildRenderStateForTest());
+                Assert.Equal(0, renderer.LastRebuiltPathCount);
+
+                canvas.ApplyResizeDrag(new Point2D(preResizeBounds.MaxX + 40, preResizeBounds.Center.Y));
+                renderer.Render(surface.Canvas, 824, 824f, 624f, viewport, canvas.BuildRenderStateForTest());
+                Assert.Equal(0, renderer.LastRebuiltPathCount);
+
+                canvas.CommitMutationDrag();
+                Assert.Equal(3, undoPushCount);
+                Assert.NotEqual(preResizeT1, ellipse1.Transform);
+
+                // 4. Undo restores pre-drag state cleanly step by step
+                vm.UndoCommand.Execute(null);
+                Assert.Equal(preResizeT1, vm.Document.Shapes[0].Transform);
+                vm.UndoCommand.Execute(null);
+                Assert.Equal(preRotT1, vm.Document.Shapes[0].Transform);
+                vm.UndoCommand.Execute(null);
+                Assert.Equal(origT1, vm.Document.Shapes[0].Transform);
+                Assert.Equal(origT2, vm.Document.Shapes[1].Transform);
+                Assert.False(vm.UndoRedo.CanUndo);
+
+                // 5. Lost mouse capture clears preview state and leaves shapes untouched with no undo entry
+                vm.Selection.AddRange([vm.Document.Shapes[0].Id, vm.Document.Shapes[1].Id]);
+                canvas.BeginMoveDragForTest(new Point2D(50, 40));
+                canvas.ApplyMoveDrag(new Point2D(90, 80));
+                Assert.NotNull(canvas.BuildRenderStateForTest().DragDeltaMatrix);
+                canvas.HandleLostMouseCaptureForTest();
+                Assert.Null(canvas.BuildRenderStateForTest().DragDeltaMatrix);
+                Assert.Equal(origT1, vm.Document.Shapes[0].Transform);
+                Assert.Equal(origT2, vm.Document.Shapes[1].Transform);
+                Assert.False(vm.UndoRedo.CanUndo);
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+        });
+    }
+
+    [Fact]
+    public void LaserCanvasControl_SingleAxisAlignedRoundedRectResize_UpdatesCornerRadiusLiveAndRestoresOnLostCapture()
+    {
+        RunOnStaThread(() =>
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeRoundedResizeTest_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var store = new JsonStore(tempDir);
+                using var vm = new MainViewModel(new RecordingDialogService(), store, new StubUpdateService());
+                vm.SnapToGrid = false;
+
+                var rect = new RectangleShape
+                {
+                    Name = "Rounded Box",
+                    LayerId = vm.Document.Layers[0].Id,
+                    LocalWidth = 40,
+                    LocalHeight = 40,
+                    CornerRadius = 15,
+                    Transform = Matrix2D.CreateTranslation(10, 10)
+                };
+                vm.Document.Shapes.Add(rect);
+                vm.Selection.SelectSingle(rect.Id);
+
+                var canvas = new LaserCanvasControl();
+                vm.AttachCanvas(canvas);
+                int undoPushCount = 0;
+                canvas.AboutToMutateDocument += _ => undoPushCount++;
+
+                // Shrink height to 10mm: CornerRadius must clamp live to 5.00mm
+                canvas.BeginResizeDragForTest(handleIndex: 6, new Point2D(30, 50));
+                canvas.ApplyResizeDrag(new Point2D(30, 20));
+                Assert.Equal(40, rect.LocalWidth, 3);
+                Assert.Equal(10, rect.LocalHeight, 3);
+                Assert.Equal(5, rect.CornerRadius, 3);
+                Assert.Equal("10.00", vm.TransformBar.NumH);
+                Assert.Equal("5.00", vm.TransformBar.NumCornerRadius);
+                Assert.Null(canvas.BuildRenderStateForTest().DragDeltaMatrix);
+                Assert.False(vm.UndoRedo.CanUndo);
+
+                // Lost capture restores original dimensions and original corner radius without pushing undo
+                canvas.HandleLostMouseCaptureForTest();
+                Assert.Equal(40, rect.LocalWidth, 3);
+                Assert.Equal(40, rect.LocalHeight, 3);
+                Assert.Equal(15, rect.CornerRadius, 3);
+                Assert.False(vm.UndoRedo.CanUndo);
+
+                // Now shrink and commit, then verify Undo restores pre-drag CornerRadius = 15
+                canvas.BeginResizeDragForTest(handleIndex: 6, new Point2D(30, 50));
+                canvas.ApplyResizeDrag(new Point2D(30, 20));
+                canvas.CommitMutationDrag();
+                Assert.Equal(1, undoPushCount);
+                Assert.True(vm.UndoRedo.CanUndo);
+                Assert.Equal(5, rect.CornerRadius, 3);
+
+                vm.UndoCommand.Execute(null);
+                var restored = Assert.IsType<RectangleShape>(vm.Document.Shapes[0]);
+                Assert.Equal(40, restored.LocalWidth, 3);
+                Assert.Equal(40, restored.LocalHeight, 3);
+                Assert.Equal(15, restored.CornerRadius, 3);
             }
             finally
             {
