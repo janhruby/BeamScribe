@@ -142,20 +142,6 @@
             </Border>
         </Grid>
 
-        <!-- Explicit Safety Acknowledgment Checkbox (WCAG G155) -->
-        <Border Grid.Row="6"
-                Background="{StaticResource BgPanelBrush}"
-                BorderBrush="{StaticResource BorderBrushDark}"
-                BorderThickness="1"
-                CornerRadius="6"
-                Padding="12,10">
-            <CheckBox x:Name="SafetyAckCheckBox"
-                      IsChecked="{Binding IsSafetyAcknowledged}"
-                      FocusVisualStyle="{StaticResource SharedKeyboardFocusVisualStyle}"
-                      AutomationProperties.HelpText="Check this box to enable the Start Laser Job button."
-                      Content="I have verified material placement, laser focus, safety eyewear, and a clear work area."/>
-        </Border>
-
         <!-- Action Buttons (Safe Cancel focused by default) -->
         <StackPanel Grid.Row="8"
                     Orientation="Horizontal"
@@ -170,7 +156,6 @@
                     AutomationProperties.HelpText="Cancel and return to Ready without sending G-code."/>
             <Button x:Name="StartBurnButton"
                     Content="Start Laser Job"
-                    IsEnabled="{Binding IsSafetyAcknowledged}"
                     Style="{StaticResource AccentButtonStyle}"
                     MinWidth="136"
                     Click="OnStartBurnClick"
