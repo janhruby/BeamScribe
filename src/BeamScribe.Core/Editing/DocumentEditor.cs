@@ -19,10 +19,10 @@ public static class DocumentEditor
 {
     public const double MaxOffsetMm = 5_000.0;
 
-    private static readonly string[] LayerPalette =
+    public static IReadOnlyList<string> LayerPalette { get; } = Array.AsReadOnly(new[]
     {
-        "#DC2626", "#2563EB", "#059669", "#D97706", "#7C3AED", "#DB2777", "#0891B2", "#111827"
-    };
+        "#DC2626", "#2563EB", "#059669", "#C25E00", "#7C3AED", "#DB2777", "#0891B2", "#111827"
+    });
 
     public static List<ShapeItem> GetSelectedShapes(LaserDocument doc, IReadOnlyCollection<Guid> selectedIds)
     {
@@ -596,7 +596,7 @@ public static class DocumentEditor
         var layer = new LaserLayer
         {
             Name = $"{order:00} - Layer",
-            ColorHex = LayerPalette[order % LayerPalette.Length],
+            ColorHex = LayerPalette[order % LayerPalette.Count],
             Order = order
         };
         doc.Layers.Add(layer);
