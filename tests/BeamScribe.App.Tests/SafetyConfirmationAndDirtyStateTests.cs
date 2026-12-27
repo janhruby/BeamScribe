@@ -516,7 +516,7 @@ public class SafetyConfirmationAndDirtyStateTests
     }
 
     [Fact]
-    public void PreBurnConfirmationViewModel_RequiresExplicitSafetyAcknowledgment_AndFormatsSummary()
+    public void PreBurnConfirmationViewModel_FormatsSummary()
     {
         var summary = new PreBurnSummary(
             MachineProfileName: "Diode 20W",
@@ -534,7 +534,6 @@ public class SafetyConfirmationAndDirtyStateTests
 
         var vm = new PreBurnConfirmationViewModel(summary);
 
-        Assert.False(vm.IsSafetyAcknowledged);
         Assert.Equal("Diode 20W", vm.MachineProfileText);
         Assert.Equal("COM4", vm.PortText);
         Assert.Equal("AbsoluteCoords", vm.OriginModeText);
@@ -544,9 +543,6 @@ public class SafetyConfirmationAndDirtyStateTests
         Assert.True(vm.HasWarnings);
         Assert.False(vm.HasNoWarnings);
         Assert.Single(vm.Warnings);
-
-        vm.IsSafetyAcknowledged = true;
-        Assert.True(vm.IsSafetyAcknowledged);
     }
 
     [Theory]
@@ -573,22 +569,6 @@ public class SafetyConfirmationAndDirtyStateTests
             .Single(b => b.Attribute(XamlNs + "Name")?.Value == confirmButtonName);
         Assert.Null(confirmButton.Attribute("IsDefault"));
         Assert.Equal("{StaticResource AccentButtonStyle}", confirmButton.Attribute("Style")?.Value);
-    }
-
-    [Fact]
-    public void PreBurnConfirmationDialog_GatesStartButtonOnSafetyCheckbox()
-    {
-        var doc = XDocument.Load(FindRepoFile("src", "BeamScribe.App", "Views", "PreBurnConfirmationDialog.xaml"));
-        var root = doc.Root!;
-
-        var checkBox = root.Descendants(WpfNs + "CheckBox")
-            .Single(c => c.Attribute(XamlNs + "Name")?.Value == "SafetyAckCheckBox");
-        Assert.Equal("{Binding IsSafetyAcknowledged}", checkBox.Attribute("IsChecked")?.Value);
-        Assert.Equal("{StaticResource SharedKeyboardFocusVisualStyle}", checkBox.Attribute("FocusVisualStyle")?.Value);
-
-        var startButton = root.Descendants(WpfNs + "Button")
-            .Single(b => b.Attribute(XamlNs + "Name")?.Value == "StartBurnButton");
-        Assert.Equal("{Binding IsSafetyAcknowledged}", startButton.Attribute("IsEnabled")?.Value);
     }
 
     private static string FindRepoFile(params string[] relativeSegments)

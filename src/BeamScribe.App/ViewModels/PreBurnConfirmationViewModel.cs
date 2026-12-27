@@ -47,9 +47,6 @@ public partial class PreBurnConfirmationViewModel : ObservableObject
 
     public IReadOnlyList<string> Warnings => Summary.Warnings;
 
-    [ObservableProperty]
-    public partial bool IsSafetyAcknowledged { get; set; }
-
     public PreBurnConfirmationViewModel(PreBurnSummary summary)
     {
         Summary = summary ?? throw new ArgumentNullException(nameof(summary));

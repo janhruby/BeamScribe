@@ -83,7 +83,7 @@ public partial class MainWindow : Window
             if (await ViewModel.ConfirmCloseAsync())
             {
                 _allowClose = true;
-                Close();
+                _ = Dispatcher.BeginInvoke(Close);
             }
         }
         finally
