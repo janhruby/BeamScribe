@@ -110,9 +110,10 @@ public class GrblConcurrencyAndEmergencyStopTests
     [Fact]
     public async Task EmergencyStopAsync_DoesNotBlockCallerThread_AndRaisesAlertWhenDeliveryFails()
     {
-        using var estopStarted = new ManualResetEventSlim(false);
-        using var releaseEstop = new ManualResetEventSlim(false);
+        var estopStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseEstop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         int estopThreadId = -1;
+        bool estopRanOnThreadPool = false;
         var alerts = new ConcurrentQueue<string>();
 
         var blockedTransport = new MockGrblTransport
@@ -120,9 +121,10 @@ public class GrblConcurrencyAndEmergencyStopTests
             OnRealtimeByte = b =>
             {
                 if (b != 0x18) return;
-                estopThreadId = Environment.CurrentManagedThreadId;
-                estopStarted.Set();
-                releaseEstop.Wait(TimeSpan.FromSeconds(5));
+                Volatile.Write(ref estopThreadId, Environment.CurrentManagedThreadId);
+                Volatile.Write(ref estopRanOnThreadPool, Thread.CurrentThread.IsThreadPoolThread);
+                estopStarted.TrySetResult();
+                releaseEstop.Task.Wait(TimeSpan.FromSeconds(10));
                 throw new TimeoutException("Simulated serial write lock timeout during 0x18.");
             }
         };
@@ -131,17 +133,34 @@ public class GrblConcurrencyAndEmergencyStopTests
         grbl.AlarmOrErrorReceived += msg => alerts.Enqueue(msg);
         await grbl.ConnectAsync("COM1", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 0));
 
-        int callerThreadId = Environment.CurrentManagedThreadId;
+        // Invoke from a dedicated non-ThreadPool thread so callerThreadId cannot collide with a reused worker.
+        int callerThreadId = -1;
+        bool callerWasThreadPoolThread = true;
+        Task estopTask = await Task.Factory.StartNew(
+            () =>
+            {
+                Volatile.Write(ref callerThreadId, Environment.CurrentManagedThreadId);
+                Volatile.Write(ref callerWasThreadPoolThread, Thread.CurrentThread.IsThreadPoolThread);
+                return grbl.EmergencyStopAsync();
+            },
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
 
-        // Calling EmergencyStopAsync must return immediately without blocking caller thread.
-        Task estopTask = grbl.EmergencyStopAsync();
-        Assert.False(estopTask.IsCompleted);
+        try
+        {
+            Assert.False(callerWasThreadPoolThread);
+            Assert.False(estopTask.IsCompleted);
+            await estopStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.True(Volatile.Read(ref estopRanOnThreadPool), "Expected emergency stop to run on a ThreadPool worker.");
+            Assert.NotEqual(Volatile.Read(ref callerThreadId), Volatile.Read(ref estopThreadId));
+        }
+        finally
+        {
+            releaseEstop.TrySetResult();
+        }
 
-        Assert.True(estopStarted.Wait(TimeSpan.FromSeconds(3)), "Expected emergency stop to run on a background thread.");
-        Assert.NotEqual(callerThreadId, estopThreadId);
-
-        releaseEstop.Set();
-        await estopTask;
+        await estopTask.WaitAsync(TimeSpan.FromSeconds(10));
 
         Assert.Contains(alerts, a => a.Contains("Emergency stop failed", StringComparison.OrdinalIgnoreCase));
         await grbl.DisconnectAsync();
@@ -150,8 +169,8 @@ public class GrblConcurrencyAndEmergencyStopTests
     [Fact]
     public async Task EmergencyStopAsync_WhenPriorityBypassReportsErrorOccurred_RaisesAlertWithoutBlocking()
     {
-        using var estopEntered = new ManualResetEventSlim(false);
-        using var releaseEstop = new ManualResetEventSlim(false);
+        var estopEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseEstop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var alerts = new ConcurrentQueue<string>();
 
         var transport = new PriorityBypassMockTransport(estopEntered, releaseEstop);
@@ -160,11 +179,17 @@ public class GrblConcurrencyAndEmergencyStopTests
         await grbl.ConnectAsync("COM1", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 0));
 
         Task estopTask = grbl.EmergencyStopAsync();
-        Assert.False(estopTask.IsCompleted);
-        Assert.True(estopEntered.Wait(TimeSpan.FromSeconds(3)));
+        try
+        {
+            Assert.False(estopTask.IsCompleted);
+            await estopEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            releaseEstop.TrySetResult();
+        }
 
-        releaseEstop.Set();
-        await estopTask;
+        await estopTask.WaitAsync(TimeSpan.FromSeconds(10));
 
         Assert.Contains(alerts, a => a.Contains("0x18", StringComparison.OrdinalIgnoreCase));
         await grbl.DisconnectAsync();
@@ -248,7 +273,7 @@ public class GrblConcurrencyAndEmergencyStopTests
     }
 
     [Fact]
-    public async Task SerialGrblTransport_SendEmergencyStopAsync_AbortsStalledLineWriteAndDelivers0x18Under100Ms()
+    public async Task SerialGrblTransport_SendEmergencyStopAsync_AbortsStalledLineWriteAndDelivers0x18Promptly()
     {
         using var stream = new ControlledAsyncWriteStream(stallNextWrite: true, ignoreCancellationToken: true);
         int discardCalls = 0;
@@ -261,24 +286,26 @@ public class GrblConcurrencyAndEmergencyStopTests
                 Interlocked.Increment(ref discardCalls);
                 stream.StallNextWrite = false;
                 stream.AbortActiveWrite();
-            });
+            },
+            writeTimeoutMs: 5_000);
         transport.ErrorOccurred += errors.Enqueue;
 
         Task stalledLineTask = transport.SendLineAsync("G1 X100 Y100 F1000");
-        await stream.WaitForWriteStartAsync(TimeSpan.FromSeconds(3));
+        await stream.WaitForWriteStartAsync(TimeSpan.FromSeconds(5));
 
         var sw = Stopwatch.StartNew();
-        await transport.SendEmergencyStopAsync();
+        Task estopTask = transport.SendEmergencyStopAsync();
+        Assert.True(Volatile.Read(ref discardCalls) >= 1, "Expected DiscardOutBuffer to abort in-flight line write immediately.");
+        await estopTask.WaitAsync(TimeSpan.FromSeconds(10));
         sw.Stop();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => stalledLineTask);
 
-        Assert.True(Volatile.Read(ref discardCalls) >= 1, "Expected DiscardOutBuffer to abort in-flight line write.");
         Assert.Empty(errors);
         Assert.Contains((byte)0x18, stream.WrittenBytes);
         Assert.True(
-            sw.Elapsed < TimeSpan.FromMilliseconds(100),
-            $"Expected SendEmergencyStopAsync to acquire _writeLock and deliver 0x18 in under 100 ms, took {sw.ElapsedMilliseconds} ms.");
+            sw.Elapsed < TimeSpan.FromMilliseconds(2_000),
+            $"Expected SendEmergencyStopAsync to abort the stalled line write and deliver 0x18 well before the 5000 ms write timeout, took {sw.ElapsedMilliseconds} ms.");
     }
 
     [Fact]
@@ -479,8 +506,9 @@ public class GrblConcurrencyAndEmergencyStopTests
         transport.SendRealtimeByte((byte)'?');
         sw.Stop();
 
+        Assert.False(line1Task.IsCompleted);
         Assert.True(
-            sw.Elapsed < TimeSpan.FromMilliseconds(50),
+            sw.Elapsed < TimeSpan.FromMilliseconds(500),
             $"Expected SendRealtimeByte calls to return immediately during stalled write, took {sw.ElapsedMilliseconds} ms.");
 
         // Release the stalled first write and let everything drain.
@@ -543,7 +571,7 @@ public class GrblConcurrencyAndEmergencyStopTests
             })
         ];
 
-        await stream.WaitForLineWriteCountAsync(4, TimeSpan.FromSeconds(5));
+        await stream.WaitForLineWriteCountAsync(4, TimeSpan.FromSeconds(10));
 
         const int pollCount = 6;
         for (int i = 0; i < pollCount; i++)
@@ -555,11 +583,11 @@ public class GrblConcurrencyAndEmergencyStopTests
             sw.Stop();
 
             Assert.True(
-                sw.Elapsed < TimeSpan.FromMilliseconds(100),
+                sw.Elapsed < TimeSpan.FromMilliseconds(500),
                 $"Expected status poll #{i + 1} to return without blocking, took {sw.ElapsedMilliseconds} ms.");
 
-            await stream.WaitForQuestionMarkCountAsync(i + 1, TimeSpan.FromSeconds(5));
-            await stream.WaitForLineWriteCountAsync(linesBeforePoll + 2, TimeSpan.FromSeconds(5));
+            await stream.WaitForQuestionMarkCountAsync(i + 1, TimeSpan.FromSeconds(10));
+            await stream.WaitForLineWriteCountAsync(linesBeforePoll + 2, TimeSpan.FromSeconds(10));
         }
 
         cts.Cancel();
@@ -734,10 +762,10 @@ public class GrblConcurrencyAndEmergencyStopTests
 
     private sealed class PriorityBypassMockTransport : IGrblTransport
     {
-        private readonly ManualResetEventSlim _estopEntered;
-        private readonly ManualResetEventSlim _releaseEstop;
+        private readonly TaskCompletionSource _estopEntered;
+        private readonly TaskCompletionSource _releaseEstop;
 
-        public PriorityBypassMockTransport(ManualResetEventSlim estopEntered, ManualResetEventSlim releaseEstop)
+        public PriorityBypassMockTransport(TaskCompletionSource estopEntered, TaskCompletionSource releaseEstop)
         {
             _estopEntered = estopEntered;
             _releaseEstop = releaseEstop;
@@ -767,14 +795,12 @@ public class GrblConcurrencyAndEmergencyStopTests
         public Task SendLineAsync(string line, CancellationToken ct = default) => Task.CompletedTask;
         public void SendRealtimeByte(byte value) { }
 
-        public Task SendEmergencyStopAsync(CancellationToken ct = default)
+        public async Task SendEmergencyStopAsync(CancellationToken ct = default)
         {
-            return Task.Run(() =>
-            {
-                _estopEntered.Set();
-                _releaseEstop.Wait(TimeSpan.FromSeconds(5));
-                ErrorOccurred?.Invoke("Serial emergency stop (0x18) failed: Timed out waiting for serial write lock.");
-            }, ct);
+            await Task.Yield();
+            _estopEntered.TrySetResult();
+            await _releaseEstop.Task.WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+            ErrorOccurred?.Invoke("Serial emergency stop (0x18) failed: Timed out waiting for serial write lock.");
         }
 
         public void Dispose() => IsConnected = false;

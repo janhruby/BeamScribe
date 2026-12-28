@@ -44,13 +44,22 @@ public sealed class DxfImporter
     }
 
     public ImportResult ImportStream(Stream stream, string groupName, LaserDocument document, ImportOptions? options = null)
+        => ImportStream(stream, groupName, document, options, MaxDxfFileBytes);
+
+    internal ImportResult ImportStream(
+        Stream stream,
+        string groupName,
+        LaserDocument document,
+        ImportOptions? options,
+        long maxFileBytes)
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxFileBytes);
         options ??= new ImportOptions();
         try
         {
-            if (stream.CanSeek && (stream.Length - stream.Position) > MaxDxfFileBytes)
+            if (stream.CanSeek && (stream.Length - stream.Position) > maxFileBytes)
             {
-                throw new InvalidDataException($"DXF file exceeds maximum supported size of {MaxDxfFileBytes / (1024 * 1024)} MB.");
+                throw new InvalidDataException(FormatMaxSizeExceededMessage(maxFileBytes));
             }
 
             DxfFile dxf;
@@ -60,7 +69,7 @@ public sealed class DxfImporter
             }
             else
             {
-                using var bounded = new BoundedReadStream(stream, MaxDxfFileBytes);
+                using var bounded = new BoundedReadStream(stream, maxFileBytes);
                 dxf = DxfFile.Load(bounded);
             }
 
@@ -79,6 +88,11 @@ public sealed class DxfImporter
                 document);
         }
     }
+
+    private static string FormatMaxSizeExceededMessage(long maxBytes)
+        => maxBytes >= 1024 * 1024
+            ? string.Create(CultureInfo.InvariantCulture, $"DXF file exceeds maximum supported size of {maxBytes / (1024 * 1024)} MB.")
+            : string.Create(CultureInfo.InvariantCulture, $"DXF file exceeds maximum supported size of {maxBytes} bytes.");
 
     public ImportResult ImportDxf(DxfFile dxf, string groupName, LaserDocument document, ImportOptions? options = null)
     {
@@ -960,7 +974,7 @@ public sealed class DxfImporter
             _bytesRead += read;
             if (_bytesRead > _maxBytes)
             {
-                throw new InvalidDataException($"DXF file exceeds maximum supported size of {_maxBytes / (1024 * 1024)} MB.");
+                throw new InvalidDataException(FormatMaxSizeExceededMessage(_maxBytes));
             }
         }
     }

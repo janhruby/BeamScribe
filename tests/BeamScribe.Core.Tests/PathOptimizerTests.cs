@@ -204,17 +204,48 @@ public class PathOptimizerTests
     [Fact]
     public async Task ToolpathOverlayCoordinator_CancellationDuringOptimization_DoesNotTriggerLimitError()
     {
-        var largeDoc = CreateOpenPolylinesDocument(20_000, LaserOperationMode.Line, passes: 1);
+        var largeDoc = LaserDocument.CreateDefault();
+        var largeLayer = largeDoc.Layers[0];
+        largeLayer.Mode = LaserOperationMode.Line;
+        largeLayer.Passes = 1;
+        largeLayer.DashLengthMm = 3.0;
+        largeLayer.DashGapMm = 2.0;
+
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstExited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        largeDoc.Shapes.Add(new SignalingPolylinesShape(
+            CreateOpenPolylines(12_000),
+            () => firstStarted.TrySetResult())
+        {
+            Name = "ManyOpenLines",
+            LayerId = largeLayer.Id
+        });
+
         var smallDoc = CreateOpenPolylinesDocument(5, LaserOperationMode.Line, passes: 1);
         var profile = new MachineProfile { MaxSValue = 1000 };
 
-        // Force exact O(N^2) on the 20k doc so the first rebuild stays in-flight long enough to be superseded
-        var generator = new ToolpathGenerator(new ToolpathLimits { MaxExactNearestNeighborPolylines = 20_000 });
+        // Force exact O(N^2) on the 12k doc so the first rebuild stays in-flight until superseded.
+        var generator = new ToolpathGenerator(new ToolpathLimits { MaxExactNearestNeighborPolylines = 12_000 });
         var secondApplied = new TaskCompletionSource<ToolpathJob?>(TaskCreationOptions.RunContinuationsAsynchronously);
         int limitErrorCount = 0;
 
         using var coordinator = new ToolpathOverlayCoordinator(
-            generator,
+            generate: (doc, prof, ct) =>
+            {
+                if (!ReferenceEquals(doc, largeDoc))
+                {
+                    return generator.Generate(doc, prof, ct);
+                }
+
+                try
+                {
+                    return generator.Generate(doc, prof, ct);
+                }
+                finally
+                {
+                    firstExited.TrySetResult();
+                }
+            },
             dispatchToUi: action => action(),
             applyOverlay: job =>
             {
@@ -226,13 +257,43 @@ public class PathOptimizerTests
             onLimitExceeded: (_, _) => Interlocked.Increment(ref limitErrorCount));
 
         coordinator.ScheduleRebuild(largeDoc, profile, reportLimitError: true);
-        await Task.Delay(25);
+        await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
         coordinator.ScheduleRebuild(smallDoc, profile, reportLimitError: true);
 
-        var applied = await secondApplied.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await firstExited.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var applied = await secondApplied.Task.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.NotNull(applied);
         Assert.Equal(5, applied!.Moves.Count(m => !m.IsTravel));
         Assert.Equal(0, Volatile.Read(ref limitErrorCount));
+    }
+
+    private sealed class SignalingPolylinesShape(List<Polyline2D> polylines, Action onEvaluate) : ShapeItem
+    {
+        public override List<Polyline2D> GetLocalPolylines(double toleranceMm = 0.05)
+        {
+            onEvaluate();
+            return polylines;
+        }
+
+        public override ShapeItem CloneWithNewIds(bool preserveIds = false)
+        {
+            var clone = new SignalingPolylinesShape(new List<Polyline2D>(polylines), onEvaluate);
+            CopyBasePropertiesTo(clone, preserveIds);
+            return clone;
+        }
+    }
+
+    private static List<Polyline2D> CreateOpenPolylines(int count)
+    {
+        var subPaths = new List<Polyline2D>(count);
+        for (int i = 0; i < count; i++)
+        {
+            double x = (i % 300) * 1.5;
+            double y = (i / 300) * 1.5;
+            subPaths.Add(new Polyline2D(new[] { new Point2D(x, y), new Point2D(x + 1.0, y) }, isClosed: false));
+        }
+
+        return subPaths;
     }
 
     private static LaserDocument CreateOpenPolylinesDocument(int count, LaserOperationMode mode, int passes)
@@ -244,19 +305,11 @@ public class PathOptimizerTests
         layer.DashLengthMm = 3.0;
         layer.DashGapMm = 2.0;
 
-        var subPaths = new List<Polyline2D>(count);
-        for (int i = 0; i < count; i++)
-        {
-            double x = (i % 300) * 1.5;
-            double y = (i / 300) * 1.5;
-            subPaths.Add(new Polyline2D(new[] { new Point2D(x, y), new Point2D(x + 1.0, y) }, isClosed: false));
-        }
-
         doc.Shapes.Add(new PathShape
         {
             Name = "ManyOpenLines",
             LayerId = layer.Id,
-            SubPaths = subPaths
+            SubPaths = CreateOpenPolylines(count)
         });
 
         return doc;
