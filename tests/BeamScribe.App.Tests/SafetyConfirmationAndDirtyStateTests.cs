@@ -571,6 +571,22 @@ public class SafetyConfirmationAndDirtyStateTests
         Assert.Equal("{StaticResource AccentButtonStyle}", confirmButton.Attribute("Style")?.Value);
     }
 
+    [Fact]
+    public void PreBurnConfirmationDialog_HelpText_MatchesTwoButtonFlowWithoutCheckbox()
+    {
+        var doc = XDocument.Load(FindRepoFile("src", "BeamScribe.App", "Views", "PreBurnConfirmationDialog.xaml"));
+        var root = doc.Root!;
+
+        Assert.Empty(root.Descendants(WpfNs + "CheckBox"));
+
+        string? helpText = root.Attribute("AutomationProperties.HelpText")?.Value;
+        Assert.False(string.IsNullOrWhiteSpace(helpText));
+        Assert.DoesNotContain("checkbox", helpText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("check", helpText, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Cancel", helpText, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Start Laser Job", helpText, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static string FindRepoFile(params string[] relativeSegments)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

@@ -11,7 +11,7 @@
         WindowStartupLocation="CenterOwner"
         Background="{StaticResource BgWindowBrush}"
         AutomationProperties.Name="Pre-Burn Safety Check"
-        AutomationProperties.HelpText="Review machine settings, job bounds, peak power, and warnings, then check the safety confirmation before starting the laser job.">
+        AutomationProperties.HelpText="Review machine settings, job bounds, peak power, and warnings, then choose Start Laser Job to begin or Cancel (Escape) to abort.">
 
     <Grid Margin="16">
         <Grid.RowDefinitions>
