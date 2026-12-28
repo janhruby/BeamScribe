@@ -61,7 +61,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path TestResults | Out-Null
           $ErrorActionPreference = 'Continue'
-          dotnet test BeamScribe.slnx -c Release --no-build --logger "console;verbosity=normal" --logger trx --results-directory TestResults 2>&1 | ForEach-Object { $_.ToString() } | Tee-Object -FilePath TestResults/test-output.log
+          dotnet test -m:1 -p:BuildInParallel=false BeamScribe.slnx -c Release --no-build --logger "console;verbosity=normal" --logger trx --results-directory TestResults 2>&1 | ForEach-Object { $_.ToString() } | Tee-Object -FilePath TestResults/test-output.log
           $exitCode = $LASTEXITCODE
           exit $exitCode
 

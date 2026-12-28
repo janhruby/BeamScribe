@@ -396,11 +396,13 @@ public class DxfImporterTests
             var err = Assert.Single(res.Issues, i => i.Code == "DXF_PARSE_ERROR");
             Assert.Equal(ImportIssueSeverity.Error, err.Severity);
             Assert.Contains("maximum supported size", err.Details, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("100 MB", err.Details, StringComparison.OrdinalIgnoreCase);
         }
 
-        using (var oversizedNonSeekable = new OversizedStubStream(canSeek: false, length: DxfImporter.MaxDxfFileBytes + 1024))
+        const long testMaxBytes = 64L * 1024;
+        using (var oversizedNonSeekable = new OversizedStubStream(canSeek: false, length: testMaxBytes + 1024))
         {
-            var res = importer.ImportStream(oversizedNonSeekable, "TooLargeStream", doc);
+            var res = importer.ImportStream(oversizedNonSeekable, "TooLargeStream", doc, options: null, maxFileBytes: testMaxBytes);
             Assert.False(res.HasGeometry);
             var err = Assert.Single(res.Issues, i => i.Code == "DXF_PARSE_ERROR");
             Assert.Equal(ImportIssueSeverity.Error, err.Severity);
