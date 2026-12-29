@@ -35,6 +35,8 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       should_publish: ${{ steps.meta.outputs.should_publish }}
       artifact_name: ${{ steps.meta.outputs.artifact_name }}
+      has_previous_release: ${{ steps.delta.outputs.has_previous_release }}
+      previous_tag: ${{ steps.delta.outputs.previous_tag }}
 
     steps:
       - name: Checkout repository
@@ -108,15 +110,61 @@ jobs:
         run: dotnet tool restore
 
       - name: Download previous release for delta updates
-        continue-on-error: true
+        id: delta
+        shell: pwsh
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
           REPO_URL: https://github.com/${{ github.repository }}
         run: |
-          dotnet vpk download github `
-            --repoUrl $env:REPO_URL `
-            --token $env:GITHUB_TOKEN `
-            --outputDir "Releases"
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = "Stop"
+
+          if ([string]::IsNullOrWhiteSpace($env:REPO)) {
+            throw "REPO environment variable is not set."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:REPO_URL)) {
+            throw "REPO_URL environment variable is not set."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
+            throw "GH_TOKEN environment variable is not set."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:GITHUB_TOKEN)) {
+            throw "GITHUB_TOKEN environment variable is not set."
+          }
+
+          $releaseListJson = (& gh release list --repo "$env:REPO" --exclude-drafts --exclude-pre-releases --limit 1 --json tagName) -join "`n"
+          if ($LASTEXITCODE -ne 0) {
+            throw "gh release list failed with exit code $LASTEXITCODE."
+          }
+          if ([string]::IsNullOrWhiteSpace($releaseListJson)) {
+            throw "gh release list returned empty output."
+          }
+
+          $releases = @($releaseListJson | ConvertFrom-Json)
+          if ($releases.Count -eq 0) {
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "has_previous_release=false"
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "previous_tag="
+            Write-Host "No prior published release found for $env:REPO; skipping delta download (initial release bootstrap)."
+          } else {
+            $previousTag = [string]$releases[0].tagName
+            if ([string]::IsNullOrWhiteSpace($previousTag)) {
+              throw "gh release list returned a release without a tagName."
+            }
+
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "has_previous_release=true"
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "previous_tag=$previousTag"
+            Write-Host "Found previous published release '$previousTag'; downloading for delta updates..."
+
+            & dotnet vpk download github `
+              --repoUrl $env:REPO_URL `
+              --token $env:GITHUB_TOKEN `
+              --outputDir "Releases"
+            if ($LASTEXITCODE -ne 0) {
+              throw "dotnet vpk download github failed with exit code $LASTEXITCODE."
+            }
+          }
 
       - name: Pack Velopack installer and update packages
         run: |
@@ -206,6 +254,8 @@ jobs:
           REPO: ${{ github.repository }}
           TAG: ${{ needs.build-and-pack.outputs.tag }}
           VERSION: ${{ needs.build-and-pack.outputs.version }}
+          HAS_PREVIOUS_RELEASE: ${{ needs.build-and-pack.outputs.has_previous_release }}
+          PREVIOUS_TAG: ${{ needs.build-and-pack.outputs.previous_tag }}
         run: |
           Set-StrictMode -Version Latest
           $ErrorActionPreference = "Stop"
@@ -227,6 +277,12 @@ jobs:
           }
           if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
             throw "GH_TOKEN environment variable is not set."
+          }
+          if ($env:HAS_PREVIOUS_RELEASE -notin @("true", "false")) {
+            throw "HAS_PREVIOUS_RELEASE environment variable must be 'true' or 'false' (got '$($env:HAS_PREVIOUS_RELEASE)')."
+          }
+          if ($env:HAS_PREVIOUS_RELEASE -eq "true" -and [string]::IsNullOrWhiteSpace($env:PREVIOUS_TAG)) {
+            throw "PREVIOUS_TAG environment variable is not set when HAS_PREVIOUS_RELEASE is 'true'."
           }
 
           $stagingRoot = if (-not [string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) {
@@ -261,10 +317,13 @@ jobs:
             }
             $files.Add((Get-Item -LiteralPath $fullPackagePath))
 
+            $deltaRequired = ($env:HAS_PREVIOUS_RELEASE -eq "true") -and ($env:PREVIOUS_TAG -ne $env:TAG)
             $deltaPackageName = "BeamScribe-$($env:VERSION)-delta.nupkg"
             $deltaPackagePath = Join-Path $releasesDir $deltaPackageName
             if (Test-Path -LiteralPath $deltaPackagePath -PathType Leaf) {
               $files.Add((Get-Item -LiteralPath $deltaPackagePath))
+            } elseif ($deltaRequired) {
+              throw "Expected delta package '$deltaPackageName' was not found in '$releasesDir' (previous published release: '$($env:PREVIOUS_TAG)', target tag: '$($env:TAG)')."
             }
 
             $releasesJsonPath = Join-Path $metadataDir "releases.win.json"
