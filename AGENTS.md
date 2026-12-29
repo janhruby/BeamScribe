@@ -55,7 +55,7 @@ dotnet restore BeamScribe.slnx
 dotnet build BeamScribe.slnx -c Release --no-restore
 
 # Run unit tests (add --logger trx --results-directory TestResults to emit TRX logs like CI)
-dotnet test BeamScribe.slnx -c Release --no-build --logger trx --results-directory TestResults
+dotnet test -m:1 -p:BuildInParallel=false BeamScribe.slnx -c Release --no-build --logger trx --results-directory TestResults
 ```
 
 Or as a shorter local two-step workflow (restore + build, then test):
@@ -65,7 +65,7 @@ Or as a shorter local two-step workflow (restore + build, then test):
 dotnet build BeamScribe.slnx -c Release
 
 # Run unit tests
-dotnet test BeamScribe.slnx -c Release --no-build
+dotnet test -m:1 -p:BuildInParallel=false BeamScribe.slnx -c Release --no-build
 ```
 
 > **Note (CI build parity):** CI (`.github/workflows/ci.yml`) runs with `ContinuousIntegrationBuild=true`, which enforces `NU1900` (unreachable NuGet audit feeds) as an error and emits deterministic `/_/` source paths. Default local commands omit this flag so offline local builds stay unblocked; pass `-p:ContinuousIntegrationBuild=true` (for example, `dotnet restore BeamScribe.slnx -p:ContinuousIntegrationBuild=true` or `dotnet build BeamScribe.slnx -c Release -p:ContinuousIntegrationBuild=true`) to reproduce strict CI enforcement locally.
@@ -86,7 +86,7 @@ Both checks are bound to GitHub Actions (`integration_id: 15368`) with non-stric
 
 | Required check (`context`) | Integration ID | Workflow | Local equivalent |
 | --- | --- | --- | --- |
-| `Build and Test` | `15368` (GitHub Actions) | `.github/workflows/ci.yml` | `dotnet restore BeamScribe.slnx && dotnet build BeamScribe.slnx -c Release --no-restore && dotnet test BeamScribe.slnx -c Release --no-build` |
+| `Build and Test` | `15368` (GitHub Actions) | `.github/workflows/ci.yml` | `dotnet restore BeamScribe.slnx && dotnet build BeamScribe.slnx -c Release --no-restore && dotnet test -m:1 -p:BuildInParallel=false BeamScribe.slnx -c Release --no-build` |
 | `Verify dotnet format` | `15368` (GitHub Actions) | `.github/workflows/format.yml` | `dotnet format BeamScribe.slnx --verify-no-changes` |
 
 ### Workflow & Governance Guardrails

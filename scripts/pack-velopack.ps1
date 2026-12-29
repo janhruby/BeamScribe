@@ -74,7 +74,7 @@ $iconPath = Join-Path $repoRoot "src\BeamScribe.App\Assets\BeamScribe.ico"
 Push-Location $repoRoot
 try {
     if (-not $SkipTests) {
-        Invoke-DotNet @("test", $solutionPath, "-c", "Release")
+        Invoke-DotNet @("test", "-m:1", "-p:BuildInParallel=false", $solutionPath, "-c", "Release")
     }
 
     if (Test-Path $resolvedPublishDir) {
