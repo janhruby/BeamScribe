@@ -90,7 +90,7 @@ jobs:
         run: dotnet restore BeamScribe.slnx
 
       - name: Run tests
-        run: dotnet test BeamScribe.slnx -c Release --no-restore
+        run: dotnet test -m:1 -p:BuildInParallel=false BeamScribe.slnx -c Release --no-restore
 
       - name: Publish framework-dependent win-x64 app
         run: |
