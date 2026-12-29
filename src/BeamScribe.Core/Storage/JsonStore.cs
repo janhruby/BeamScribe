@@ -173,7 +173,9 @@ public sealed class JsonStore
             RtsEnable = true,
             UseCrLfLineEndings = false,
             CommandAckTimeoutSeconds = 60,
-            UseCompactGCode = true
+            UseCompactGCode = true,
+            JobStartGCode = MachineProfileLimits.DefaultJobStartGCode,
+            JobEndGCode = MachineProfileLimits.DefaultJobEndGCode
         }
     };
 

@@ -223,6 +223,57 @@ public class ProjectSerializationTests
         Assert.True(legacy.UseCompactGCode);
         Assert.True(legacy.HomeBeforeStart);
         Assert.True(legacy.AutoConnectOnStartup);
+        Assert.Equal(MachineProfileLimits.DefaultJobStartGCode, legacy.JobStartGCode);
+        Assert.Equal(MachineProfileLimits.DefaultJobEndGCode, legacy.JobEndGCode);
+    }
+
+    [Fact]
+    public void MachineProfile_JobStartAndEndGCode_DefaultsRoundTripCloneAndSanitize()
+    {
+        var options = new JsonSerializerOptions
+        {
+            Converters = { new JsonStringEnumConverter() }
+        };
+
+        var defaultProfile = Assert.Single(JsonStore.CreateDefaultMachineProfiles());
+        Assert.Equal(MachineProfileLimits.DefaultJobStartGCode, defaultProfile.JobStartGCode);
+        Assert.Equal(MachineProfileLimits.DefaultJobEndGCode, defaultProfile.JobEndGCode);
+
+        var custom = new MachineProfile
+        {
+            Name = "Custom GCode",
+            JobStartGCode = "G21\nM8",
+            JobEndGCode = "M9\nM2"
+        };
+        var cloned = custom.Clone();
+        Assert.Equal("G21\nM8", cloned.JobStartGCode);
+        Assert.Equal("M9\nM2", cloned.JobEndGCode);
+
+        string customJson = JsonSerializer.Serialize(custom, options);
+        var roundTripped = JsonSerializer.Deserialize<MachineProfile>(customJson, options);
+        Assert.NotNull(roundTripped);
+        Assert.Equal("G21\nM8", roundTripped.JobStartGCode);
+        Assert.Equal("M9\nM2", roundTripped.JobEndGCode);
+
+        var cleared = new MachineProfile { JobStartGCode = "", JobEndGCode = "" };
+        string clearedJson = JsonSerializer.Serialize(cleared, options);
+        var clearedRoundTrip = MachineProfileLimits.Sanitize(JsonSerializer.Deserialize<MachineProfile>(clearedJson, options)!);
+        Assert.Equal("", clearedRoundTrip.JobStartGCode);
+        Assert.Equal("", clearedRoundTrip.JobEndGCode);
+
+        const string nullGCodeJson = """{"Name":"NullGCode","JobStartGCode":null,"JobEndGCode":null}""";
+        var nullSanitized = MachineProfileLimits.Sanitize(JsonSerializer.Deserialize<MachineProfile>(nullGCodeJson, options)!);
+        Assert.Equal(MachineProfileLimits.DefaultJobStartGCode, nullSanitized.JobStartGCode);
+        Assert.Equal(MachineProfileLimits.DefaultJobEndGCode, nullSanitized.JobEndGCode);
+
+        var crlfProfile = new MachineProfile
+        {
+            JobStartGCode = "G21\r\nM8\rM5\0",
+            JobEndGCode = "M9\r\nM2"
+        };
+        MachineProfileLimits.Sanitize(crlfProfile);
+        Assert.Equal("G21\nM8\nM5", crlfProfile.JobStartGCode);
+        Assert.Equal("M9\nM2", crlfProfile.JobEndGCode);
     }
 
     [Fact]

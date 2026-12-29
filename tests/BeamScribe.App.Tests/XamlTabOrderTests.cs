@@ -48,7 +48,7 @@ public class XamlTabOrderTests
 
         var editorGrid = editorBorder.Descendants(WpfNs + "Grid")
             .Single(g => g.Attribute("DataContext")?.Value == "{Binding SelectedProfileEditor}");
-        var profileRowInputs = Enumerable.Range(1, 24)
+        var profileRowInputs = Enumerable.Range(1, 26)
             .Select(row => editorGrid.Elements()
                 .Where(e => e.Attribute("Grid.Row")?.Value == row.ToString()
                             && e.Attribute("Grid.Column")?.Value == "1")
@@ -58,7 +58,7 @@ public class XamlTabOrderTests
             .Cast<XElement>()
             .ToList();
 
-        Assert.True(profileRowInputs.Count >= 22);
+        Assert.True(profileRowInputs.Count >= 24);
 
         var newButton = FindButtonByContent(root, "New");
         var deleteButton = FindButtonByContent(root, "Delete");

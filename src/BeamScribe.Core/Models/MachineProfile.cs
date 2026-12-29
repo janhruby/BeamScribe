@@ -47,6 +47,8 @@ public sealed class MachineProfile
     public bool UseCrLfLineEndings { get; set; }
     public int CommandAckTimeoutSeconds { get; set; } = 60;
     public bool UseCompactGCode { get; set; } = true;
+    public string JobStartGCode { get; set; } = MachineProfileLimits.DefaultJobStartGCode;
+    public string JobEndGCode { get; set; } = MachineProfileLimits.DefaultJobEndGCode;
 
     public MachineProfile Clone() => new()
     {
@@ -75,6 +77,8 @@ public sealed class MachineProfile
         RtsEnable = RtsEnable,
         UseCrLfLineEndings = UseCrLfLineEndings,
         CommandAckTimeoutSeconds = CommandAckTimeoutSeconds,
-        UseCompactGCode = UseCompactGCode
+        UseCompactGCode = UseCompactGCode,
+        JobStartGCode = JobStartGCode,
+        JobEndGCode = JobEndGCode
     };
 }

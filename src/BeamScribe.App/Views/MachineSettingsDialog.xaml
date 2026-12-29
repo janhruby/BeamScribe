@@ -83,6 +83,8 @@
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="175"/>
@@ -233,8 +235,42 @@
                         <CheckBox Grid.Row="23" Grid.Column="1" Content="Use CRLF (\r\n) line endings" IsChecked="{Binding UseCrLfLineEndings}" Margin="0,0,0,6"
                                   ToolTip="Some serial bridges or firmwares expect CR+LF instead of LF. Takes effect on next connect."/>
 
-                        <CheckBox Grid.Row="24" Grid.Column="1" Content="Compact modal G-code (2 decimals, omit repeated G1)" IsChecked="{Binding UseCompactGCode}" Margin="0,0,0,0"
+                        <CheckBox Grid.Row="24" Grid.Column="1" Content="Compact modal G-code (2 decimals, omit repeated G1)" IsChecked="{Binding UseCompactGCode}" Margin="0,0,0,8"
                                   ToolTip="Produces shorter lines matching LightBurn/LaserGRBL style (recommended)."/>
+
+                        <TextBlock Grid.Row="25" Grid.Column="0" Text="Job Start G-Code:" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="25" Grid.Column="1" Margin="0,0,0,6">
+                            <TextBox x:Name="JobStartGCodeInput"
+                                     Text="{Binding JobStartGCode, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                     AutomationProperties.Name="Job Start G-Code"
+                                     AutomationProperties.HelpText="One command per line. Runs before laser mode (M3/M4) and positioning (G90/G91). Default: G21, M5."
+                                     FontFamily="Consolas" FontSize="12"
+                                     MinHeight="64" MaxHeight="120"
+                                     AcceptsReturn="True" TextWrapping="NoWrap"
+                                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                                     Validation.ErrorTemplate="{StaticResource AccessibleInputErrorTemplate}"
+                                     LostFocus="OnFieldLostFocus" Tag="JobStartGCode"
+                                     ToolTip="Custom G-code lines emitted at the start of each job, before M3/M4 and G90/G91 (default: G21, M5)."/>
+                            <TextBlock Text="Runs before laser mode (M3/M4) and positioning (G90/G91). Default: G21, M5" Style="{StaticResource FormHintTextStyle}"/>
+                            <TextBlock Text="{Binding JobStartGCodeError}" Style="{StaticResource FieldErrorTextStyle}"/>
+                        </StackPanel>
+
+                        <TextBlock Grid.Row="26" Grid.Column="0" Text="Job End G-Code:" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="26" Grid.Column="1" Margin="0,0,0,0">
+                            <TextBox x:Name="JobEndGCodeInput"
+                                     Text="{Binding JobEndGCode, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                     AutomationProperties.Name="Job End G-Code"
+                                     AutomationProperties.HelpText="One command per line. Runs after laser off (M5) and return to origin. Default: M2."
+                                     FontFamily="Consolas" FontSize="12"
+                                     MinHeight="64" MaxHeight="120"
+                                     AcceptsReturn="True" TextWrapping="NoWrap"
+                                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                                     Validation.ErrorTemplate="{StaticResource AccessibleInputErrorTemplate}"
+                                     LostFocus="OnFieldLostFocus" Tag="JobEndGCode"
+                                     ToolTip="Custom G-code lines emitted at the end of each job, after M5, return to origin, and G90 restore (default: M2)."/>
+                            <TextBlock Text="Runs after laser off (M5) and return to origin. Default: M2" Style="{StaticResource FormHintTextStyle}"/>
+                            <TextBlock Text="{Binding JobEndGCodeError}" Style="{StaticResource FieldErrorTextStyle}"/>
+                        </StackPanel>
                     </Grid>
                 </ScrollViewer>
             </Border>

@@ -1166,4 +1166,134 @@ public class ToolpathAndGCodeTests
             }
         }
     }
+
+    [Fact]
+    public void GCodeEmitter_CustomStartAndEndGCode_EmittedInExpectedOrder_AbsoluteAndCurrentPosition()
+    {
+        var layerId = Guid.NewGuid();
+        var job = new ToolpathJob { Bounds = new Rect2D(10, 10, 20, 10) };
+        job.Moves.Add(new ToolpathMove(new Point2D(10, 10), new Point2D(30, 20), IsTravel: false, IsOverscan: false, FeedRate: 1200, PowerS: 500, LayerId: layerId));
+
+        var profile = new MachineProfile
+        {
+            Name = "Custom",
+            WorkAreaWidthMm = 400,
+            WorkAreaHeightMm = 400,
+            UseCompactGCode = true,
+            ReturnToOriginOnFinish = true,
+            LaserCommandMode = LaserCommandMode.M4Dynamic,
+            JobStartGCode = "; air assist on\r\nM8\r\n\r\nG21\0\x07\nM5",
+            JobEndGCode = "M9\r\n\r\n; park head\r\nM2"
+        };
+
+        var absLines = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+        Assert.Equal(
+            new[]
+            {
+                "; Machine: Custom (400x400 mm)",
+                "; Origin Mode: AbsoluteCoords",
+                "; air assist on",
+                "M8",
+                "G21",
+                "M5",
+                "M4 S0",
+                "; Absolute positioning",
+                "G90",
+                "G0 X10 Y10",
+                "G1 X30 Y20 F1200 S500",
+                "G1 S0",
+                "M5",
+                "G0 X0 Y0",
+                "M9",
+                "; park head",
+                "M2"
+            },
+            absLines.Skip(1).ToArray());
+
+        var relLines = GCodeEmitter.Emit(job, profile, OriginMode.CurrentPosition, AnchorPoint.BottomLeft);
+        Assert.Equal(
+            new[]
+            {
+                "; Machine: Custom (400x400 mm)",
+                "; Origin Mode: CurrentPosition",
+                "; air assist on",
+                "M8",
+                "G21",
+                "M5",
+                "M4 S0",
+                "; Relative positioning from current laser head",
+                "G91",
+                "G1 X20 Y10 F1200 S500",
+                "G1 S0",
+                "M5",
+                "G0 X-20 Y-10",
+                "G90",
+                "M9",
+                "; park head",
+                "M2"
+            },
+            relLines.Skip(1).ToArray());
+
+        Assert.DoesNotContain(absLines, l => l.Contains('\r') || l.Contains('\n') || l.Contains('\0'));
+        Assert.DoesNotContain(relLines, l => l.Contains('\r') || l.Contains('\n') || l.Contains('\0'));
+    }
+
+    [Fact]
+    public void GCodeEmitter_EmptyCustomStartAndEndGCode_OmitsDefaultsWhileKeepingSafetyShutoff()
+    {
+        var layerId = Guid.NewGuid();
+        var job = new ToolpathJob { Bounds = new Rect2D(0, 0, 10, 10) };
+        job.Moves.Add(new ToolpathMove(new Point2D(0, 0), new Point2D(10, 10), IsTravel: false, IsOverscan: false, FeedRate: 1000, PowerS: 300, LayerId: layerId));
+
+        var profile = new MachineProfile
+        {
+            Name = "Bare",
+            WorkAreaWidthMm = 200,
+            WorkAreaHeightMm = 200,
+            UseCompactGCode = true,
+            ReturnToOriginOnFinish = true,
+            LaserCommandMode = LaserCommandMode.M4Dynamic,
+            JobStartGCode = "",
+            JobEndGCode = "   \r\n  "
+        };
+
+        var lines = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+        Assert.Equal(
+            new[]
+            {
+                "; Machine: Bare (200x200 mm)",
+                "; Origin Mode: AbsoluteCoords",
+                "M4 S0",
+                "; Absolute positioning",
+                "G90",
+                "G0 X0 Y0",
+                "G1 X10 Y10 F1000 S300",
+                "G1 S0",
+                "M5",
+                "G0 X0 Y0"
+            },
+            lines.Skip(1).ToArray());
+    }
+
+    [Fact]
+    public void GenerateFrameGCode_IgnoresCustomJobStartAndEndGCode()
+    {
+        var bounds = new Rect2D(20, 30, 80, 40);
+        var profile = new MachineProfile
+        {
+            MaxSValue = 1000,
+            FramePowerPercent = 2.0,
+            FrameSpeedMmPerMin = 3000,
+            JobStartGCode = "M8\nG4 P1",
+            JobEndGCode = "M9\nM2"
+        };
+
+        var frame = GCodeEmitter.GenerateFrameGCode(bounds, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+        Assert.DoesNotContain("M8", frame);
+        Assert.DoesNotContain("G4 P1", frame);
+        Assert.DoesNotContain("M9", frame);
+        Assert.DoesNotContain("M2", frame);
+        Assert.Equal("G21", frame[0]);
+        Assert.Equal("M5", frame[^1]);
+    }
 }
