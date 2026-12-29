@@ -293,6 +293,46 @@ public class ValidationViewModelsTests
     }
 
     [Fact]
+    public void MachineSettingsViewModel_CustomJobGCode_DefaultsPersistsClearsAndValidates()
+    {
+        string tempDir = CreateTempDirectory();
+        try
+        {
+            var store = new JsonStore(tempDir);
+            var vm = new MachineSettingsViewModel(store, null, new StubDialogService());
+            var editor = Assert.IsType<MachineProfileEditorViewModel>(vm.SelectedProfileEditor);
+
+            Assert.Equal(MachineProfileLimits.DefaultJobStartGCode, editor.JobStartGCode);
+            Assert.Equal(MachineProfileLimits.DefaultJobEndGCode, editor.JobEndGCode);
+
+            editor.JobStartGCode = new string('G', MachineProfileLimits.MaxCustomGCodeLength + 1);
+            editor.JobEndGCode = "M9\0M2";
+
+            Assert.False(vm.TrySaveAll());
+            Assert.True(editor.HasValidationErrors);
+            Assert.Equal(nameof(MachineProfileEditorViewModel.JobStartGCode), editor.FirstInvalidPropertyName);
+            Assert.NotEmpty(editor.JobStartGCodeError);
+            Assert.NotEmpty(editor.JobEndGCodeError);
+
+            editor.JobStartGCode = "G21\r\nM8";
+            editor.JobEndGCode = "";
+
+            Assert.True(vm.TrySaveAll());
+            Assert.False(editor.HasValidationErrors);
+            Assert.Equal("G21\nM8", vm.SelectedProfile!.JobStartGCode);
+            Assert.Equal("", vm.SelectedProfile.JobEndGCode);
+
+            var persisted = Assert.Single(store.LoadMachineProfiles());
+            Assert.Equal("G21\nM8", persisted.JobStartGCode);
+            Assert.Equal("", persisted.JobEndGCode);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
     public void PresetsViewModel_InvalidEditorValuesBlockSaveAndApplyToLayer()
     {
         string tempDir = CreateTempDirectory();

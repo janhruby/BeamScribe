@@ -25,7 +25,9 @@ public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
         nameof(CurveToleranceMmText),
         nameof(RxBufferSizeBytesText),
         nameof(StatusPollIntervalMsText),
-        nameof(CommandAckTimeoutSecondsText)
+        nameof(CommandAckTimeoutSecondsText),
+        nameof(JobStartGCode),
+        nameof(JobEndGCode)
     ];
 
     public MachineProfile Model { get; }
@@ -91,6 +93,14 @@ public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
     [ObservableProperty] public partial bool UseCrLfLineEndings { get; set; }
     [ObservableProperty] public partial bool UseCompactGCode { get; set; }
 
+    [ObservableProperty]
+    [CustomValidation(typeof(MachineProfileEditorViewModel), nameof(ValidateJobStartGCode))]
+    public partial string JobStartGCode { get; set; }
+
+    [ObservableProperty]
+    [CustomValidation(typeof(MachineProfileEditorViewModel), nameof(ValidateJobEndGCode))]
+    public partial string JobEndGCode { get; set; }
+
     [ObservableProperty] public partial string NameError { get; set; }
     [ObservableProperty] public partial string WorkAreaWidthError { get; set; }
     [ObservableProperty] public partial string WorkAreaHeightError { get; set; }
@@ -102,6 +112,8 @@ public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
     [ObservableProperty] public partial string RxBufferSizeError { get; set; }
     [ObservableProperty] public partial string StatusPollIntervalError { get; set; }
     [ObservableProperty] public partial string CommandAckTimeoutError { get; set; }
+    [ObservableProperty] public partial string JobStartGCodeError { get; set; }
+    [ObservableProperty] public partial string JobEndGCodeError { get; set; }
 
     protected override IReadOnlyList<string> ValidationFieldOrder => FieldOrder;
 
@@ -133,6 +145,8 @@ public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
         RtsEnable = model.RtsEnable;
         UseCrLfLineEndings = model.UseCrLfLineEndings;
         UseCompactGCode = model.UseCompactGCode;
+        JobStartGCode = model.JobStartGCode;
+        JobEndGCode = model.JobEndGCode;
 
         NameError = string.Empty;
         WorkAreaWidthError = string.Empty;
@@ -145,6 +159,8 @@ public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
         RxBufferSizeError = string.Empty;
         StatusPollIntervalError = string.Empty;
         CommandAckTimeoutError = string.Empty;
+        JobStartGCodeError = string.Empty;
+        JobEndGCodeError = string.Empty;
     }
 
     partial void OnNameChanged(string value) => RevalidateIfInvalid(value, nameof(Name));
@@ -158,6 +174,8 @@ public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
     partial void OnRxBufferSizeBytesTextChanged(string value) => RevalidateIfInvalid(value, nameof(RxBufferSizeBytesText));
     partial void OnStatusPollIntervalMsTextChanged(string value) => RevalidateIfInvalid(value, nameof(StatusPollIntervalMsText));
     partial void OnCommandAckTimeoutSecondsTextChanged(string value) => RevalidateIfInvalid(value, nameof(CommandAckTimeoutSecondsText));
+    partial void OnJobStartGCodeChanged(string value) => RevalidateIfInvalid(value, nameof(JobStartGCode));
+    partial void OnJobEndGCodeChanged(string value) => RevalidateIfInvalid(value, nameof(JobEndGCode));
 
     public void ValidateField(string propertyName)
     {
@@ -174,6 +192,8 @@ public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
             case nameof(RxBufferSizeBytesText): ValidateProperty(RxBufferSizeBytesText, nameof(RxBufferSizeBytesText)); break;
             case nameof(StatusPollIntervalMsText): ValidateProperty(StatusPollIntervalMsText, nameof(StatusPollIntervalMsText)); break;
             case nameof(CommandAckTimeoutSecondsText): ValidateProperty(CommandAckTimeoutSecondsText, nameof(CommandAckTimeoutSecondsText)); break;
+            case nameof(JobStartGCode): ValidateProperty(JobStartGCode, nameof(JobStartGCode)); break;
+            case nameof(JobEndGCode): ValidateProperty(JobEndGCode, nameof(JobEndGCode)); break;
         }
     }
 
@@ -208,6 +228,8 @@ public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
         Model.RtsEnable = RtsEnable;
         Model.UseCrLfLineEndings = UseCrLfLineEndings;
         Model.UseCompactGCode = UseCompactGCode;
+        Model.JobStartGCode = MachineProfileLimits.SanitizeCustomGCode(JobStartGCode, string.Empty);
+        Model.JobEndGCode = MachineProfileLimits.SanitizeCustomGCode(JobEndGCode, string.Empty);
         return true;
     }
 
@@ -246,6 +268,32 @@ public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
     public static ValidationResult? ValidateCommandAckTimeoutSeconds(string? value, ValidationContext _) =>
         ValidationParsing.ValidateIntRange(value, MachineProfileLimits.MinCommandAckTimeoutSeconds, MachineProfileLimits.MaxCommandAckTimeoutSeconds, "Command ACK Timeout", "s", allowZero: true);
 
+    public static ValidationResult? ValidateJobStartGCode(string? value, ValidationContext _) =>
+        ValidateCustomGCode(value, "Job Start G-Code");
+
+    public static ValidationResult? ValidateJobEndGCode(string? value, ValidationContext _) =>
+        ValidateCustomGCode(value, "Job End G-Code");
+
+    private static ValidationResult? ValidateCustomGCode(string? value, string fieldLabel)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return ValidationResult.Success;
+        }
+
+        if (value.Contains('\0'))
+        {
+            return new ValidationResult($"{fieldLabel} cannot contain null characters.");
+        }
+
+        if (value.Length > MachineProfileLimits.MaxCustomGCodeLength)
+        {
+            return new ValidationResult($"{fieldLabel} must be at most {MachineProfileLimits.MaxCustomGCodeLength} characters.");
+        }
+
+        return ValidationResult.Success;
+    }
+
     protected override void UpdateFieldErrorProperties()
     {
         NameError = GetFirstError(nameof(Name));
@@ -259,6 +307,8 @@ public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
         RxBufferSizeError = GetFirstError(nameof(RxBufferSizeBytesText));
         StatusPollIntervalError = GetFirstError(nameof(StatusPollIntervalMsText));
         CommandAckTimeoutError = GetFirstError(nameof(CommandAckTimeoutSecondsText));
+        JobStartGCodeError = GetFirstError(nameof(JobStartGCode));
+        JobEndGCodeError = GetFirstError(nameof(JobEndGCode));
     }
 }
 

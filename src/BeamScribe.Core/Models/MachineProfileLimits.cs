@@ -42,6 +42,10 @@ public static class MachineProfileLimits
     public const int MinCommandAckTimeoutSeconds = 5;
     public const int MaxCommandAckTimeoutSeconds = 600;
 
+    public const string DefaultJobStartGCode = "G21\nM5";
+    public const string DefaultJobEndGCode = "M2";
+    public const int MaxCustomGCodeLength = 4_000;
+
     public static double ClampWorkAreaMm(double value) =>
         double.IsFinite(value) ? Math.Clamp(value, MinWorkAreaMm, MaxWorkAreaMm) : DefaultWorkAreaMm;
 
@@ -74,6 +78,39 @@ public static class MachineProfileLimits
 
     public static int ClampCommandAckTimeoutSeconds(int value) =>
         value <= 0 ? 0 : Math.Clamp(value, MinCommandAckTimeoutSeconds, MaxCommandAckTimeoutSeconds);
+
+    public static string SanitizeCustomGCode(string? value, string defaultValue)
+    {
+        if (value is null)
+        {
+            return defaultValue;
+        }
+
+        var sb = new System.Text.StringBuilder(Math.Min(value.Length, MaxCustomGCodeLength));
+        for (int i = 0; i < value.Length; i++)
+        {
+            char c = value[i];
+            if (c == '\r')
+            {
+                if (i + 1 < value.Length && value[i + 1] == '\n')
+                {
+                    i++;
+                }
+                sb.Append('\n');
+            }
+            else if (c == '\n' || c == '\t' || !char.IsControl(c))
+            {
+                sb.Append(c);
+            }
+
+            if (sb.Length >= MaxCustomGCodeLength)
+            {
+                break;
+            }
+        }
+
+        return sb.ToString();
+    }
 
     public static MachineProfile Sanitize(MachineProfile profile)
     {
@@ -109,6 +146,8 @@ public static class MachineProfileLimits
         profile.RxBufferSizeBytes = ClampRxBufferSizeBytes(profile.RxBufferSizeBytes);
         profile.StatusPollIntervalMs = ClampStatusPollIntervalMs(profile.StatusPollIntervalMs);
         profile.CommandAckTimeoutSeconds = ClampCommandAckTimeoutSeconds(profile.CommandAckTimeoutSeconds);
+        profile.JobStartGCode = SanitizeCustomGCode(profile.JobStartGCode, DefaultJobStartGCode);
+        profile.JobEndGCode = SanitizeCustomGCode(profile.JobEndGCode, DefaultJobEndGCode);
 
         return profile;
     }

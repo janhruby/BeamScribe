@@ -50,6 +50,8 @@ public partial class MachineSettingsDialog : Window
             nameof(MachineProfileEditorViewModel.RxBufferSizeBytesText) => RxBufferSizeInput,
             nameof(MachineProfileEditorViewModel.StatusPollIntervalMsText) => StatusPollIntervalInput,
             nameof(MachineProfileEditorViewModel.CommandAckTimeoutSecondsText) => CommandAckTimeoutInput,
+            nameof(MachineProfileEditorViewModel.JobStartGCode) => JobStartGCodeInput,
+            nameof(MachineProfileEditorViewModel.JobEndGCode) => JobEndGCodeInput,
             _ => null
         };
 
