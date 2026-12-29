@@ -41,7 +41,7 @@ dotnet format BeamScribe.slnx
 dotnet format whitespace BeamScribe.slnx
 ```
 
-> **Note (Linux / non-Windows environments):** Because `Directory.Build.props` targets `net10.0-windows10.0.19041`, prefix full `dotnet format` or `dotnet build` commands with `EnableWindowsTargeting=true` when running on Linux (for example, `EnableWindowsTargeting=true dotnet format BeamScribe.slnx --verify-no-changes`).
+> **Note (Linux / non-Windows environments):** `Directory.Build.props` already sets `<EnableWindowsTargeting>true</EnableWindowsTargeting>`, so `dotnet restore` and `dotnet format` run directly on Linux without extra environment flags (as used by `.github/workflows/format.yml` on `ubuntu-latest`).
 
 ## 3. Build & Test
 

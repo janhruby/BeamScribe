@@ -16,7 +16,7 @@ permissions:
 jobs:
   format:
     name: Verify dotnet format
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 15
 
     steps:
