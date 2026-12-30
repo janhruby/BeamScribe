@@ -4,17 +4,6 @@ using BeamScribe.Core.Models;
 
 namespace BeamScribe.Core.Toolpath;
 
-public sealed class ToolpathLimitExceededException : InvalidOperationException
-{
-    public string LimitName { get; }
-
-    public ToolpathLimitExceededException(string limitName, string message)
-        : base(message)
-    {
-        LimitName = limitName;
-    }
-}
-
 public sealed class ToolpathLimits
 {
     public const int MinPasses = 1;

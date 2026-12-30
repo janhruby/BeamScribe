@@ -2,7 +2,7 @@ using BeamScribe.Core.Models;
 
 namespace BeamScribe.Core.Editing;
 
-public sealed class UndoRedoManager
+public sealed class UndoRedoManager : IUndoRedoManager
 {
     private const int MaxHistory = 100;
     private readonly BoundedRingBuffer<DocumentSnapshot> _undoHistory = new(MaxHistory);

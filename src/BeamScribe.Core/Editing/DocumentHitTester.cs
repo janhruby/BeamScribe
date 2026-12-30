@@ -3,7 +3,7 @@ using BeamScribe.Core.Models;
 
 namespace BeamScribe.Core.Editing;
 
-public sealed class DocumentHitTester
+public sealed class DocumentHitTester : IDocumentHitTester
 {
     private readonly Dictionary<Guid, bool> _layerVisibility = new();
 
