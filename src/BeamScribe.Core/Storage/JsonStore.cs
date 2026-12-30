@@ -1,6 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
-using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using BeamScribe.Core.Models;
 
 namespace BeamScribe.Core.Storage;
@@ -17,12 +17,6 @@ public sealed class JsonStore
 
     public List<string> LoadWarnings { get; } = new();
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        Converters = { new JsonStringEnumConverter() }
-    };
-
     public JsonStore(string? baseDirectory = null)
     {
         BaseDirectory = baseDirectory ?? Path.Combine(
@@ -32,8 +26,9 @@ public sealed class JsonStore
     }
 
     public List<MachineProfile> LoadMachineProfiles() =>
-        LoadOrDefault<List<MachineProfile?>, List<MachineProfile>>(
+        LoadOrDefault<List<MachineProfile>, List<MachineProfile>>(
             MachineProfilesPath,
+            BeamScribeJsonContext.Default.ListMachineProfile,
             CreateDefaultMachineProfiles,
             SaveMachineProfiles,
             MachineProfileLimits.SanitizeList,
@@ -42,12 +37,13 @@ public sealed class JsonStore
     public void SaveMachineProfiles(IEnumerable<MachineProfile> profiles)
     {
         Directory.CreateDirectory(BaseDirectory);
-        File.WriteAllText(MachineProfilesPath, JsonSerializer.Serialize(profiles, JsonOptions));
+        File.WriteAllText(MachineProfilesPath, JsonSerializer.Serialize(profiles, BeamScribeJsonContext.Default.IEnumerableMachineProfile));
     }
 
     public List<CuttingPreset> LoadCuttingPresets() =>
-        LoadOrDefault<List<CuttingPreset?>, List<CuttingPreset>>(
+        LoadOrDefault<List<CuttingPreset>, List<CuttingPreset>>(
             CuttingPresetsPath,
+            BeamScribeJsonContext.Default.ListCuttingPreset,
             CreateDefaultCuttingPresets,
             SaveCuttingPresets,
             MachineProfileLimits.SanitizeList,
@@ -56,12 +52,13 @@ public sealed class JsonStore
     public void SaveCuttingPresets(IEnumerable<CuttingPreset> presets)
     {
         Directory.CreateDirectory(BaseDirectory);
-        File.WriteAllText(CuttingPresetsPath, JsonSerializer.Serialize(presets, JsonOptions));
+        File.WriteAllText(CuttingPresetsPath, JsonSerializer.Serialize(presets, BeamScribeJsonContext.Default.IEnumerableCuttingPreset));
     }
 
     public AppSettings LoadSettings() =>
         LoadOrDefault<AppSettings, AppSettings>(
             AppSettingsPath,
+            BeamScribeJsonContext.Default.AppSettings,
             () => new AppSettings(),
             SaveSettings,
             settings => settings ?? new AppSettings(),
@@ -69,6 +66,7 @@ public sealed class JsonStore
 
     private TResult LoadOrDefault<TRaw, TResult>(
         string path,
+        JsonTypeInfo<TRaw> jsonTypeInfo,
         Func<TResult> defaultFactory,
         Action<TResult> saveAction,
         Func<TRaw?, TResult> sanitize,
@@ -78,7 +76,7 @@ public sealed class JsonStore
         {
             try
             {
-                var raw = JsonSerializer.Deserialize<TRaw>(ReadJsonTextWithLimit(path), JsonOptions);
+                var raw = JsonSerializer.Deserialize(ReadJsonTextWithLimit(path), jsonTypeInfo);
                 var sanitized = sanitize(raw);
                 if (isValid(sanitized)) return sanitized;
             }
@@ -111,28 +109,28 @@ public sealed class JsonStore
     public void SaveSettings(AppSettings settings)
     {
         Directory.CreateDirectory(BaseDirectory);
-        File.WriteAllText(AppSettingsPath, JsonSerializer.Serialize(settings, JsonOptions));
+        File.WriteAllText(AppSettingsPath, JsonSerializer.Serialize(settings, BeamScribeJsonContext.Default.AppSettings));
     }
 
     public static void ExportPresets(string filePath, IEnumerable<CuttingPreset> presets)
     {
-        File.WriteAllText(filePath, JsonSerializer.Serialize(presets, JsonOptions));
+        File.WriteAllText(filePath, JsonSerializer.Serialize(presets, BeamScribeJsonContext.Default.IEnumerableCuttingPreset));
     }
 
     public static List<CuttingPreset> ImportPresets(string filePath)
     {
-        var raw = JsonSerializer.Deserialize<List<CuttingPreset?>>(ReadJsonTextWithLimit(filePath), JsonOptions);
+        var raw = JsonSerializer.Deserialize(ReadJsonTextWithLimit(filePath), BeamScribeJsonContext.Default.ListCuttingPreset);
         return MachineProfileLimits.SanitizeList(raw);
     }
 
     public static void ExportMachineProfiles(string filePath, IEnumerable<MachineProfile> profiles)
     {
-        File.WriteAllText(filePath, JsonSerializer.Serialize(profiles, JsonOptions));
+        File.WriteAllText(filePath, JsonSerializer.Serialize(profiles, BeamScribeJsonContext.Default.IEnumerableMachineProfile));
     }
 
     public static List<MachineProfile> ImportMachineProfiles(string filePath)
     {
-        var raw = JsonSerializer.Deserialize<List<MachineProfile?>>(ReadJsonTextWithLimit(filePath), JsonOptions);
+        var raw = JsonSerializer.Deserialize(ReadJsonTextWithLimit(filePath), BeamScribeJsonContext.Default.ListMachineProfile);
         return MachineProfileLimits.SanitizeList(raw);
     }
 
