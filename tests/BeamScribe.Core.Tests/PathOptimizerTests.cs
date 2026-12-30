@@ -33,7 +33,7 @@ public class PathOptimizerTests
             var worker = Task.Run(() => generator.Generate(doc, profile, cts.Token));
             cts.CancelAfter(250);
 
-            var completed = await Task.WhenAny(worker, Task.Delay(250 + 2_500));
+            var completed = await Task.WhenAny(worker, Task.Delay(250 + 2_500, TestContext.Current.CancellationToken));
             Assert.Same(worker, completed);
 
             try
@@ -99,10 +99,10 @@ public class PathOptimizerTests
             TaskCreationOptions.LongRunning,
             TaskScheduler.Default);
 
-        var started = await Task.WhenAny(searchStarted.Task, Task.Delay(10_000));
+        var started = await Task.WhenAny(searchStarted.Task, Task.Delay(10_000, TestContext.Current.CancellationToken));
         Assert.Same(searchStarted.Task, started);
 
-        var completed = await Task.WhenAny(worker, Task.Delay(5_000));
+        var completed = await Task.WhenAny(worker, Task.Delay(5_000, TestContext.Current.CancellationToken));
         Assert.Same(worker, completed);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => worker);
     }
@@ -194,7 +194,7 @@ public class PathOptimizerTests
         var generator = new ToolpathGenerator(limits);
 
         var sw = Stopwatch.StartNew();
-        var ex = Assert.Throws<ToolpathLimitExceededException>(() => generator.Generate(doc, profile));
+        var ex = Assert.Throws<ToolpathLimitExceededException>(() => generator.Generate(doc, profile, TestContext.Current.CancellationToken));
         sw.Stop();
 
         Assert.Equal(nameof(ToolpathLimits.MaxTotalMovesPerJob), ex.LimitName);
@@ -257,11 +257,11 @@ public class PathOptimizerTests
             onLimitExceeded: (_, _) => Interlocked.Increment(ref limitErrorCount));
 
         coordinator.ScheduleRebuild(largeDoc, profile, reportLimitError: true);
-        await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         coordinator.ScheduleRebuild(smallDoc, profile, reportLimitError: true);
 
-        await firstExited.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        var applied = await secondApplied.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await firstExited.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        var applied = await secondApplied.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         Assert.NotNull(applied);
         Assert.Equal(5, applied!.Moves.Count(m => !m.IsTravel));
         Assert.Equal(0, Volatile.Read(ref limitErrorCount));
