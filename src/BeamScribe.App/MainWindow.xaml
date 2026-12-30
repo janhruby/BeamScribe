@@ -419,10 +419,8 @@
                                     <Run Text="×"/>
                                     <Run Text="{Binding Passes}"/>
                                 </TextBlock>
-                                <CheckBox Grid.Column="4" IsChecked="{Binding IsOutputEnabled}" Style="{StaticResource LayerFlagCheckBoxStyle}" ToolTip="Output"
-                                          Checked="OnLayerVisibilityOrOutputChanged" Unchecked="OnLayerVisibilityOrOutputChanged"/>
-                                <CheckBox Grid.Column="5" IsChecked="{Binding IsVisible}" Style="{StaticResource LayerFlagCheckBoxStyle}" ToolTip="Show"
-                                          Checked="OnLayerVisibilityOrOutputChanged" Unchecked="OnLayerVisibilityOrOutputChanged"/>
+                                <CheckBox Grid.Column="4" IsChecked="{Binding IsOutputEnabled}" Style="{StaticResource LayerFlagCheckBoxStyle}" ToolTip="Output"/>
+                                <CheckBox Grid.Column="5" IsChecked="{Binding IsVisible}" Style="{StaticResource LayerFlagCheckBoxStyle}" ToolTip="Show"/>
                             </Grid>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
@@ -449,7 +447,7 @@
                                    ToolTip="Name of this layer for organizing cuts and engravings."/>
                             <ComboBox x:Name="LayerColorComboBox" Grid.Row="1" Grid.Column="0" SelectedItem="{Binding ColorHex}"
                                       ItemsSource="{Binding DataContext.Layers.LayerPalette, RelativeSource={RelativeSource AncestorType=Window}}"
-                                      Style="{StaticResource CompactComboBoxStyle}" Margin="0,0,6,0" GotFocus="OnLayerControlGotFocus" SelectionChanged="OnLayerPropertyEdited"
+                                      Style="{StaticResource CompactComboBoxStyle}" Margin="0,0,6,0"
                                       ToolTip="Layer display color used to identify shapes on the canvas and in toolpath previews.">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate>
@@ -460,7 +458,6 @@
                             <TextBox x:Name="LayerNameTextBox" Grid.Row="1" Grid.Column="1" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBoxStyle}" Margin="0,0,6,0"
                                      controls:InputAssist.PlaceholderText="e.g. Cut 3mm Plywood"
                                      controls:InputAssist.HelperText="Name of this layer for organizing cuts and engravings."
-                                     GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus"
                                      ToolTip="Name of this layer for organizing cuts and engravings."/>
                             <Button Grid.Row="1" Grid.Column="2" Content="Assign Selected" Command="{Binding DataContext.Layers.AssignSelectedToLayerCommand, RelativeSource={RelativeSource AncestorType=Window}}" Style="{StaticResource CompactButtonStyle}"
                                     ToolTip="Move currently selected shapes to this layer."/>
@@ -483,7 +480,7 @@
                                    ToolTip="Operation mode: Line cuts solid outlines, Dashed cuts perforated dashed lines, and Fill engraves closed shapes with hatch lines."/>
                             <ComboBox x:Name="LayerModeComboBox" Grid.Row="0" Grid.Column="1" SelectedItem="{Binding Mode}"
                                       ItemsSource="{Binding DataContext.Layers.OperationModes, RelativeSource={RelativeSource AncestorType=Window}}"
-                                      Style="{StaticResource CompactComboBoxStyle}" GotFocus="OnLayerControlGotFocus" SelectionChanged="OnLayerPropertyEdited" Margin="0,0,10,6"
+                                      Style="{StaticResource CompactComboBoxStyle}" Margin="0,0,10,6"
                                       ToolTip="Operation mode: Line cuts solid outlines, Dashed cuts perforated dashed lines, and Fill engraves closed shapes with hatch lines."/>
 
                             <Label Grid.Row="0" Grid.Column="2" Content="Speed:" Target="{Binding ElementName=LayerSpeedBox}" Style="{StaticResource FormFieldLabelStyle}" FontSize="11" Margin="0,0,6,6"
@@ -491,7 +488,7 @@
                             <TextBox x:Name="LayerSpeedBox" Grid.Row="0" Grid.Column="3" Text="{Binding SpeedMmPerMin, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}"
                                      controls:InputAssist.UnitSuffix="mm/min"
                                      controls:InputAssist.HelperText="Feed rate in millimeters per minute (mm/min)."
-                                     GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus" Margin="0,0,0,6"
+                                     Margin="0,0,0,6"
                                      ToolTip="Cutting or engraving feed rate in millimeters per minute (mm/min). Slower speeds deliver more energy into the material."/>
 
                             <Label Grid.Row="1" Grid.Column="0" Content="Power:" Target="{Binding ElementName=LayerPowerBox}" Style="{StaticResource FormFieldLabelStyle}" FontSize="11" VerticalAlignment="Top" Margin="0,6,6,0"
@@ -500,7 +497,6 @@
                                 <TextBox x:Name="LayerPowerBox" Text="{Binding PowerPercent, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}"
                                          controls:InputAssist.UnitSuffix="%"
                                          controls:InputAssist.HelperText="Laser output power (0-100%)."
-                                         GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus"
                                          ToolTip="Laser output power as a percentage (0–100%) of the machine's maximum S value."/>
                                 <TextBlock Text="0-100%" Style="{StaticResource FormHintTextStyle}"/>
                             </StackPanel>
@@ -508,7 +504,6 @@
                             <Label Grid.Row="1" Grid.Column="2" Content="Passes:" Target="{Binding ElementName=LayerPassesBox}" Style="{StaticResource FormFieldLabelStyle}" FontSize="11" VerticalAlignment="Top" Margin="0,6,6,0"
                                    ToolTip="Number of times the laser repeats the toolpath for this layer (useful for cutting thicker materials)."/>
                             <TextBox x:Name="LayerPassesBox" Grid.Row="1" Grid.Column="3" Text="{Binding Passes, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}" VerticalAlignment="Top"
-                                     GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus"
                                      ToolTip="Number of times the laser repeats the toolpath for this layer (useful for cutting thicker materials)."/>
 
                             <Label Grid.Row="2" Grid.Column="0" Content="Air Assist:" Target="{Binding ElementName=LayerAirAssistComboBox}" Style="{StaticResource FormFieldLabelStyle}" FontSize="11" Margin="0,6,6,0"
@@ -518,7 +513,7 @@
                                       ItemsSource="{Binding DataContext.Layers.AirAssistModes, RelativeSource={RelativeSource AncestorType=Window}}"
                                       AutomationProperties.Name="Air Assist"
                                       Style="{StaticResource CompactComboBoxStyle}"
-                                      GotFocus="OnLayerControlGotFocus" SelectionChanged="OnLayerPropertyEdited" Margin="0,6,0,0"
+                                      Margin="0,6,0,0"
                                       ToolTip="Native GRBL coolant / air-assist command emitted for this layer: Off, M8Flood (M8), M7Mist (M7), or M7AndM8 (both)."/>
                         </Grid>
 
@@ -541,7 +536,7 @@
                                 <TextBox x:Name="LayerHatchIntervalBox" Grid.Row="0" Grid.Column="1" Text="{Binding HatchIntervalMm, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}"
                                          controls:InputAssist.UnitSuffix="mm"
                                          controls:InputAssist.HelperText="Spacing between parallel hatch lines in millimeters (Fill mode)."
-                                         GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus" Margin="0,0,10,4"
+                                         Margin="0,0,10,4"
                                          ToolTip="Spacing between parallel hatch lines in millimeters (Fill mode). Smaller values produce a denser, darker engraving."/>
 
                                 <Label Grid.Row="0" Grid.Column="2" Content="Angle:" Target="{Binding ElementName=LayerHatchAngleBox}" Style="{StaticResource FormFieldLabelStyle}" FontSize="11" Margin="0,0,6,4"
@@ -549,7 +544,7 @@
                                 <TextBox x:Name="LayerHatchAngleBox" Grid.Row="0" Grid.Column="3" Text="{Binding HatchAngleDeg, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}"
                                          controls:InputAssist.UnitSuffix="°"
                                          controls:InputAssist.HelperText="Hatch fill angle in degrees (0 = horizontal, 90 = vertical)."
-                                         GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus" Margin="0,0,0,4"
+                                         Margin="0,0,0,4"
                                          ToolTip="Angle of the hatch fill lines in degrees (Fill mode). 0 is horizontal and 90 is vertical."/>
 
                                 <Label Grid.Row="1" Grid.Column="0" Content="Overscan:" Target="{Binding ElementName=LayerOverscanBox}" Style="{StaticResource FormFieldLabelStyle}" FontSize="11" VerticalAlignment="Top" Margin="0,6,6,4"
@@ -557,7 +552,7 @@
                                 <TextBox x:Name="LayerOverscanBox" Grid.Row="1" Grid.Column="1" Text="{Binding OverscanMm, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}" VerticalAlignment="Top"
                                          controls:InputAssist.UnitSuffix="mm"
                                          controls:InputAssist.HelperText="Extra laser-off lead-in and lead-out distance in millimeters (Fill mode)."
-                                         GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus" Margin="0,0,10,4"
+                                         Margin="0,0,10,4"
                                          ToolTip="Extra laser-off lead-in and lead-out distance in millimeters at each end of a hatch line (Fill mode) so the head reaches constant speed before firing."/>
 
                                 <Label Grid.Row="1" Grid.Column="2" Content="Kerf Offset:" Target="{Binding ElementName=LayerKerfOffsetBox}" Style="{StaticResource FormFieldLabelStyle}" FontSize="11" VerticalAlignment="Top" Margin="0,6,6,4"
@@ -566,7 +561,6 @@
                                     <TextBox x:Name="LayerKerfOffsetBox" Text="{Binding KerfOffsetMm, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}"
                                              controls:InputAssist.UnitSuffix="mm"
                                              controls:InputAssist.HelperText="Contour offset in mm (+ outward, - inward)."
-                                             GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus"
                                              ToolTip="Outward (positive) or inward (negative) contour offset in millimeters to compensate for the width of material removed by the laser beam on closed shapes."/>
                                     <TextBlock Text="+ outward, - inward" Style="{StaticResource FormHintTextStyle}"/>
                                 </StackPanel>
@@ -576,7 +570,7 @@
                                 <TextBox x:Name="LayerDashLengthBox" Grid.Row="2" Grid.Column="1" Text="{Binding DashLengthMm, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}" VerticalAlignment="Top"
                                          controls:InputAssist.UnitSuffix="mm"
                                          controls:InputAssist.HelperText="Length of each cut dash segment in millimeters (Dashed mode)."
-                                         GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus" Margin="0,0,10,0"
+                                         Margin="0,0,10,0"
                                          ToolTip="Length of each cut dash segment in millimeters when Mode is set to Dashed."/>
 
                                 <Label Grid.Row="2" Grid.Column="2" Content="Gap Length:" Target="{Binding ElementName=LayerDashGapBox}" Style="{StaticResource FormFieldLabelStyle}" FontSize="11" VerticalAlignment="Top" Margin="0,6,6,0"
@@ -585,7 +579,6 @@
                                     <TextBox x:Name="LayerDashGapBox" Text="{Binding DashGapMm, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}"
                                              controls:InputAssist.UnitSuffix="mm"
                                              controls:InputAssist.HelperText="Unburned gap between dashes in mm (0 = solid)."
-                                             GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus"
                                              ToolTip="Length of each unburned gap skipped between dashes in millimeters when Mode is set to Dashed. Set to 0 for a continuous line."/>
                                     <TextBlock Text="0 = solid" Style="{StaticResource FormHintTextStyle}"/>
                                 </StackPanel>

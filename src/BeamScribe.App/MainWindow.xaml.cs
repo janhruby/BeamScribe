@@ -179,21 +179,6 @@ public partial class MainWindow : Window
         textBox?.SelectAll();
     }
 
-    private void OnLayerControlGotFocus(object sender, RoutedEventArgs e)
-        => ViewModel.Layers.BeginLayerEditCheckpoint();
-
-    private void OnLayerPropertyEdited(object sender, SelectionChangedEventArgs e)
-        => ViewModel.Layers.CommitLayerEdit();
-
-    private void OnLayerTextLostFocus(object sender, RoutedEventArgs e)
-        => ViewModel.Layers.CommitLayerEdit();
-
-    private void OnLayerVisibilityOrOutputChanged(object sender, RoutedEventArgs e)
-    {
-        ViewModel.MarkDocumentDirty();
-        ViewModel.RefreshCanvas();
-    }
-
     private void OnConsoleInputKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter)

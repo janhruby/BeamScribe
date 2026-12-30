@@ -18,7 +18,7 @@ public enum AirAssistMode
     M7AndM8
 }
 
-public sealed class LaserLayer : INotifyPropertyChanged
+public sealed class LaserLayer : INotifyPropertyChanged, INotifyPropertyChanging
 {
     private Guid _id = Guid.NewGuid();
     private string _name = "Cut";
@@ -38,6 +38,7 @@ public sealed class LaserLayer : INotifyPropertyChanged
     private double _dashGapMm = 2.0;
     private AirAssistMode _airAssistMode = AirAssistMode.Off;
 
+    public event PropertyChangingEventHandler? PropertyChanging;
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public Guid Id { get => _id; set => SetField(ref _id, value); }
@@ -63,6 +64,7 @@ public sealed class LaserLayer : INotifyPropertyChanged
     private void SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
     {
         if (EqualityComparer<T>.Default.Equals(field, value)) return;
+        PropertyChanging?.Invoke(this, new PropertyChangingEventArgs(propertyName));
         field = value;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
     }
