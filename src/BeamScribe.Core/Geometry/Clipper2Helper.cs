@@ -2,13 +2,6 @@ using Clipper2Lib;
 
 namespace BeamScribe.Core.Geometry;
 
-public enum OffsetCornerStyle
-{
-    Round,
-    Miter,
-    Bevel
-}
-
 public static class Clipper2Helper
 {
     /// <summary>

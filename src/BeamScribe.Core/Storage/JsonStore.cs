@@ -5,7 +5,7 @@ using BeamScribe.Core.Models;
 
 namespace BeamScribe.Core.Storage;
 
-public sealed class JsonStore
+public sealed class JsonStore : IJsonStore
 {
     public const long MaxJsonFileBytes = 25L * 1024 * 1024;
 
@@ -15,7 +15,7 @@ public sealed class JsonStore
     public string CuttingPresetsPath => Path.Combine(BaseDirectory, "cutting_presets.json");
     public string AppSettingsPath => Path.Combine(BaseDirectory, "settings.json");
 
-    public List<string> LoadWarnings { get; } = new();
+    public List<string> LoadWarnings { get; } = [];
 
     public JsonStore(string? baseDirectory = null)
     {
@@ -29,7 +29,7 @@ public sealed class JsonStore
         LoadOrDefault<List<MachineProfile>, List<MachineProfile>>(
             MachineProfilesPath,
             BeamScribeJsonContext.Default.ListMachineProfile,
-            CreateDefaultMachineProfiles,
+            DefaultCatalogFactory.CreateDefaultMachineProfiles,
             SaveMachineProfiles,
             MachineProfileLimits.SanitizeList,
             list => list.Count > 0);
@@ -44,7 +44,7 @@ public sealed class JsonStore
         LoadOrDefault<List<CuttingPreset>, List<CuttingPreset>>(
             CuttingPresetsPath,
             BeamScribeJsonContext.Default.ListCuttingPreset,
-            CreateDefaultCuttingPresets,
+            DefaultCatalogFactory.CreateDefaultCuttingPresets,
             SaveCuttingPresets,
             MachineProfileLimits.SanitizeList,
             list => list.Count > 0);
@@ -63,6 +63,48 @@ public sealed class JsonStore
             SaveSettings,
             settings => settings ?? new AppSettings(),
             settings => settings != null);
+
+    public void SaveSettings(AppSettings settings)
+    {
+        Directory.CreateDirectory(BaseDirectory);
+        File.WriteAllText(AppSettingsPath, JsonSerializer.Serialize(settings, BeamScribeJsonContext.Default.AppSettings));
+    }
+
+    public void ExportPresetsFile(string filePath, IEnumerable<CuttingPreset> presets) =>
+        ExportPresets(filePath, presets);
+
+    public List<CuttingPreset> ImportPresetsFile(string filePath) =>
+        ImportPresets(filePath);
+
+    public void ExportMachineProfilesFile(string filePath, IEnumerable<MachineProfile> profiles) =>
+        ExportMachineProfiles(filePath, profiles);
+
+    public List<MachineProfile> ImportMachineProfilesFile(string filePath) =>
+        ImportMachineProfiles(filePath);
+
+    public static void ExportPresets(string filePath, IEnumerable<CuttingPreset> presets) =>
+        File.WriteAllText(filePath, JsonSerializer.Serialize(presets, BeamScribeJsonContext.Default.IEnumerableCuttingPreset));
+
+    public static List<CuttingPreset> ImportPresets(string filePath)
+    {
+        var raw = JsonSerializer.Deserialize(ReadJsonTextWithLimit(filePath), BeamScribeJsonContext.Default.ListCuttingPreset);
+        return MachineProfileLimits.SanitizeList(raw);
+    }
+
+    public static void ExportMachineProfiles(string filePath, IEnumerable<MachineProfile> profiles) =>
+        File.WriteAllText(filePath, JsonSerializer.Serialize(profiles, BeamScribeJsonContext.Default.IEnumerableMachineProfile));
+
+    public static List<MachineProfile> ImportMachineProfiles(string filePath)
+    {
+        var raw = JsonSerializer.Deserialize(ReadJsonTextWithLimit(filePath), BeamScribeJsonContext.Default.ListMachineProfile);
+        return MachineProfileLimits.SanitizeList(raw);
+    }
+
+    public static List<MachineProfile> CreateDefaultMachineProfiles() =>
+        DefaultCatalogFactory.CreateDefaultMachineProfiles();
+
+    public static List<CuttingPreset> CreateDefaultCuttingPresets() =>
+        DefaultCatalogFactory.CreateDefaultCuttingPresets();
 
     private TResult LoadOrDefault<TRaw, TResult>(
         string path,
@@ -106,34 +148,6 @@ public sealed class JsonStore
         }
     }
 
-    public void SaveSettings(AppSettings settings)
-    {
-        Directory.CreateDirectory(BaseDirectory);
-        File.WriteAllText(AppSettingsPath, JsonSerializer.Serialize(settings, BeamScribeJsonContext.Default.AppSettings));
-    }
-
-    public static void ExportPresets(string filePath, IEnumerable<CuttingPreset> presets)
-    {
-        File.WriteAllText(filePath, JsonSerializer.Serialize(presets, BeamScribeJsonContext.Default.IEnumerableCuttingPreset));
-    }
-
-    public static List<CuttingPreset> ImportPresets(string filePath)
-    {
-        var raw = JsonSerializer.Deserialize(ReadJsonTextWithLimit(filePath), BeamScribeJsonContext.Default.ListCuttingPreset);
-        return MachineProfileLimits.SanitizeList(raw);
-    }
-
-    public static void ExportMachineProfiles(string filePath, IEnumerable<MachineProfile> profiles)
-    {
-        File.WriteAllText(filePath, JsonSerializer.Serialize(profiles, BeamScribeJsonContext.Default.IEnumerableMachineProfile));
-    }
-
-    public static List<MachineProfile> ImportMachineProfiles(string filePath)
-    {
-        var raw = JsonSerializer.Deserialize(ReadJsonTextWithLimit(filePath), BeamScribeJsonContext.Default.ListMachineProfile);
-        return MachineProfileLimits.SanitizeList(raw);
-    }
-
     private static string ReadJsonTextWithLimit(string filePath)
     {
         var fileInfo = new FileInfo(filePath);
@@ -143,108 +157,4 @@ public sealed class JsonStore
         }
         return File.ReadAllText(filePath);
     }
-
-    public static List<MachineProfile> CreateDefaultMachineProfiles() => new()
-    {
-        new MachineProfile
-        {
-            Name = "Vevor 400x400 GRBL",
-            WorkAreaWidthMm = 400,
-            WorkAreaHeightMm = 400,
-            BaudRate = 115200,
-            MaxSValue = 1000,
-            LaserCommandMode = LaserCommandMode.M4Dynamic,
-            HasHoming = true,
-            HomeBeforeStart = true,
-            DefaultOriginMode = OriginMode.AbsoluteCoords,
-            FramePowerPercent = 1.5,
-            FrameSpeedMmPerMin = 3000,
-            FirePowerPercent = 1.5,
-            CurveToleranceMm = 0.05,
-            AutoConnectOnStartup = true,
-            StreamingMode = GrblStreamingMode.Synchronous,
-            RxBufferSizeBytes = 64,
-            StatusPollIntervalMs = 250,
-            PollStatusDuringJob = true,
-            DtrEnable = true,
-            RtsEnable = true,
-            UseCrLfLineEndings = false,
-            CommandAckTimeoutSeconds = 60,
-            UseCompactGCode = true,
-            JobStartGCode = MachineProfileLimits.DefaultJobStartGCode,
-            JobEndGCode = MachineProfileLimits.DefaultJobEndGCode
-        }
-    };
-
-    public static List<CuttingPreset> CreateDefaultCuttingPresets() => new()
-    {
-        new CuttingPreset
-        {
-            Name = "3mm Basswood / Plywood - Cut",
-            Material = "Plywood",
-            ThicknessMm = 3.0,
-            Mode = LaserOperationMode.Line,
-            SpeedMmPerMin = 350,
-            PowerPercent = 95,
-            Passes = 2,
-            KerfOffsetMm = 0.08,
-            Notes = "Air assist recommended"
-        },
-        new CuttingPreset
-        {
-            Name = "3mm Plywood - Line Score",
-            Material = "Plywood",
-            ThicknessMm = 3.0,
-            Mode = LaserOperationMode.Line,
-            SpeedMmPerMin = 1500,
-            PowerPercent = 35,
-            Passes = 1
-        },
-        new CuttingPreset
-        {
-            Name = "3mm Plywood - Fill Engrave",
-            Material = "Plywood",
-            ThicknessMm = 3.0,
-            Mode = LaserOperationMode.Fill,
-            SpeedMmPerMin = 2400,
-            PowerPercent = 50,
-            Passes = 1,
-            HatchIntervalMm = 0.12,
-            HatchAngleDeg = 0,
-            OverscanMm = 2.5
-        },
-        new CuttingPreset
-        {
-            Name = "Cardboard 2mm - Cut",
-            Material = "Cardboard",
-            ThicknessMm = 2.0,
-            Mode = LaserOperationMode.Line,
-            SpeedMmPerMin = 900,
-            PowerPercent = 75,
-            Passes = 1
-        },
-        new CuttingPreset
-        {
-            Name = "Leather - Fill Engrave",
-            Material = "Leather",
-            ThicknessMm = 2.0,
-            Mode = LaserOperationMode.Fill,
-            SpeedMmPerMin = 2500,
-            PowerPercent = 35,
-            Passes = 1,
-            HatchIntervalMm = 0.10,
-            OverscanMm = 2.5
-        },
-        new CuttingPreset
-        {
-            Name = "Black Acrylic 3mm - Cut",
-            Material = "Acrylic",
-            ThicknessMm = 3.0,
-            Mode = LaserOperationMode.Line,
-            SpeedMmPerMin = 220,
-            PowerPercent = 100,
-            Passes = 3,
-            KerfOffsetMm = 0.10
-        }
-    };
 }
