@@ -384,33 +384,6 @@ public class DxfImporterTests
     }
 
     [Fact]
-    public void ImportStream_ExceedingMaxDxfFileBytes_ReturnsParseError()
-    {
-        var doc = LaserDocument.CreateDefault();
-        var importer = new DxfImporter();
-
-        using (var oversizedSeekable = new OversizedStubStream(canSeek: true, length: DxfImporter.MaxDxfFileBytes + 1))
-        {
-            var res = importer.ImportStream(oversizedSeekable, "TooLargeSeekable", doc);
-            Assert.False(res.HasGeometry);
-            var err = Assert.Single(res.Issues, i => i.Code == "DXF_PARSE_ERROR");
-            Assert.Equal(ImportIssueSeverity.Error, err.Severity);
-            Assert.Contains("maximum supported size", err.Details, StringComparison.OrdinalIgnoreCase);
-            Assert.Contains("100 MB", err.Details, StringComparison.OrdinalIgnoreCase);
-        }
-
-        const long testMaxBytes = 64L * 1024;
-        using (var oversizedNonSeekable = new OversizedStubStream(canSeek: false, length: testMaxBytes + 1024))
-        {
-            var res = importer.ImportStream(oversizedNonSeekable, "TooLargeStream", doc, options: null, maxFileBytes: testMaxBytes);
-            Assert.False(res.HasGeometry);
-            var err = Assert.Single(res.Issues, i => i.Code == "DXF_PARSE_ERROR");
-            Assert.Equal(ImportIssueSeverity.Error, err.Severity);
-            Assert.Contains("maximum supported size", err.Details, StringComparison.OrdinalIgnoreCase);
-        }
-    }
-
-    [Fact]
     public void ImportDxf_Spline_TessellatesControlPointsHandlesFallbacksAndSkipsDegenerate()
     {
         var dxf = new DxfFile();
@@ -500,44 +473,5 @@ public class DxfImporterTests
         var degenerateIssue = Assert.Single(res.Issues, i => i.Code == "DEGENERATE_GEOMETRY");
         Assert.Equal(ImportIssueSeverity.Warning, degenerateIssue.Severity);
         Assert.Equal(1, degenerateIssue.Count);
-    }
-
-    private sealed class OversizedStubStream(bool canSeek, long length) : Stream
-    {
-        private readonly bool _canSeek = canSeek;
-        private readonly long _length = length;
-        private long _position;
-
-        public override bool CanRead => true;
-        public override bool CanSeek => _canSeek;
-        public override bool CanWrite => false;
-        public override long Length => _canSeek ? _length : throw new NotSupportedException();
-        public override long Position
-        {
-            get => _position;
-            set => _position = value;
-        }
-
-        public override void Flush()
-        {
-        }
-
-        public override int Read(byte[] buffer, int offset, int count)
-        {
-            long remaining = _length - _position;
-            if (remaining <= 0)
-            {
-                return 0;
-            }
-
-            int toRead = (int)Math.Min(count, remaining);
-            Array.Fill(buffer, (byte)' ', offset, toRead);
-            _position += toRead;
-            return toRead;
-        }
-
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 }

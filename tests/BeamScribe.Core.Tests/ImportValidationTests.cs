@@ -1,6 +1,5 @@
 using System.IO;
 using System.Linq;
-using System.Text;
 using IxMilia.Dxf;
 using IxMilia.Dxf.Entities;
 using BeamScribe.Core.Geometry;
@@ -94,16 +93,27 @@ public class ImportValidationTests
     }
 
     [Fact]
-    public void DxfCorruptStream_ReturnsParseErrorWithoutThrowing()
+    public void DxfCorruptFile_ReturnsParseErrorWithoutThrowing()
     {
-        using var ms = new MemoryStream(Encoding.UTF8.GetBytes("NOT A VALID DXF FILE\n12345\nGARBAGE"));
-        var doc = LaserDocument.CreateDefault();
+        string tempPath = Path.Combine(Path.GetTempPath(), $"beamscribe-corrupt-{Guid.NewGuid():N}.dxf");
+        try
+        {
+            File.WriteAllText(tempPath, "NOT A VALID DXF FILE\n12345\nGARBAGE");
+            var doc = LaserDocument.CreateDefault();
 
-        var res = new DxfImporter().ImportStream(ms, "Broken", doc, DefaultBedOptions());
+            var res = new DxfImporter().ImportFile(tempPath, doc, DefaultBedOptions());
 
-        Assert.False(res.HasGeometry);
-        var err = Assert.Single(res.Issues, i => i.Code == "DXF_PARSE_ERROR");
-        Assert.Equal(ImportIssueSeverity.Error, err.Severity);
+            Assert.False(res.HasGeometry);
+            var err = Assert.Single(res.Issues, i => i.Code == "DXF_PARSE_ERROR");
+            Assert.Equal(ImportIssueSeverity.Error, err.Severity);
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+            {
+                File.Delete(tempPath);
+            }
+        }
     }
 
     [Fact]

@@ -43,57 +43,6 @@ public sealed class DxfImporter
         }
     }
 
-    public ImportResult ImportStream(Stream stream, string groupName, LaserDocument document, ImportOptions? options = null)
-        => ImportStream(stream, groupName, document, options, MaxDxfFileBytes);
-
-    internal ImportResult ImportStream(
-        Stream stream,
-        string groupName,
-        LaserDocument document,
-        ImportOptions? options,
-        long maxFileBytes)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxFileBytes);
-        options ??= new ImportOptions();
-        try
-        {
-            if (stream.CanSeek && (stream.Length - stream.Position) > maxFileBytes)
-            {
-                throw new InvalidDataException(FormatMaxSizeExceededMessage(maxFileBytes));
-            }
-
-            DxfFile dxf;
-            if (stream.CanSeek)
-            {
-                dxf = DxfFile.Load(stream);
-            }
-            else
-            {
-                using var bounded = new BoundedReadStream(stream, maxFileBytes);
-                dxf = DxfFile.Load(bounded);
-            }
-
-            return ImportDxf(dxf, groupName, document, options);
-        }
-        catch (Exception ex)
-        {
-            return ImportPipelineHelpers.BuildParseErrorResult(
-                groupName,
-                DefaultGroupName,
-                FileFormat,
-                ParseErrorCode,
-                ParseErrorTitle,
-                ParseErrorRemediation,
-                ex,
-                document);
-        }
-    }
-
-    private static string FormatMaxSizeExceededMessage(long maxBytes)
-        => maxBytes >= 1024 * 1024
-            ? string.Create(CultureInfo.InvariantCulture, $"DXF file exceeds maximum supported size of {maxBytes / (1024 * 1024)} MB.")
-            : string.Create(CultureInfo.InvariantCulture, $"DXF file exceeds maximum supported size of {maxBytes} bytes.");
-
     public ImportResult ImportDxf(DxfFile dxf, string groupName, LaserDocument document, ImportOptions? options = null)
     {
         options ??= new ImportOptions();
@@ -913,68 +862,6 @@ public sealed class DxfImporter
                 default:
                     OtherUnsupportedCounts[type] = OtherUnsupportedCounts.TryGetValue(type, out int c) ? c + 1 : 1;
                     break;
-            }
-        }
-    }
-
-    private sealed class BoundedReadStream(Stream inner, long maxBytes) : Stream
-    {
-        private readonly Stream _inner = inner;
-        private readonly long _maxBytes = maxBytes;
-        private long _bytesRead;
-
-        public override bool CanRead => _inner.CanRead;
-        public override bool CanSeek => false;
-        public override bool CanWrite => false;
-        public override long Length => throw new NotSupportedException();
-        public override long Position
-        {
-            get => _bytesRead;
-            set => throw new NotSupportedException();
-        }
-
-        public override void Flush() => _inner.Flush();
-
-        public override int Read(byte[] buffer, int offset, int count)
-        {
-            int read = _inner.Read(buffer, offset, count);
-            AccountBytes(read);
-            return read;
-        }
-
-        public override int Read(Span<byte> buffer)
-        {
-            int read = _inner.Read(buffer);
-            AccountBytes(read);
-            return read;
-        }
-
-        public override int ReadByte()
-        {
-            int value = _inner.ReadByte();
-            if (value != -1)
-            {
-                AccountBytes(1);
-            }
-
-            return value;
-        }
-
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-
-        private void AccountBytes(int read)
-        {
-            if (read <= 0)
-            {
-                return;
-            }
-
-            _bytesRead += read;
-            if (_bytesRead > _maxBytes)
-            {
-                throw new InvalidDataException(FormatMaxSizeExceededMessage(_maxBytes));
             }
         }
     }
