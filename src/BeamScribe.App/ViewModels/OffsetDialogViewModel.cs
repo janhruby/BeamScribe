@@ -5,8 +5,13 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace BeamScribe.App.ViewModels;
 
-public partial class OffsetDialogViewModel : ObservableValidator
+public partial class OffsetDialogViewModel : ValidatedViewModelBase
 {
+    private static readonly string[] FieldOrder =
+    [
+        nameof(OffsetText)
+    ];
+
     [ObservableProperty]
     [CustomValidation(typeof(OffsetDialogViewModel), nameof(ValidateOffset))]
     public partial string OffsetText { get; set; }
@@ -17,35 +22,20 @@ public partial class OffsetDialogViewModel : ObservableValidator
     [ObservableProperty]
     public partial string OffsetError { get; set; }
 
-    [ObservableProperty]
-    public partial string ValidationSummary { get; set; }
-
     public Array CornerStyles => Enum.GetValues<OffsetCornerStyle>();
 
     public double OffsetMm { get; private set; } = 2.0;
 
-    public bool HasValidationErrors => HasErrors;
-
-    public string? FirstInvalidPropertyName =>
-        GetErrors(nameof(OffsetText)).Any() ? nameof(OffsetText) : null;
+    protected override IReadOnlyList<string> ValidationFieldOrder => FieldOrder;
 
     public OffsetDialogViewModel()
     {
         OffsetText = "2.0";
         SelectedCornerStyle = OffsetCornerStyle.Round;
         OffsetError = string.Empty;
-        ValidationSummary = string.Empty;
-
-        ErrorsChanged += (_, _) => UpdateErrorProperties();
     }
 
-    partial void OnOffsetTextChanged(string value)
-    {
-        if (GetErrors(nameof(OffsetText)).Any())
-        {
-            ValidateProperty(value, nameof(OffsetText));
-        }
-    }
+    partial void OnOffsetTextChanged(string value) => RevalidateIfInvalid(value, nameof(OffsetText));
 
     public void ValidateField(string propertyName)
     {
@@ -57,10 +47,8 @@ public partial class OffsetDialogViewModel : ObservableValidator
 
     public bool TrySubmit()
     {
-        ValidateAllProperties();
-        if (HasErrors)
+        if (!ValidateAll())
         {
-            UpdateErrorProperties();
             return false;
         }
 
@@ -93,11 +81,8 @@ public partial class OffsetDialogViewModel : ObservableValidator
         return ValidationResult.Success;
     }
 
-    private void UpdateErrorProperties()
+    protected override void UpdateFieldErrorProperties()
     {
-        OffsetError = GetErrors(nameof(OffsetText)).FirstOrDefault()?.ErrorMessage ?? string.Empty;
-        ValidationSummary = OffsetError;
-        OnPropertyChanged(nameof(HasValidationErrors));
-        OnPropertyChanged(nameof(FirstInvalidPropertyName));
+        OffsetError = GetFirstError(nameof(OffsetText));
     }
 }
