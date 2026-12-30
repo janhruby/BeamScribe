@@ -211,7 +211,8 @@ public class LayersViewModelUndoTests
             refreshCalls = 0;
             layer = vm.SelectedLayer!;
             string originalColor = layer.ColorHex;
-            layer.ColorHex = "#DC2626";
+            string updatedColor = originalColor == "#2563EB" ? "#059669" : "#2563EB";
+            layer.ColorHex = updatedColor;
             Assert.Equal(1, historyChanges);
             Assert.Equal(1, refreshCalls);
 

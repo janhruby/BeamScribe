@@ -1432,6 +1432,10 @@ public class AsyncWorkflowAndDragDeferralTests
 
                 // Mutate live layer while import runs off-thread; staged layer must be an isolated clone
                 liveLayer.Name = "MutatedLiveLayer";
+                // Tracked layer edits push a pre-edit undo checkpoint; clear it so the assertion below
+                // isolates whether the canceled import itself leaves UndoRedo untouched.
+                Assert.True(vm.UndoRedo.CanUndo);
+                vm.UndoRedo.Clear();
 
                 // Re-entrant import call while busy must be ignored
                 await vm.ImportFileCommand.ExecuteAsync(null);
