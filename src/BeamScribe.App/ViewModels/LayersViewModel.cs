@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using BeamScribe.App.Services;
 using BeamScribe.Core.Editing;
 using BeamScribe.Core.Models;
@@ -8,7 +9,7 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace BeamScribe.App.ViewModels;
 
-public partial class LayersViewModel : ObservableObject
+public sealed partial class LayersViewModel : ObservableObject, IDisposable
 {
     private readonly Func<LaserDocument> _getDocument;
     private readonly SelectionState _selection;
@@ -16,7 +17,11 @@ public partial class LayersViewModel : ObservableObject
     private readonly JsonStore _store;
     private readonly IDialogService _dialogs;
     private readonly Action _onLayersOrCanvasChanged;
-    private bool _editCheckpointOpen;
+    private readonly Action? _onDocumentDirty;
+    private readonly List<LaserLayer> _trackedLayers = new();
+    private int _suppressionDepth;
+    private Guid? _activeCoalescedEditLayerId;
+    private string? _activeCoalescedEditPropertyName;
 
     public ObservableCollection<LaserLayer> Layers { get; } = new();
 
@@ -37,7 +42,8 @@ public partial class LayersViewModel : ObservableObject
         UndoRedoManager undoRedo,
         JsonStore store,
         IDialogService dialogs,
-        Action onLayersOrCanvasChanged)
+        Action onLayersOrCanvasChanged,
+        Action? onDocumentDirty = null)
     {
         _getDocument = getDocument;
         _selection = selection;
@@ -45,38 +51,149 @@ public partial class LayersViewModel : ObservableObject
         _store = store;
         _dialogs = dialogs;
         _onLayersOrCanvasChanged = onLayersOrCanvasChanged;
+        _onDocumentDirty = onDocumentDirty;
     }
+
+    private bool IsTrackingSuppressed => _suppressionDepth > 0;
 
     partial void OnSelectedLayerChanged(LaserLayer? value)
     {
-        _editCheckpointOpen = false;
+        ResetActiveEditTracking();
         ActiveLayerChanged?.Invoke(value);
     }
 
     public void SyncFromDocument()
     {
-        var doc = _getDocument();
-        var prevId = SelectedLayer?.Id;
-        Layers.Clear();
-        foreach (var l in doc.Layers.OrderBy(l => l.Order))
+        _suppressionDepth++;
+        try
         {
-            Layers.Add(l);
+            ResetActiveEditTracking();
+            DetachTrackedLayers();
+
+            var doc = _getDocument();
+            var prevId = SelectedLayer?.Id;
+            Layers.Clear();
+            foreach (var l in doc.Layers.OrderBy(l => l.Order))
+            {
+                AttachLayer(l);
+                Layers.Add(l);
+            }
+            SelectedLayer = Layers.FirstOrDefault(l => l.Id == prevId) ?? Layers.FirstOrDefault();
         }
-        SelectedLayer = Layers.FirstOrDefault(l => l.Id == prevId) ?? Layers.FirstOrDefault();
+        finally
+        {
+            _suppressionDepth--;
+        }
     }
 
-    public void BeginLayerEditCheckpoint()
+    private void AttachLayer(LaserLayer layer)
     {
-        if (_editCheckpointOpen || SelectedLayer == null) return;
-        _undoRedo.PushCheckpoint($"Edit Layer {SelectedLayer.Name}", _getDocument());
-        _editCheckpointOpen = true;
+        layer.PropertyChanging += OnLayerPropertyChanging;
+        layer.PropertyChanged += OnLayerPropertyChanged;
+        _trackedLayers.Add(layer);
     }
 
-    public void CommitLayerEdit()
+    private void DetachTrackedLayers()
     {
-        _editCheckpointOpen = false;
-        _onLayersOrCanvasChanged();
+        foreach (var layer in _trackedLayers)
+        {
+            layer.PropertyChanging -= OnLayerPropertyChanging;
+            layer.PropertyChanged -= OnLayerPropertyChanged;
+        }
+        _trackedLayers.Clear();
     }
+
+    private void ResetActiveEditTracking()
+    {
+        _activeCoalescedEditLayerId = null;
+        _activeCoalescedEditPropertyName = null;
+    }
+
+    private void OnLayerPropertyChanging(object? sender, PropertyChangingEventArgs e)
+    {
+        if (IsTrackingSuppressed || sender is not LaserLayer layer)
+        {
+            return;
+        }
+
+        string? propertyName = e.PropertyName;
+        if (propertyName is nameof(LaserLayer.IsVisible) or nameof(LaserLayer.IsOutputEnabled))
+        {
+            ResetActiveEditTracking();
+            return;
+        }
+
+        if (!IsUndoTrackedEditableProperty(propertyName))
+        {
+            return;
+        }
+
+        if (propertyName == nameof(LaserLayer.Name))
+        {
+            if (_activeCoalescedEditLayerId == layer.Id &&
+                _activeCoalescedEditPropertyName == nameof(LaserLayer.Name))
+            {
+                return;
+            }
+
+            _undoRedo.PushCheckpoint($"Edit Layer {layer.Name}", _getDocument());
+            _activeCoalescedEditLayerId = layer.Id;
+            _activeCoalescedEditPropertyName = nameof(LaserLayer.Name);
+            return;
+        }
+
+        ResetActiveEditTracking();
+        _undoRedo.PushCheckpoint($"Edit Layer {layer.Name}", _getDocument());
+    }
+
+    private void OnLayerPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (IsTrackingSuppressed || sender is not LaserLayer)
+        {
+            return;
+        }
+
+        string? propertyName = e.PropertyName;
+        if (AffectsCanvasOrToolpath(propertyName))
+        {
+            _onLayersOrCanvasChanged();
+        }
+        else if (propertyName == nameof(LaserLayer.Name))
+        {
+            _onDocumentDirty?.Invoke();
+        }
+    }
+
+    private static bool IsUndoTrackedEditableProperty(string? propertyName) => propertyName is
+        nameof(LaserLayer.Name) or
+        nameof(LaserLayer.ColorHex) or
+        nameof(LaserLayer.Mode) or
+        nameof(LaserLayer.SpeedMmPerMin) or
+        nameof(LaserLayer.PowerPercent) or
+        nameof(LaserLayer.Passes) or
+        nameof(LaserLayer.HatchIntervalMm) or
+        nameof(LaserLayer.HatchAngleDeg) or
+        nameof(LaserLayer.OverscanMm) or
+        nameof(LaserLayer.KerfOffsetMm) or
+        nameof(LaserLayer.DashLengthMm) or
+        nameof(LaserLayer.DashGapMm) or
+        nameof(LaserLayer.AirAssistMode);
+
+    private static bool AffectsCanvasOrToolpath(string? propertyName) => propertyName is
+        nameof(LaserLayer.ColorHex) or
+        nameof(LaserLayer.Mode) or
+        nameof(LaserLayer.IsVisible) or
+        nameof(LaserLayer.IsOutputEnabled) or
+        nameof(LaserLayer.SpeedMmPerMin) or
+        nameof(LaserLayer.PowerPercent) or
+        nameof(LaserLayer.Passes) or
+        nameof(LaserLayer.HatchIntervalMm) or
+        nameof(LaserLayer.HatchAngleDeg) or
+        nameof(LaserLayer.OverscanMm) or
+        nameof(LaserLayer.KerfOffsetMm) or
+        nameof(LaserLayer.DashLengthMm) or
+        nameof(LaserLayer.DashGapMm) or
+        nameof(LaserLayer.AirAssistMode);
 
     [RelayCommand]
     private void AddLayer()
@@ -142,20 +259,50 @@ public partial class LayersViewModel : ObservableObject
     {
         var doc = _getDocument();
         var target = SelectedLayer;
-        _dialogs.ShowPresetsDialog(
-            _store,
-            target,
-            onApplied: () =>
-            {
-                SyncFromDocument();
-                _onLayersOrCanvasChanged();
-            },
-            onBeforeApply: () =>
-            {
-                if (target != null)
+        bool batchSuppressed = false;
+        try
+        {
+            _dialogs.ShowPresetsDialog(
+                _store,
+                target,
+                onApplied: () =>
                 {
-                    _undoRedo.PushCheckpoint($"Apply Preset to {target.Name}", doc);
-                }
-            });
+                    if (batchSuppressed)
+                    {
+                        _suppressionDepth--;
+                        batchSuppressed = false;
+                    }
+
+                    SyncFromDocument();
+                    _onLayersOrCanvasChanged();
+                },
+                onBeforeApply: () =>
+                {
+                    if (!batchSuppressed)
+                    {
+                        _suppressionDepth++;
+                        batchSuppressed = true;
+                    }
+
+                    ResetActiveEditTracking();
+                    if (target != null)
+                    {
+                        _undoRedo.PushCheckpoint($"Apply Preset to {target.Name}", doc);
+                    }
+                });
+        }
+        finally
+        {
+            if (batchSuppressed)
+            {
+                _suppressionDepth--;
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        ResetActiveEditTracking();
+        DetachTrackedLayers();
     }
 }

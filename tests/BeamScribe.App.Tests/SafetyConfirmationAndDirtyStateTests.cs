@@ -587,6 +587,88 @@ public class SafetyConfirmationAndDirtyStateTests
         Assert.Contains("Start Laser Job", helpText, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public void MainWindow_LayerControls_DoNotWireCodeBehindLayerMutationHandlers()
+    {
+        var doc = XDocument.Load(FindRepoFile("src", "BeamScribe.App", "MainWindow.xaml"));
+        var removedHandlers = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "OnLayerControlGotFocus",
+            "OnLayerPropertyEdited",
+            "OnLayerTextLostFocus",
+            "OnLayerVisibilityOrOutputChanged"
+        };
+
+        var offendingAttributes = doc.Descendants()
+            .SelectMany(e => e.Attributes())
+            .Where(a => removedHandlers.Contains(a.Value))
+            .ToList();
+
+        Assert.Empty(offendingAttributes);
+    }
+
+    [Fact]
+    public void MainViewModel_LayerSyncSelectionAndNoOpAssignment_KeepDocumentCleanAndPushZeroCheckpoints()
+    {
+        string tempDir = CreateTempDirectory();
+        try
+        {
+            var store = new JsonStore(tempDir);
+            var dialogs = new RecordingDialogService();
+            using var vm = new MainViewModel(dialogs, store, new StubUpdateService());
+
+            for (int i = 1; i < 30; i++)
+            {
+                vm.Document.Layers.Add(new LaserLayer
+                {
+                    Name = $"Layer {i:00}",
+                    Order = i
+                });
+            }
+
+            int historyChanges = 0;
+            vm.UndoRedo.HistoryChanged += () => historyChanges++;
+
+            vm.Layers.SyncFromDocument();
+            Assert.Equal(30, vm.Layers.Layers.Count);
+            Assert.False(vm.IsDirty);
+            Assert.Equal(0, historyChanges);
+
+            // Switching selected layer must not mark dirty or push undo checkpoints
+            vm.Layers.SelectedLayer = vm.Layers.Layers[5];
+            vm.Layers.SelectedLayer = vm.Layers.Layers[12];
+            vm.Layers.SelectedLayer = vm.Layers.Layers[0];
+            Assert.False(vm.IsDirty);
+            Assert.Equal(0, historyChanges);
+
+            // Reassigning properties to their existing values must be a no-op
+            var selected = vm.Layers.SelectedLayer!;
+            selected.SpeedMmPerMin = selected.SpeedMmPerMin;
+            selected.ColorHex = selected.ColorHex;
+            selected.Mode = selected.Mode;
+            selected.Name = selected.Name;
+            selected.IsVisible = selected.IsVisible;
+            selected.IsOutputEnabled = selected.IsOutputEnabled;
+            Assert.False(vm.IsDirty);
+            Assert.Equal(0, historyChanges);
+
+            // Real Name edit marks dirty and pushes 1 coalesced checkpoint
+            string originalName = selected.Name;
+            selected.Name = "Renamed A";
+            selected.Name = "Renamed AB";
+            Assert.True(vm.IsDirty);
+            Assert.Equal(1, historyChanges);
+
+            Assert.True(vm.UndoRedo.Undo(vm.Document));
+            vm.Layers.SyncFromDocument();
+            Assert.Equal(originalName, vm.Document.Layers[0].Name);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
     private static string FindRepoFile(params string[] relativeSegments)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

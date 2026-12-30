@@ -158,7 +158,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         WindowTitle = "BeamScribe - Untitled";
 
         TransformBar = new TransformBarViewModel(() => Document, Selection, UndoRedo, OnSubViewModelMutated);
-        Layers = new LayersViewModel(() => Document, Selection, UndoRedo, _store, _dialogs, OnSubViewModelMutated);
+        Layers = new LayersViewModel(() => Document, Selection, UndoRedo, _store, _dialogs, OnSubViewModelMutated, MarkDirty);
         Machine = new MachineControlViewModel(() => Document, () => ActiveMachine, Settings, _store, _dialogs);
 
         Layers.ActiveLayerChanged += layer =>
@@ -1315,6 +1315,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        Layers.Dispose();
         _overlayCoordinator.Dispose();
         Machine.Dispose();
     }
