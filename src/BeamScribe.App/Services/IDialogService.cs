@@ -24,6 +24,18 @@ public enum UnsavedChangesChoice
     Cancel
 }
 
+public enum CustomGCodeImportChoice
+{
+    AcceptCustomGCode,
+    ResetToDefaults,
+    Cancel
+}
+
+public sealed record ImportedProfileCustomGCode(
+    string ProfileName,
+    string JobStartGCode,
+    string JobEndGCode);
+
 public sealed record PreBurnSummary(
     string MachineProfileName,
     string PortName,
@@ -36,7 +48,9 @@ public sealed record PreBurnSummary(
     int MoveCount,
     TimeSpan EstimatedDuration,
     bool WillHomeBeforeStart,
-    IReadOnlyList<string> Warnings);
+    IReadOnlyList<string> Warnings,
+    string? CustomJobStartGCode = null,
+    string? CustomJobEndGCode = null);
 
 public interface IDialogService
 {
@@ -45,6 +59,7 @@ public interface IDialogService
     bool ConfirmInfo(string message, string title);
     bool ConfirmWarning(string message, string title);
     UnsavedChangesChoice ConfirmUnsavedChanges(string documentName, string actionDescription);
+    CustomGCodeImportChoice ConfirmImportedCustomGCode(IReadOnlyList<ImportedProfileCustomGCode> profilesWithCustomGCode);
     bool ShowPreBurnConfirmation(PreBurnSummary summary);
     string? OpenFile(string filter);
     string? SaveFile(string filter, string defaultExt, string fileName);

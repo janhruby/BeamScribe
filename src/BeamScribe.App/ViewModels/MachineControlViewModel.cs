@@ -854,6 +854,21 @@ public sealed partial class MachineControlViewModel : ObservableObject, IDisposa
             ? Math.Clamp(peakPowerS * 100.0 / machine.MaxSValue, 0.0, 100.0)
             : 0.0;
 
+        string sanitizedStart = MachineProfileLimits.SanitizeCustomGCode(machine.JobStartGCode, string.Empty);
+        string sanitizedEnd = MachineProfileLimits.SanitizeCustomGCode(machine.JobEndGCode, string.Empty);
+        string? customStartGCode = MachineProfileLimits.IsNonDefaultJobStartGCode(sanitizedStart)
+            ? sanitizedStart
+            : null;
+        string? customEndGCode = MachineProfileLimits.IsNonDefaultJobEndGCode(sanitizedEnd)
+            ? sanitizedEnd
+            : null;
+
+        var warnings = job.Warnings.ToList();
+        if (customStartGCode is not null || customEndGCode is not null)
+        {
+            warnings.Add("Custom Job Start/End G-code is active for this machine profile. Review the custom commands below before starting.");
+        }
+
         return new PreBurnSummary(
             MachineProfileName: machine.Name,
             PortName: SelectedPort ?? "Unknown",
@@ -866,7 +881,9 @@ public sealed partial class MachineControlViewModel : ObservableObject, IDisposa
             MoveCount: job.Moves.Count,
             EstimatedDuration: job.EstimatedDuration,
             WillHomeBeforeStart: machine.HasHoming && machine.HomeBeforeStart,
-            Warnings: job.Warnings.ToList());
+            Warnings: warnings,
+            CustomJobStartGCode: customStartGCode,
+            CustomJobEndGCode: customEndGCode);
     }
 
     private void OnGrblLogAdded(GrblLogEntry entry)

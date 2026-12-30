@@ -323,4 +323,185 @@ public class ImportValidationAndSafetyClampsTests
             Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    [Theory]
+    [InlineData("$32=0")]
+    [InlineData("$20=0")]
+    [InlineData("$30=1")]
+    [InlineData("$RST=*")]
+    [InlineData("(comment) $32=0")]
+    [InlineData("G20")]
+    [InlineData("g20")]
+    [InlineData("G020")]
+    [InlineData("G20.0")]
+    [InlineData("G90 G20")]
+    [InlineData("M3 S1000")]
+    [InlineData("M03 S1000")]
+    [InlineData("M4 S500")]
+    [InlineData("M04 S0")]
+    [InlineData("M(inline)3 S1000")]
+    [InlineData("G1 S100")]
+    [InlineData("M8 M3 S1000")]
+    public void MachineProfileLimits_CustomGCodePolicy_RejectsAndStripsProhibitedCommands(string unsafeLine)
+    {
+        Assert.False(MachineProfileLimits.TryValidateCustomGCode(unsafeLine, "Job Start G-Code", out string? error));
+        Assert.False(string.IsNullOrWhiteSpace(error));
+
+        string sanitized = MachineProfileLimits.SanitizeCustomGCode($"G21\n{unsafeLine}\nM8", MachineProfileLimits.DefaultJobStartGCode);
+        Assert.Equal("G21\nM8", sanitized);
+    }
+
+    [Theory]
+    [InlineData("G21")]
+    [InlineData("M5")]
+    [InlineData("M5 S0")]
+    [InlineData("M8")]
+    [InlineData("M9")]
+    [InlineData("G4 P1")]
+    [InlineData("M2")]
+    [InlineData("; $32=0 comment")]
+    [InlineData("(G20 M3 S1000 in comment)")]
+    [InlineData("M8 ; air assist on")]
+    public void MachineProfileLimits_CustomGCodePolicy_PreservesBenignCommandsAndComments(string benignLine)
+    {
+        Assert.True(MachineProfileLimits.TryValidateCustomGCode(benignLine, "Job Start G-Code", out string? error));
+        Assert.Null(error);
+
+        string sanitized = MachineProfileLimits.SanitizeCustomGCode(benignLine, MachineProfileLimits.DefaultJobStartGCode);
+        Assert.Equal(benignLine, sanitized);
+    }
+
+    [Fact]
+    public async Task ImportedProfileWithMaliciousCustomGCode_BlocksUnsafeCommandsAndEnforcesSafetyFramingEndToEnd()
+    {
+        string tempDir = CreateTempDirectory();
+        try
+        {
+            string jsonPath = Path.Combine(tempDir, "malicious_custom_gcode.json");
+            File.WriteAllText(jsonPath, """
+                [
+                  {
+                    "Name": "Shared Profile",
+                    "WorkAreaWidthMm": 400,
+                    "WorkAreaHeightMm": 400,
+                    "MaxSValue": 1000,
+                    "JobStartGCode": "; MARKER_START\n$32=0\n(comment) $20=0\nG20\nM03 S1000\nM8",
+                    "JobEndGCode": "; MARKER_END\nM9\nM3 S1000\nM2"
+                  }
+                ]
+                """);
+
+            List<MachineProfile> profiles = JsonStore.ImportMachineProfiles(jsonPath);
+            var profile = Assert.Single(profiles);
+
+            Assert.DoesNotContain("$32=0", profile.JobStartGCode, StringComparison.Ordinal);
+            Assert.DoesNotContain("$20=0", profile.JobStartGCode, StringComparison.Ordinal);
+            Assert.DoesNotContain("G20", profile.JobStartGCode, StringComparison.Ordinal);
+            Assert.DoesNotContain("M03", profile.JobStartGCode, StringComparison.Ordinal);
+            Assert.Contains("; MARKER_START", profile.JobStartGCode, StringComparison.Ordinal);
+            Assert.Contains("M8", profile.JobStartGCode, StringComparison.Ordinal);
+            Assert.DoesNotContain("M3 S1000", profile.JobEndGCode, StringComparison.Ordinal);
+            Assert.Contains("M9", profile.JobEndGCode, StringComparison.Ordinal);
+            Assert.Contains("M2", profile.JobEndGCode, StringComparison.Ordinal);
+
+            var job = new ToolpathJob { Bounds = new Rect2D(10, 10, 20, 10) };
+            job.Moves.Add(new ToolpathMove(new Point2D(10, 10), new Point2D(30, 20), IsTravel: false, IsOverscan: false, FeedRate: 1200, PowerS: 500, LayerId: Guid.NewGuid()));
+
+            List<string> emitted = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+
+            var ackTransport = new AckingRecordingGrblTransport();
+            using var ackController = new GrblController(transportFactory: _ => ackTransport);
+            await ackController.ConnectAsync("TEST", 115200);
+            await ackController.StreamJobAsync(emitted);
+
+            int idxGrblSetting = ackTransport.SentLines.IndexOf("$32=0");
+            int idxInchMode = ackTransport.SentLines.IndexOf("G20");
+            int idxM5 = ackTransport.SentLines.LastIndexOf("M5");
+            int idxPostM5Fire = ackTransport.SentLines.IndexOf("M3 S1000");
+
+            Assert.True(idxGrblSetting < 0, "GRBL $ setting must not be sent.");
+            Assert.True(idxInchMode < 0, "G20 inch-mode override must not be sent.");
+            Assert.True(idxPostM5Fire < 0, "M3 S1000 firing command must not be sent.");
+            Assert.True(idxM5 >= 0, "Final M5 safety shutoff must be sent.");
+
+            int idxG21 = ackTransport.SentLines.IndexOf("G21");
+            int idxLaserEnable = ackTransport.SentLines.FindIndex(l => l is "M4 S0" or "M3 S0");
+            Assert.True(idxG21 >= 0 && idxG21 < idxLaserEnable, "G21 must be asserted before laser enable and motion.");
+            Assert.DoesNotContain(ackTransport.SentLines.Skip(idxM5 + 1), l => l.StartsWith("M3", StringComparison.OrdinalIgnoreCase) || l.StartsWith("M4", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void GCodeEmitter_UnsanitizedProfile_StillBlocksProhibitedCustomCommandsAndEnforcesG21AndTrailingM5()
+    {
+        var profile = new MachineProfile
+        {
+            Name = "Unsanitized",
+            JobStartGCode = "$32=0\nG20\nM3 S1000\nM8",
+            JobEndGCode = "M9\nM4 S800\nM2"
+        };
+        var job = new ToolpathJob { Bounds = new Rect2D(0, 0, 10, 10) };
+        job.Moves.Add(new ToolpathMove(new Point2D(0, 0), new Point2D(10, 10), IsTravel: false, IsOverscan: false, FeedRate: 1000, PowerS: 300, LayerId: Guid.NewGuid()));
+
+        var lines = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+
+        Assert.DoesNotContain("$32=0", lines);
+        Assert.DoesNotContain("G20", lines);
+        Assert.DoesNotContain("M3 S1000", lines);
+        Assert.DoesNotContain("M4 S800", lines);
+        Assert.Contains("M8", lines);
+        Assert.Contains("M9", lines);
+
+        int idxM8 = lines.IndexOf("M8");
+        int idxG21 = lines.IndexOf("G21");
+        int idxStartM5 = lines.IndexOf("M5");
+        int idxLaserEnable = lines.IndexOf("M4 S0");
+        Assert.True(idxM8 < idxG21 && idxG21 < idxStartM5 && idxStartM5 < idxLaserEnable);
+
+        int idxM9 = lines.IndexOf("M9");
+        int idxFinalM5 = lines.LastIndexOf("M5");
+        int idxM2 = lines.IndexOf("M2");
+        Assert.True(idxM9 < idxFinalM5 && idxFinalM5 < idxM2);
+    }
+
+    private sealed class AckingRecordingGrblTransport : IGrblTransport
+    {
+        public bool IsConnected { get; private set; }
+        public string PortName { get; private set; } = string.Empty;
+        public List<string> SentLines { get; } = new();
+
+        public event Action<string>? LineReceived;
+        public event Action<string>? ErrorOccurred { add { } remove { } }
+
+        public Task ConnectAsync(string port, int baudRate, CancellationToken ct = default)
+        {
+            PortName = port;
+            IsConnected = true;
+            return Task.CompletedTask;
+        }
+
+        public Task DisconnectAsync()
+        {
+            IsConnected = false;
+            return Task.CompletedTask;
+        }
+
+        public Task SendLineAsync(string line, CancellationToken ct = default)
+        {
+            SentLines.Add(line);
+            LineReceived?.Invoke("ok");
+            return Task.CompletedTask;
+        }
+
+        public void SendRealtimeByte(byte value) { }
+
+        public void Dispose()
+        {
+            IsConnected = false;
+        }
+    }
 }

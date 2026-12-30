@@ -63,6 +63,12 @@ public sealed class WpfDialogService : IDialogService
         return ShowOwnedDialog(dlg) == true ? dlg.Choice : UnsavedChangesChoice.Cancel;
     }
 
+    public CustomGCodeImportChoice ConfirmImportedCustomGCode(IReadOnlyList<ImportedProfileCustomGCode> profilesWithCustomGCode)
+    {
+        var dlg = new CustomGCodeImportDialog(profilesWithCustomGCode);
+        return ShowOwnedDialog(dlg) == true ? dlg.Choice : CustomGCodeImportChoice.Cancel;
+    }
+
     public bool ShowPreBurnConfirmation(PreBurnSummary summary)
     {
         var vm = new PreBurnConfirmationViewModel(summary);
