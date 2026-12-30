@@ -208,7 +208,7 @@ public class ProjectSerializationTests
         Assert.False(roundTripped.HomeBeforeStart);
         Assert.False(roundTripped.AutoConnectOnStartup);
 
-        const string legacyJson = """{"Name":"Legacy","WorkAreaWidthMm":300,"WorkAreaHeightMm":300}""";
+        const string legacyJson = """{"Name":"Legacy","WorkAreaWidthMm":300,"WorkAreaHeightMm":300,"ReturnToOriginOnFinish":true}""";
         var legacy = JsonSerializer.Deserialize<MachineProfile>(legacyJson, options);
 
         Assert.NotNull(legacy);

@@ -61,14 +61,14 @@ public class ToolpathAndGCodeTests
             Transform = Matrix2D.CreateTranslation(100, 150)
         });
 
-        var machine = new MachineProfile { ReturnToOriginOnFinish = true, LaserCommandMode = LaserCommandMode.M4Dynamic };
+        var machine = new MachineProfile { LaserCommandMode = LaserCommandMode.M4Dynamic };
         var job = new ToolpathGenerator().Generate(doc, machine, TestContext.Current.CancellationToken);
         var gcode = GCodeEmitter.Emit(job, machine, OriginMode.CurrentPosition, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
 
         Assert.Contains("G91", gcode);
         Assert.Contains("M4 S0", gcode);
 
-        // Sum all G0/G1/modal X and Y deltas in G91 block; net displacement with ReturnToOriginOnFinish must be 0
+        // Sum all G0/G1/modal X and Y deltas in G91 block; net displacement for a closed shape must be 0
         double sumX = 0, sumY = 0;
         bool inRel = false;
         string? firstMotionLine = null;
@@ -118,7 +118,6 @@ public class ToolpathAndGCodeTests
         var machine = new MachineProfile
         {
             UseCompactGCode = true,
-            ReturnToOriginOnFinish = true,
             LaserCommandMode = LaserCommandMode.M4Dynamic
         };
         var job = new ToolpathGenerator().Generate(doc, machine, TestContext.Current.CancellationToken);
@@ -150,7 +149,7 @@ public class ToolpathAndGCodeTests
             Transform = Matrix2D.CreateTranslation(100, 150)
         });
 
-        var machine = new MachineProfile { ReturnToOriginOnFinish = true };
+        var machine = new MachineProfile();
         var job = new ToolpathGenerator().Generate(doc, machine, TestContext.Current.CancellationToken);
         var gcode = GCodeEmitter.Emit(job, machine, OriginMode.UserOrigin, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
 
@@ -498,7 +497,6 @@ public class ToolpathAndGCodeTests
             WorkAreaWidthMm = 400,
             WorkAreaHeightMm = 300,
             UseCompactGCode = compact,
-            ReturnToOriginOnFinish = true,
             LaserCommandMode = LaserCommandMode.M4Dynamic
         };
 
@@ -523,10 +521,9 @@ public class ToolpathAndGCodeTests
                 "X40 Y35.13 F1800 S800",
                 "G0 X15 Y25 S0",
                 "G1 X18 Y25 S600",
+                "M2",
                 "G1 S0",
-                "M5",
-                "G0 X0 Y0",
-                "M2"
+                "M5"
             }
             : new[]
             {
@@ -543,10 +540,9 @@ public class ToolpathAndGCodeTests
                 "G1 X40 Y35.125 F1800 S800",
                 "G0 X15 Y25 S0",
                 "G1 X18 Y25 S600",
+                "M2",
                 "G1 S0",
-                "M5",
-                "G0 X0 Y0",
-                "M2"
+                "M5"
             };
 
         Assert.Equal(expectedBody, actualBody);
@@ -568,7 +564,6 @@ public class ToolpathAndGCodeTests
             WorkAreaWidthMm = 200,
             WorkAreaHeightMm = 200,
             UseCompactGCode = compact,
-            ReturnToOriginOnFinish = true,
             LaserCommandMode = LaserCommandMode.M3Constant
         };
 
@@ -588,10 +583,9 @@ public class ToolpathAndGCodeTests
                 "G0 X0 Y0",
                 "G1 X10.13 Y5.25 F1500 S400",
                 "X20 Y10",
+                "M2",
                 "G1 S0",
-                "M5",
-                "G0 X0 Y0",
-                "M2"
+                "M5"
             }
             : new[]
             {
@@ -605,10 +599,9 @@ public class ToolpathAndGCodeTests
                 "G0 X0 Y0",
                 "G1 X10.126 Y5.254 F1500 S400",
                 "G1 X20 Y10",
+                "M2",
                 "G1 S0",
-                "M5",
-                "G0 X0 Y0",
-                "M2"
+                "M5"
             };
 
         Assert.Equal(expectedBody, actualBody);
@@ -630,7 +623,6 @@ public class ToolpathAndGCodeTests
             WorkAreaWidthMm = 200,
             WorkAreaHeightMm = 200,
             UseCompactGCode = compact,
-            ReturnToOriginOnFinish = true,
             LaserCommandMode = LaserCommandMode.M4Dynamic
         };
 
@@ -649,11 +641,10 @@ public class ToolpathAndGCodeTests
                 "G91",
                 "G1 X10.13 Y5.25 F1200 S300",
                 "X9.87 Y4.75",
-                "G1 S0",
-                "M5",
-                "G0 X-20 Y-10",
+                "M2",
                 "G90",
-                "M2"
+                "G1 S0",
+                "M5"
             }
             : new[]
             {
@@ -666,11 +657,10 @@ public class ToolpathAndGCodeTests
                 "G91",
                 "G1 X10.126 Y5.254 F1200 S300",
                 "G1 X9.874 Y4.746",
-                "G1 S0",
-                "M5",
-                "G0 X-20 Y-10",
+                "M2",
                 "G90",
-                "M2"
+                "G1 S0",
+                "M5"
             };
 
         Assert.Equal(expectedBody, actualBody);
@@ -693,7 +683,6 @@ public class ToolpathAndGCodeTests
             WorkAreaWidthMm = 300.5,
             WorkAreaHeightMm = 200.5,
             UseCompactGCode = compact,
-            ReturnToOriginOnFinish = false,
             LaserCommandMode = LaserCommandMode.M4Dynamic
         };
 
@@ -757,8 +746,7 @@ public class ToolpathAndGCodeTests
         var profile = new MachineProfile
         {
             Name = "Extreme",
-            UseCompactGCode = false,
-            ReturnToOriginOnFinish = true
+            UseCompactGCode = false
         };
 
         var absLines = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
@@ -771,7 +759,7 @@ public class ToolpathAndGCodeTests
 
         var relLines = GCodeEmitter.Emit(job, profile, OriginMode.CurrentPosition, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
         Assert.Contains($"G0 X{expectedHuge} Y-{expectedHuge}", relLines);
-        Assert.Contains($"G0 X-{expectedHuge2} Y{expectedHuge2}", relLines);
+        Assert.Contains($"G1 X{expectedHuge} Y-{expectedHuge} F{expectedFeed} S900", relLines);
     }
 
     [Fact]
@@ -1177,7 +1165,6 @@ public class ToolpathAndGCodeTests
             WorkAreaWidthMm = 400,
             WorkAreaHeightMm = 400,
             UseCompactGCode = true,
-            ReturnToOriginOnFinish = true,
             LaserCommandMode = LaserCommandMode.M4Dynamic,
             JobStartGCode = "; air assist on\r\nM8\r\n\r\nG21\0\x07\nM5",
             JobEndGCode = "M9\r\n\r\n; park head\r\nM2"
@@ -1198,13 +1185,11 @@ public class ToolpathAndGCodeTests
                 "G90",
                 "G0 X10 Y10",
                 "G1 X30 Y20 F1200 S500",
-                "G1 S0",
-                "M5",
-                "G0 X0 Y0",
                 "M9",
                 "; park head",
-                "M5",
-                "M2"
+                "M2",
+                "G1 S0",
+                "M5"
             },
             absLines.Skip(1).ToArray());
 
@@ -1222,14 +1207,12 @@ public class ToolpathAndGCodeTests
                 "; Relative positioning from current laser head",
                 "G91",
                 "G1 X20 Y10 F1200 S500",
-                "G1 S0",
-                "M5",
-                "G0 X-20 Y-10",
-                "G90",
                 "M9",
                 "; park head",
-                "M5",
-                "M2"
+                "M2",
+                "G90",
+                "G1 S0",
+                "M5"
             },
             relLines.Skip(1).ToArray());
 
@@ -1250,7 +1233,6 @@ public class ToolpathAndGCodeTests
             WorkAreaWidthMm = 200,
             WorkAreaHeightMm = 200,
             UseCompactGCode = true,
-            ReturnToOriginOnFinish = true,
             LaserCommandMode = LaserCommandMode.M4Dynamic,
             JobStartGCode = "",
             JobEndGCode = "   \r\n  "
@@ -1270,8 +1252,7 @@ public class ToolpathAndGCodeTests
                 "G0 X0 Y0",
                 "G1 X10 Y10 F1000 S300",
                 "G1 S0",
-                "M5",
-                "G0 X0 Y0"
+                "M5"
             },
             lines.Skip(1).ToArray());
     }
@@ -1323,7 +1304,6 @@ public class ToolpathAndGCodeTests
             WorkAreaWidthMm = 400,
             WorkAreaHeightMm = 400,
             UseCompactGCode = true,
-            ReturnToOriginOnFinish = true,
             LaserCommandMode = LaserCommandMode.M4Dynamic
         };
 
@@ -1331,11 +1311,12 @@ public class ToolpathAndGCodeTests
         var coolantLines = lines.Where(l => l is "M7" or "M8" or "M9").ToArray();
         Assert.Equal(new[] { "M8", "M9", "M7", "M8", "M9" }, coolantLines);
 
-        // M9 must appear after final M5 and before return to origin / M2
-        int m5Idx = lines.LastIndexOf("M5");
+        // Final auto M9 must appear after JobEndGCode (M2) and before G1 S0 / M5
+        int m2Idx = lines.LastIndexOf("M2");
         int lastM9Idx = lines.LastIndexOf("M9");
-        int returnIdx = lines.LastIndexOf("G0 X0 Y0");
-        Assert.True(m5Idx < lastM9Idx && lastM9Idx < returnIdx);
+        int g1S0Idx = lines.LastIndexOf("G1 S0");
+        int m5Idx = lines.LastIndexOf("M5");
+        Assert.True(m2Idx < lastM9Idx && lastM9Idx < g1S0Idx && g1S0Idx < m5Idx);
 
         // Default Off layers emit zero M7/M8/M9 lines
         var offJob = new ToolpathJob { Bounds = new Rect2D(0, 0, 10, 0) };
@@ -1343,5 +1324,47 @@ public class ToolpathAndGCodeTests
         offJob.Moves.Add(new ToolpathMove(new Point2D(0, 0), new Point2D(10, 0), false, false, 1000, 300, offLayer));
         var offLines = GCodeEmitter.Emit(offJob, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
         Assert.DoesNotContain(offLines, l => l is "M7" or "M8" or "M9");
+    }
+
+    [Fact]
+    public void GCodeEmitter_PostJobOrder_EmitsCustomEndThenM9ThenG90ThenG1S0ThenM5()
+    {
+        var airLayer = Guid.NewGuid();
+        var job = new ToolpathJob { Bounds = new Rect2D(0, 0, 20, 10) };
+        job.LayerAirAssistModes[airLayer] = AirAssistMode.M8Flood;
+        job.Moves.Add(new ToolpathMove(new Point2D(0, 0), new Point2D(20, 10), false, false, 1200, 500, airLayer));
+
+        var profile = new MachineProfile
+        {
+            Name = "PostOrder",
+            WorkAreaWidthMm = 400,
+            WorkAreaHeightMm = 400,
+            UseCompactGCode = true,
+            LaserCommandMode = LaserCommandMode.M4Dynamic,
+            JobEndGCode = "; custom end\nG4 P5\nM2"
+        };
+
+        var lines = GCodeEmitter.Emit(job, profile, OriginMode.CurrentPosition, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
+        Assert.Equal(
+            new[]
+            {
+                "; Machine: PostOrder (400x400 mm)",
+                "; Origin Mode: CurrentPosition",
+                "G21",
+                "M5",
+                "M4 S0",
+                "; Relative positioning from current laser head",
+                "G91",
+                "M8",
+                "G1 X20 Y10 F1200 S500",
+                "; custom end",
+                "G4 P5",
+                "M2",
+                "M9",
+                "G90",
+                "G1 S0",
+                "M5"
+            },
+            lines.Skip(1).ToArray());
     }
 }

@@ -90,7 +90,6 @@
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="175"/>
@@ -149,10 +148,9 @@
                         <CheckBox Grid.Row="8" Grid.Column="1" Content="Machine has limit switches / homing ($H)" IsChecked="{Binding HasHoming}" Margin="0,0,0,6"/>
                         <CheckBox Grid.Row="9" Grid.Column="1" Content="Home machine ($H) before starting job" IsChecked="{Binding HomeBeforeStart}" Margin="0,0,0,6"
                                   ToolTip="Runs $H and waits for homing to complete before cutting starts (requires limit switches/homing enabled above)."/>
-                        <CheckBox Grid.Row="10" Grid.Column="1" Content="Return to origin when job finishes" IsChecked="{Binding ReturnToOriginOnFinish}" Margin="0,0,0,6"/>
 
-                        <TextBlock Grid.Row="11" Grid.Column="0" Text="Frame Power (%) / Speed:" VerticalAlignment="Top" Margin="0,5,8,6"/>
-                        <StackPanel Grid.Row="11" Grid.Column="1" Margin="0,0,0,4">
+                        <TextBlock Grid.Row="10" Grid.Column="0" Text="Frame Power (%) / Speed:" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="10" Grid.Column="1" Margin="0,0,0,4">
                             <StackPanel Orientation="Horizontal">
                                 <TextBox x:Name="FramePowerInput" Text="{Binding FramePowerPercentText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                          AutomationProperties.Name="Frame Power (%)"
@@ -166,36 +164,36 @@
                             <TextBlock Text="{Binding FrameSpeedError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
-                        <TextBlock Grid.Row="12" Grid.Column="0" Text="Fire Focus Power (%):" VerticalAlignment="Top" Margin="0,5,8,6"/>
-                        <StackPanel Grid.Row="12" Grid.Column="1" Margin="0,0,0,4">
+                        <TextBlock Grid.Row="11" Grid.Column="0" Text="Fire Focus Power (%):" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="11" Grid.Column="1" Margin="0,0,0,4">
                             <TextBox x:Name="FirePowerInput" Text="{Binding FirePowerPercentText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="Fire Focus Power (%)"
                                      Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="FirePowerPercentText"/>
                             <TextBlock Text="{Binding FirePowerError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
-                        <TextBlock Grid.Row="13" Grid.Column="0" Text="Curve Tolerance (mm):" VerticalAlignment="Top" Margin="0,5,8,6"/>
-                        <StackPanel Grid.Row="13" Grid.Column="1" Margin="0,0,0,4">
+                        <TextBlock Grid.Row="12" Grid.Column="0" Text="Curve Tolerance (mm):" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="12" Grid.Column="1" Margin="0,0,0,4">
                             <TextBox x:Name="CurveToleranceInput" Text="{Binding CurveToleranceMmText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="Curve Tolerance (mm)"
                                      Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="CurveToleranceMmText"/>
                             <TextBlock Text="{Binding CurveToleranceError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
-                        <Border Grid.Row="14" Grid.ColumnSpan="2" Height="1" Background="{StaticResource BorderBrushDark}" Margin="0,6,0,8"/>
-                        <TextBlock Grid.Row="15" Grid.ColumnSpan="2" Text="GRBL Communication &amp; G-Code"
+                        <Border Grid.Row="13" Grid.ColumnSpan="2" Height="1" Background="{StaticResource BorderBrushDark}" Margin="0,6,0,8"/>
+                        <TextBlock Grid.Row="14" Grid.ColumnSpan="2" Text="GRBL Communication &amp; G-Code"
                                    Foreground="{StaticResource TextMutedBrush}" FontWeight="SemiBold" Margin="0,0,0,8"/>
 
-                        <CheckBox Grid.Row="16" Grid.Column="1" Content="Auto-connect to machine on startup" IsChecked="{Binding AutoConnectOnStartup}" Margin="0,0,0,6"
+                        <CheckBox Grid.Row="15" Grid.Column="1" Content="Auto-connect to machine on startup" IsChecked="{Binding AutoConnectOnStartup}" Margin="0,0,0,6"
                                   ToolTip="Automatically connects to the last used COM port (or the only available COM port) when BeamScribe starts."/>
 
-                        <TextBlock Grid.Row="17" Grid.Column="0" Text="Streaming Mode:" Margin="0,0,8,6"/>
-                        <ComboBox Grid.Row="17" Grid.Column="1" SelectedItem="{Binding StreamingMode}" Style="{StaticResource CompactComboBoxStyle}"
+                        <TextBlock Grid.Row="16" Grid.Column="0" Text="Streaming Mode:" Margin="0,0,8,6"/>
+                        <ComboBox Grid.Row="16" Grid.Column="1" SelectedItem="{Binding StreamingMode}" Style="{StaticResource CompactComboBoxStyle}"
                                   ItemsSource="{Binding DataContext.StreamingModes, RelativeSource={RelativeSource AncestorType=Window}}" Margin="0,0,0,6"
                                   ToolTip="Synchronous waits for 'ok' after each line (safest, prevents RX buffer overflow). Buffered pipelines lines up to RX Buffer Size."/>
 
-                        <TextBlock Grid.Row="18" Grid.Column="0" Text="RX Buffer Size (bytes):" VerticalAlignment="Top" Margin="0,5,8,6"/>
-                        <StackPanel Grid.Row="18" Grid.Column="1" Margin="0,0,0,6">
+                        <TextBlock Grid.Row="17" Grid.Column="0" Text="RX Buffer Size (bytes):" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="17" Grid.Column="1" Margin="0,0,0,6">
                             <TextBox x:Name="RxBufferSizeInput" Text="{Binding RxBufferSizeBytesText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="RX Buffer Size (bytes)"
                                      controls:InputAssist.HelperText="Range: 32-127 bytes (64 safest)"
@@ -205,8 +203,8 @@
                             <TextBlock Text="{Binding RxBufferSizeError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
-                        <TextBlock Grid.Row="19" Grid.Column="0" Text="Status Poll Interval (ms):" VerticalAlignment="Top" Margin="0,5,8,6"/>
-                        <StackPanel Grid.Row="19" Grid.Column="1" Margin="0,0,0,6">
+                        <TextBlock Grid.Row="18" Grid.Column="0" Text="Status Poll Interval (ms):" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="18" Grid.Column="1" Margin="0,0,0,6">
                             <TextBox x:Name="StatusPollIntervalInput" Text="{Binding StatusPollIntervalMsText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="Status Poll Interval (ms)"
                                      controls:InputAssist.HelperText="Range: 100-5000 ms (0 disables)"
@@ -216,8 +214,8 @@
                             <TextBlock Text="{Binding StatusPollIntervalError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
-                        <TextBlock Grid.Row="20" Grid.Column="0" Text="Command ACK Timeout (s):" VerticalAlignment="Top" Margin="0,5,8,6"/>
-                        <StackPanel Grid.Row="20" Grid.Column="1" Margin="0,0,0,6">
+                        <TextBlock Grid.Row="19" Grid.Column="0" Text="Command ACK Timeout (s):" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="19" Grid.Column="1" Margin="0,0,0,6">
                             <TextBox x:Name="CommandAckTimeoutInput" Text="{Binding CommandAckTimeoutSecondsText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="Command ACK Timeout (s)"
                                      controls:InputAssist.HelperText="Range: 5-600 s (0 disables)"
@@ -227,25 +225,25 @@
                             <TextBlock Text="{Binding CommandAckTimeoutError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
-                        <CheckBox Grid.Row="21" Grid.Column="1" Content="Poll status (?) during active job" IsChecked="{Binding PollStatusDuringJob}" Margin="0,0,0,6"
+                        <CheckBox Grid.Row="20" Grid.Column="1" Content="Poll status (?) during active job" IsChecked="{Binding PollStatusDuringJob}" Margin="0,0,0,6"
                                   ToolTip="Uncheck if your controller drops '?' polls or echoes extra bytes while streaming."/>
 
-                        <TextBlock Grid.Row="22" Grid.Column="0" Text="Serial Control Lines:" Margin="0,0,8,6"/>
-                        <StackPanel Grid.Row="22" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,6">
+                        <TextBlock Grid.Row="21" Grid.Column="0" Text="Serial Control Lines:" Margin="0,0,8,6"/>
+                        <StackPanel Grid.Row="21" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,6">
                             <CheckBox Content="Enable DTR" IsChecked="{Binding DtrEnable}" Margin="0,0,16,0"
                                       ToolTip="Takes effect on next serial connect."/>
                             <CheckBox Content="Enable RTS" IsChecked="{Binding RtsEnable}"
                                       ToolTip="Takes effect on next serial connect."/>
                         </StackPanel>
 
-                        <CheckBox Grid.Row="23" Grid.Column="1" Content="Use CRLF (\r\n) line endings" IsChecked="{Binding UseCrLfLineEndings}" Margin="0,0,0,6"
+                        <CheckBox Grid.Row="22" Grid.Column="1" Content="Use CRLF (\r\n) line endings" IsChecked="{Binding UseCrLfLineEndings}" Margin="0,0,0,6"
                                   ToolTip="Some serial bridges or firmwares expect CR+LF instead of LF. Takes effect on next connect."/>
 
-                        <CheckBox Grid.Row="24" Grid.Column="1" Content="Compact modal G-code (2 decimals, omit repeated G1)" IsChecked="{Binding UseCompactGCode}" Margin="0,0,0,8"
+                        <CheckBox Grid.Row="23" Grid.Column="1" Content="Compact modal G-code (2 decimals, omit repeated G1)" IsChecked="{Binding UseCompactGCode}" Margin="0,0,0,8"
                                   ToolTip="Produces shorter lines matching LightBurn/LaserGRBL style (recommended)."/>
 
-                        <TextBlock Grid.Row="25" Grid.Column="0" Text="Job Start G-Code:" VerticalAlignment="Top" Margin="0,5,8,6"/>
-                        <StackPanel Grid.Row="25" Grid.Column="1" Margin="0,0,0,6">
+                        <TextBlock Grid.Row="24" Grid.Column="0" Text="Job Start G-Code:" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="24" Grid.Column="1" Margin="0,0,0,6">
                             <TextBox x:Name="JobStartGCodeInput"
                                      Text="{Binding JobStartGCode, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="Job Start G-Code"
@@ -261,32 +259,32 @@
                             <TextBlock Text="{Binding JobStartGCodeError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
-                        <TextBlock Grid.Row="26" Grid.Column="0" Text="Job End G-Code:" VerticalAlignment="Top" Margin="0,5,8,6"/>
-                        <StackPanel Grid.Row="26" Grid.Column="1" Margin="0,0,0,0">
+                        <TextBlock Grid.Row="25" Grid.Column="0" Text="Job End G-Code:" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="25" Grid.Column="1" Margin="0,0,0,0">
                             <TextBox x:Name="JobEndGCodeInput"
                                      Text="{Binding JobEndGCode, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="Job End G-Code"
-                                     AutomationProperties.HelpText="One command per line. Runs after laser off (M5) and return to origin. Default: M2."
+                                     AutomationProperties.HelpText="One command per line. Runs directly after the last job move, before M9, G90 restore, G1 S0, and M5. Default: M2."
                                      FontFamily="Consolas" FontSize="12"
                                      MinHeight="64" MaxHeight="120"
                                      AcceptsReturn="True" TextWrapping="NoWrap"
                                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
                                      Validation.ErrorTemplate="{StaticResource AccessibleInputErrorTemplate}"
                                      LostFocus="OnFieldLostFocus" Tag="JobEndGCode"
-                                     ToolTip="Custom G-code lines emitted at the end of each job, after M5, return to origin, and G90 restore (default: M2)."/>
-                            <TextBlock Text="Runs after laser off (M5) and return to origin. Default: M2" Style="{StaticResource FormHintTextStyle}"/>
+                                     ToolTip="Custom G-code lines emitted directly after the last job move, before automatic M9, G90 restore, G1 S0, and M5 (default: M2)."/>
+                            <TextBlock Text="Runs directly after the last job move, before M9, G90, G1 S0, and M5. Default: M2" Style="{StaticResource FormHintTextStyle}"/>
                             <TextBlock Text="{Binding JobEndGCodeError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
-                        <Border Grid.Row="27" Grid.ColumnSpan="2" Height="1" Background="{StaticResource BorderBrushDark}" Margin="0,10,0,8"/>
-                        <TextBlock Grid.Row="28" Grid.ColumnSpan="2" Text="Job Lifecycle Webhooks (Home Assistant)"
+                        <Border Grid.Row="26" Grid.ColumnSpan="2" Height="1" Background="{StaticResource BorderBrushDark}" Margin="0,10,0,8"/>
+                        <TextBlock Grid.Row="27" Grid.ColumnSpan="2" Text="Job Lifecycle Webhooks (Home Assistant)"
                                    Foreground="{StaticResource TextMutedBrush}" FontWeight="SemiBold" Margin="0,0,0,8"/>
 
-                        <CheckBox Grid.Row="29" Grid.Column="1" Content="Enable job lifecycle webhooks (HTTP POST)" IsChecked="{Binding EnableJobWebhooks}" Margin="0,0,0,6"
+                        <CheckBox Grid.Row="28" Grid.Column="1" Content="Enable job lifecycle webhooks (HTTP POST)" IsChecked="{Binding EnableJobWebhooks}" Margin="0,0,0,6"
                                   ToolTip="Sends HTTP POST notifications for job_start, job_end, job_error, and job_estop (for example, Home Assistant webhooks controlling air assist and extraction)."/>
 
-                        <TextBlock Grid.Row="30" Grid.Column="0" Text="Webhook URL:" VerticalAlignment="Top" Margin="0,5,8,6"/>
-                        <StackPanel Grid.Row="30" Grid.Column="1" Margin="0,0,0,6">
+                        <TextBlock Grid.Row="29" Grid.Column="0" Text="Webhook URL:" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="29" Grid.Column="1" Margin="0,0,0,6">
                             <TextBox x:Name="JobWebhookUrlInput"
                                      Text="{Binding JobWebhookUrl, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="Webhook URL"
@@ -299,8 +297,8 @@
                             <TextBlock Text="{Binding JobWebhookUrlError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
-                        <TextBlock Grid.Row="31" Grid.Column="0" Text="Webhook Timeout (s):" VerticalAlignment="Top" Margin="0,5,8,6"/>
-                        <StackPanel Grid.Row="31" Grid.Column="1" Margin="0,0,0,6">
+                        <TextBlock Grid.Row="30" Grid.Column="0" Text="Webhook Timeout (s):" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="30" Grid.Column="1" Margin="0,0,0,6">
                             <TextBox x:Name="JobWebhookTimeoutInput"
                                      Text="{Binding JobWebhookTimeoutSecondsText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="Webhook Timeout (s)"
@@ -312,7 +310,7 @@
                             <TextBlock Text="{Binding JobWebhookTimeoutError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
-                        <CheckBox Grid.Row="32" Grid.Column="1" Content="Abort job if start webhook fails (recommended for air assist)" IsChecked="{Binding AbortJobOnStartWebhookFailure}" Margin="0,0,0,0"
+                        <CheckBox Grid.Row="31" Grid.Column="1" Content="Abort job if start webhook fails (recommended for air assist)" IsChecked="{Binding AbortJobOnStartWebhookFailure}" Margin="0,0,0,0"
                                   ToolTip="Prevents starting the laser if the job_start webhook fails or times out."/>
                     </Grid>
                 </ScrollViewer>

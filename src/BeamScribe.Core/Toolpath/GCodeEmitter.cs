@@ -29,7 +29,7 @@ public static class GCodeEmitter
 
         if (job.Moves.Count == 0)
         {
-            AppendJobEndGCodeWithSafetyShutoff(lines, profile.JobEndGCode);
+            lines.AddRange(ExtractSafeCustomGCodeLines(profile.JobEndGCode));
             return lines;
         }
 
@@ -67,19 +67,15 @@ public static class GCodeEmitter
             }
         }
 
-        writer.EnsureLaserOffBeforeStop();
-        lines.Add("M5");
+        lines.AddRange(ExtractSafeCustomGCodeLines(profile.JobEndGCode));
         if (currentAirAssist != AirAssistMode.Off)
         {
             lines.Add("M9");
             currentAirAssist = AirAssistMode.Off;
         }
-        if (profile.ReturnToOriginOnFinish)
-        {
-            writer.ReturnToOrigin();
-        }
         writer.WriteModeFooter();
-        AppendJobEndGCodeWithSafetyShutoff(lines, profile.JobEndGCode);
+        writer.EnsureLaserOffBeforeStop();
+        lines.Add("M5");
         return lines;
     }
 
@@ -123,7 +119,7 @@ public static class GCodeEmitter
         lines.Add("M5");
         if (originMode == OriginMode.CurrentPosition)
         {
-            writer.ReturnToOrigin();
+            writer.ReturnToRelativeStart();
             lines.Add("G90");
         }
 
@@ -267,39 +263,36 @@ public static class GCodeEmitter
             }
         }
 
-        public void ReturnToOrigin()
+        public void ReturnToRelativeStart()
         {
-            if (_originMode == OriginMode.CurrentPosition)
+            if (_originMode != OriginMode.CurrentPosition)
             {
-                int decimals = _compactMode ? 2 : 3;
-                double backX = Math.Round(-_emittedX, decimals);
-                double backY = Math.Round(-_emittedY, decimals);
-                if (Math.Abs(backX) >= 0.0005 || Math.Abs(backY) >= 0.0005)
-                {
-                    Span<char> lineBuf = stackalloc char[128];
-                    int pos = 0;
-                    if (TryAppend(lineBuf, ref pos, "G0 ") &&
-                        TryAppendWord(lineBuf, ref pos, 'X', backX) &&
-                        TryAppend(lineBuf, ref pos, ' ') &&
-                        TryAppendWord(lineBuf, ref pos, 'Y', backY))
-                    {
-                        _lines.Add(new string(lineBuf[..pos]));
-                    }
-                    else
-                    {
-                        var sb = new StringBuilder(64);
-                        sb.Append("G0 ")
-                            .Append(FormatWordFallback('X', backX))
-                            .Append(' ')
-                            .Append(FormatWordFallback('Y', backY));
-                        _lines.Add(sb.ToString());
-                    }
-                    _lastMotionCode = "G0";
-                }
+                return;
             }
-            else
+
+            int decimals = _compactMode ? 2 : 3;
+            double backX = Math.Round(-_emittedX, decimals);
+            double backY = Math.Round(-_emittedY, decimals);
+            if (Math.Abs(backX) >= 0.0005 || Math.Abs(backY) >= 0.0005)
             {
-                _lines.Add("G0 X0 Y0");
+                Span<char> lineBuf = stackalloc char[128];
+                int pos = 0;
+                if (TryAppend(lineBuf, ref pos, "G0 ") &&
+                    TryAppendWord(lineBuf, ref pos, 'X', backX) &&
+                    TryAppend(lineBuf, ref pos, ' ') &&
+                    TryAppendWord(lineBuf, ref pos, 'Y', backY))
+                {
+                    _lines.Add(new string(lineBuf[..pos]));
+                }
+                else
+                {
+                    var sb = new StringBuilder(64);
+                    sb.Append("G0 ")
+                        .Append(FormatWordFallback('X', backX))
+                        .Append(' ')
+                        .Append(FormatWordFallback('Y', backY));
+                    _lines.Add(sb.ToString());
+                }
                 _lastMotionCode = "G0";
             }
         }
@@ -533,41 +526,6 @@ public static class GCodeEmitter
         }
     }
 
-    private static void AppendJobEndGCodeWithSafetyShutoff(List<string> lines, string? gcode)
-    {
-        var customLines = ExtractSafeCustomGCodeLines(gcode);
-        bool hasCustomCommandSinceM5 = false;
-
-        for (int i = 0; i < customLines.Count; i++)
-        {
-            string line = customLines[i];
-            string stripped = MachineProfileLimits.StripGCodeComments(line);
-            bool isProgramEnd = IsProgramEndCommand(stripped);
-
-            if (isProgramEnd)
-            {
-                if (hasCustomCommandSinceM5)
-                {
-                    lines.Add("M5");
-                    hasCustomCommandSinceM5 = false;
-                }
-                lines.Add(line);
-                continue;
-            }
-
-            lines.Add(line);
-            if (!string.IsNullOrEmpty(stripped))
-            {
-                hasCustomCommandSinceM5 = !IsExactCommand(stripped, "M5");
-            }
-        }
-
-        if (hasCustomCommandSinceM5)
-        {
-            lines.Add("M5");
-        }
-    }
-
     private static List<string> ExtractSafeCustomGCodeLines(string? gcode)
     {
         var result = new List<string>();
@@ -602,19 +560,6 @@ public static class GCodeEmitter
 
     private static bool IsExactCommand(string strippedLine, string expectedCommand) =>
         string.Equals(strippedLine.Trim(), expectedCommand, StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsProgramEndCommand(string strippedLine)
-    {
-        if (string.IsNullOrEmpty(strippedLine))
-        {
-            return false;
-        }
-
-        string compact = new string(strippedLine.Where(c => !char.IsWhiteSpace(c)).ToArray());
-        return string.Equals(compact, "M2", StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(compact, "M02", StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(compact, "M30", StringComparison.OrdinalIgnoreCase);
-    }
 
     private static void EmitAirAssistTransition(List<string> lines, AirAssistMode current, AirAssistMode target)
     {
