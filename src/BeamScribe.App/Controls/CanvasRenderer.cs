@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Windows;
 using BeamScribe.App.Theme;
 using BeamScribe.Core.Geometry;
@@ -8,117 +7,28 @@ using SkiaSharp;
 
 namespace BeamScribe.App.Controls;
 
-public sealed record CanvasRenderState(
-    LaserDocument Document,
-    MachineProfile Machine,
-    IReadOnlySet<Guid> SelectedIds,
-    Rect2D SelectionBounds,
-    bool ShowToolpathOverlay,
-    ToolpathJob? ToolpathOverlay,
-    Point2D? LaserHeadPosMm,
-    bool LaserIsFiring,
-    bool IsMarquee,
-    bool IsDrawPreview,
-    CanvasTool ActiveTool,
-    Point2D DragStartWorld,
-    Point2D DragCurrentWorld,
-    bool ShiftPressed,
-    Matrix2D? DragDeltaMatrix = null);
-
 public sealed class CanvasRenderer : IDisposable
 {
     private static readonly SKColor DefaultShapeColor = new(0x25, 0x63, 0xEB);
-    internal const int LeafPathEvictionThresholdFrames = 120;
-    private const int MaxDashEffectCacheEntries = 64;
+    internal const int LeafPathEvictionThresholdFrames = CanvasShapePathCache.EvictionThresholdFrames;
+    internal const int MaxGridLinesPerAxis = CanvasBedAndRulerRenderer.MaxGridLinesPerAxis;
 
     private readonly record struct CachedLayerRenderInfo(LaserLayer Layer, SKColor Color);
 
-    private sealed class CachedLeafPath
-    {
-        public IReadOnlyList<Polyline2D> Polylines;
-        public SKPath Path;
-        public long LastSeenFrame;
-
-        public CachedLeafPath(IReadOnlyList<Polyline2D> polylines, SKPath path, long lastSeenFrame)
-        {
-            Polylines = polylines;
-            Path = path;
-            LastSeenFrame = lastSeenFrame;
-        }
-    }
-
-    private readonly SKPaint _bedFill = new() { Color = ToolpathPalette.BedFillColor, Style = SKPaintStyle.Fill };
-    private readonly SKPaint _minorGrid = new() { Color = new SKColor(0xDF, 0xE3, 0xE8), StrokeWidth = 1f, Style = SKPaintStyle.Stroke };
-    private readonly SKPaint _majorGrid = new() { Color = new SKColor(0xC5, 0xCB, 0xD3), StrokeWidth = 1f, Style = SKPaintStyle.Stroke };
-    private readonly SKPaint _bedBorder = new() { Color = new SKColor(0x6B, 0x72, 0x80), StrokeWidth = 1.5f, Style = SKPaintStyle.Stroke };
-    private readonly SKPaint _xAxis = new() { Color = new SKColor(0xDC, 0x26, 0x26), StrokeWidth = 2f };
-    private readonly SKPaint _yAxis = new() { Color = new SKColor(0x16, 0xA3, 0x4A), StrokeWidth = 2f };
-
-    private readonly SKPaint _shapeFill = new() { Style = SKPaintStyle.Fill, IsAntialias = true };
-    private readonly SKPaint _shapeStroke = new() { Style = SKPaintStyle.Stroke, IsAntialias = true };
-
-    private SKPathEffect? _travelDashEffect;
-    private float _travelDashZoom;
-    private readonly SKPaint _travelPaint;
-    private readonly SKPaint _cutOverlayPaint = new() { Color = ToolpathPalette.CutOverlayColor, StrokeWidth = 1.2f, Style = SKPaintStyle.Stroke, IsAntialias = true };
-    private readonly SKPaint _overscanOverlayPaint = new() { Color = ToolpathPalette.OverscanColor, StrokeWidth = 1f, Style = SKPaintStyle.Stroke, IsAntialias = true };
-
-    private readonly SKPathEffect _selectionDashEffect = SKPathEffect.CreateDash(new[] { 5f, 3f }, 0);
-    private readonly SKPaint _selectionDashPaint;
-    private readonly SKPaint _selectionLinePaint = new() { Color = new SKColor(0x25, 0x63, 0xEB), StrokeWidth = 1.3f };
-    private readonly SKPaint _handleFill = new() { Color = SKColors.White, Style = SKPaintStyle.Fill, IsAntialias = true };
-    private readonly SKPaint _handleStroke = new() { Color = new SKColor(0x25, 0x63, 0xEB), StrokeWidth = 1.5f, Style = SKPaintStyle.Stroke, IsAntialias = true };
-
-    private readonly SKPaint _marqueeFill = new() { Color = new SKColor(0x3B, 0x82, 0xF6, 40), Style = SKPaintStyle.Fill };
-    private readonly SKPaint _marqueeStroke = new() { Color = new SKColor(0x3B, 0x82, 0xF6), StrokeWidth = 1f, Style = SKPaintStyle.Stroke };
-    private readonly SKPaint _drawPreviewStroke = new() { Color = new SKColor(0x25, 0x63, 0xEB), StrokeWidth = 1.5f, Style = SKPaintStyle.Stroke, IsAntialias = true };
-
-    private readonly SKPaint _crosshairIdle = new() { Color = new SKColor(0xDC, 0x26, 0x26), StrokeWidth = 1.6f, IsAntialias = true, Style = SKPaintStyle.Stroke };
-    private readonly SKPaint _crosshairFiring = new() { Color = new SKColor(0xEF, 0x44, 0x44), StrokeWidth = 1.6f, IsAntialias = true, Style = SKPaintStyle.Stroke };
-
-    private readonly SKPaint _rulerBg = new() { Color = ToolpathPalette.RulerBackgroundColor, Style = SKPaintStyle.Fill };
-    private readonly SKPaint _rulerLine = new() { Color = ToolpathPalette.RulerLineColor, StrokeWidth = 1f };
-    private readonly SKPaint _rulerText = new() { Color = new SKColor(0xB8, 0xBF, 0xCC), IsAntialias = true };
-    private readonly SKFont _rulerFont = new(SKTypeface.Default, 10f);
-    private readonly SKPathBuilder _pathBuilder = new();
+    private readonly CanvasPaintResources _paints = new();
+    private readonly CanvasShapePathCache _shapePathCache = new();
     private readonly Dictionary<Guid, CachedLayerRenderInfo> _layerMap = new();
-    private readonly Dictionary<ShapeItem, CachedLeafPath> _leafPathCache = new(ReferenceEqualityComparer.Instance);
-    private readonly List<ShapeItem> _evictScratch = new();
-    private readonly Dictionary<(float DashWorld, float GapWorld), SKPathEffect> _dashEffectCache = new();
-    private readonly float[] _dashIntervalsScratch = new float[2];
     private readonly ToolpathOverlayPathCache _toolpathOverlayCache = new();
-    private LaserDocument? _cachedDocument;
-    private long _frameNumber;
     private bool _disposed;
-
-    internal const int MaxGridLinesPerAxis = 2_000;
 
     internal int LastDrawnLeafCount { get; private set; }
     internal int LastCulledShapeCount { get; private set; }
-    internal int LastRebuiltPathCount { get; private set; }
-    internal int CachedLeafPathCount => _leafPathCache.Count;
-    internal int CachedDashEffectCount => _dashEffectCache.Count;
+    internal int LastRebuiltPathCount => _shapePathCache.LastRebuiltPathCount;
+    internal int CachedLeafPathCount => _shapePathCache.CachedCount;
+    internal int CachedDashEffectCount => _paints.CachedDashEffectCount;
     internal int LastDrawnGridLineCount { get; private set; }
     internal int ToolpathOverlayRebuildCount => _toolpathOverlayCache.RebuildCount;
     internal bool HasCachedToolpathOverlay => _toolpathOverlayCache.HasCachedPaths;
-
-    public CanvasRenderer()
-    {
-        _travelPaint = new SKPaint
-        {
-            Color = ToolpathPalette.TravelColor,
-            StrokeWidth = 1f,
-            Style = SKPaintStyle.Stroke,
-            IsAntialias = true
-        };
-        _selectionDashPaint = new SKPaint
-        {
-            Color = new SKColor(0x25, 0x63, 0xEB),
-            StrokeWidth = 1.3f,
-            Style = SKPaintStyle.Stroke,
-            PathEffect = _selectionDashEffect
-        };
-    }
 
     public void Render(SKCanvas canvas, int pixelWidth, float viewW, float viewH, CanvasViewport viewport, CanvasRenderState state)
     {
@@ -130,7 +40,7 @@ public sealed class CanvasRenderer : IDisposable
 
         canvas.Save();
         canvas.ClipRect(new SKRect(CanvasViewport.RulerPx, CanvasViewport.RulerPx, viewW, viewH));
-        DrawWorkBed(canvas, viewport, viewW, viewH, state.Machine);
+        LastDrawnGridLineCount = CanvasBedAndRulerRenderer.DrawWorkBed(canvas, viewport, viewW, viewH, state.Machine, _paints);
         DrawShapes(canvas, viewport, viewW, viewH, state.Document, state.SelectedIds, state.DragDeltaMatrix);
         DrawToolpathOverlay(canvas, viewport, state);
         DrawSelectionGizmo(canvas, viewport, state.SelectionBounds);
@@ -138,102 +48,12 @@ public sealed class CanvasRenderer : IDisposable
         DrawLaserHeadCrosshair(canvas, viewport, state);
         canvas.Restore();
 
-        DrawRulers(canvas, viewW, viewH, viewport);
+        CanvasBedAndRulerRenderer.DrawRulers(canvas, viewW, viewH, viewport, _paints);
         canvas.Restore();
     }
 
-    private void DrawWorkBed(SKCanvas canvas, CanvasViewport viewport, float viewW, float viewH, MachineProfile machine)
-    {
-        LastDrawnGridLineCount = 0;
-
-        double workW = MachineProfileLimits.ClampWorkAreaMm(machine.WorkAreaWidthMm);
-        double workH = MachineProfileLimits.ClampWorkAreaMm(machine.WorkAreaHeightMm);
-
-        var bl = viewport.WorldToScreen(new Point2D(0, 0));
-        var tr = viewport.WorldToScreen(new Point2D(workW, workH));
-        var bedRect = new SKRect(bl.X, tr.Y, tr.X, bl.Y);
-
-        canvas.DrawRect(bedRect, _bedFill);
-
-        if (viewport.ShowGrid &&
-            double.IsFinite(viewport.GridSpacingMm) &&
-            viewport.GridSpacingMm > 0 &&
-            double.IsFinite(viewport.Zoom) &&
-            viewport.Zoom > 0)
-        {
-            var visibleWorldBounds = ComputeVisibleWorldBounds(viewport, viewW, viewH);
-            if (!visibleWorldBounds.IsEmpty)
-            {
-                double step = Math.Max(0.001, viewport.GridSpacingMm);
-                double minStep = 8.0 / viewport.Zoom;
-                if (step < minStep)
-                {
-                    double pow = Math.Ceiling(Math.Log2(minStep / step));
-                    step *= Math.Pow(2.0, pow);
-                }
-
-                if (double.IsFinite(step) && step > 0)
-                {
-                    double minX = Math.Max(0.0, visibleWorldBounds.MinX);
-                    double maxX = Math.Min(workW, visibleWorldBounds.MaxX);
-                    if (minX <= maxX)
-                    {
-                        long startIdx = Math.Max(0L, (long)Math.Floor(minX / step));
-                        long maxWorkIdx = (long)Math.Floor((workW + 1e-4) / step);
-                        long endIdx = Math.Min(maxWorkIdx, (long)Math.Ceiling(maxX / step));
-                        int drawnX = 0;
-                        for (long idx = startIdx; idx <= endIdx && drawnX < MaxGridLinesPerAxis; idx++, drawnX++)
-                        {
-                            double x = idx * step;
-                            if (x > workW + 1e-4) break;
-                            float sx = viewport.WorldToScreen(new Point2D(x, 0)).X;
-                            canvas.DrawLine(sx, bedRect.Top, sx, bedRect.Bottom, (idx % 5 == 0) ? _majorGrid : _minorGrid);
-                        }
-                        LastDrawnGridLineCount += drawnX;
-                    }
-
-                    double minY = Math.Max(0.0, visibleWorldBounds.MinY);
-                    double maxY = Math.Min(workH, visibleWorldBounds.MaxY);
-                    if (minY <= maxY)
-                    {
-                        long startIdx = Math.Max(0L, (long)Math.Floor(minY / step));
-                        long maxWorkIdx = (long)Math.Floor((workH + 1e-4) / step);
-                        long endIdx = Math.Min(maxWorkIdx, (long)Math.Ceiling(maxY / step));
-                        int drawnY = 0;
-                        for (long idx = startIdx; idx <= endIdx && drawnY < MaxGridLinesPerAxis; idx++, drawnY++)
-                        {
-                            double y = idx * step;
-                            if (y > workH + 1e-4) break;
-                            float sy = viewport.WorldToScreen(new Point2D(0, y)).Y;
-                            canvas.DrawLine(bedRect.Left, sy, bedRect.Right, sy, (idx % 5 == 0) ? _majorGrid : _minorGrid);
-                        }
-                        LastDrawnGridLineCount += drawnY;
-                    }
-                }
-            }
-        }
-
-        canvas.DrawRect(bedRect, _bedBorder);
-
-        float axisLen = (float)Math.Min(25.0 * viewport.Zoom, 45.0);
-        canvas.DrawLine(bl.X, bl.Y, bl.X + axisLen, bl.Y, _xAxis);
-        canvas.DrawLine(bl.X, bl.Y, bl.X, bl.Y - axisLen, _yAxis);
-    }
-
-    internal static Rect2D ComputeVisibleWorldBounds(CanvasViewport viewport, float viewW, float viewH)
-    {
-        if (viewW <= CanvasViewport.RulerPx || viewH <= CanvasViewport.RulerPx)
-            return Rect2D.Empty;
-
-        var bl = viewport.ScreenToWorld(new Point(CanvasViewport.RulerPx, viewH));
-        var tr = viewport.ScreenToWorld(new Point(viewW, CanvasViewport.RulerPx));
-        double marginMm = Math.Max(1.0, 4.0 / Math.Max(viewport.Zoom, 1e-6));
-        return Rect2D.FromMinMax(
-            Math.Min(bl.X, tr.X),
-            Math.Min(bl.Y, tr.Y),
-            Math.Max(bl.X, tr.X),
-            Math.Max(bl.Y, tr.Y)).Inflate(marginMm);
-    }
+    internal static Rect2D ComputeVisibleWorldBounds(CanvasViewport viewport, float viewW, float viewH) =>
+        CanvasBedAndRulerRenderer.ComputeVisibleWorldBounds(viewport, viewW, viewH);
 
     private void DrawShapes(
         SKCanvas canvas,
@@ -247,13 +67,8 @@ public sealed class CanvasRenderer : IDisposable
         const double renderToleranceMm = 0.08;
         LastDrawnLeafCount = 0;
         LastCulledShapeCount = 0;
-        LastRebuiltPathCount = 0;
 
-        if (!ReferenceEquals(_cachedDocument, doc))
-        {
-            ClearLeafPathCache();
-            _cachedDocument = doc;
-        }
+        _shapePathCache.BeginFrame(doc);
 
         double zoom = viewport.Zoom;
         if (!double.IsFinite(zoom) || zoom <= 0.0) return;
@@ -264,8 +79,6 @@ public sealed class CanvasRenderer : IDisposable
 
         var visibleWorldBounds = ComputeVisibleWorldBounds(viewport, viewW, viewH);
         if (visibleWorldBounds.IsEmpty) return;
-
-        _frameNumber++;
 
         _layerMap.Clear();
         for (int i = 0; i < doc.Layers.Count; i++)
@@ -280,32 +93,8 @@ public sealed class CanvasRenderer : IDisposable
 
         bool hasDragDelta = dragDeltaMatrix.HasValue && dragDeltaMatrix.Value != Matrix2D.Identity && selectedIds.Count > 0;
         Matrix2D dragDelta = hasDragDelta ? dragDeltaMatrix!.Value : Matrix2D.Identity;
-        SKMatrix skDragDelta = SKMatrix.Identity;
-        float dragStrokeWidth = selectedStrokeWidth;
-        if (hasDragDelta)
-        {
-            skDragDelta = new SKMatrix(
-                (float)dragDelta.M11,
-                (float)dragDelta.M12,
-                (float)dragDelta.Tx,
-                (float)dragDelta.M21,
-                (float)dragDelta.M22,
-                (float)dragDelta.Ty,
-                0f,
-                0f,
-                1f);
-
-            var (dsx, dsy) = dragDelta.GetScaleFactors();
-            double scaleMag = Math.Sqrt(Math.Abs(dsx * dsy));
-            if (double.IsFinite(scaleMag) && scaleMag > 1e-4)
-            {
-                float compensated = (float)(selectedStrokeWidth / scaleMag);
-                if (float.IsFinite(compensated) && compensated > 0f)
-                {
-                    dragStrokeWidth = compensated;
-                }
-            }
-        }
+        SKMatrix skDragDelta = hasDragDelta ? ToSkMatrix(dragDelta) : SKMatrix.Identity;
+        float dragStrokeWidth = hasDragDelta ? ComputeDragStrokeWidth(dragDelta, selectedStrokeWidth) : selectedStrokeWidth;
 
         canvas.Save();
         canvas.Translate(panXF, panYF);
@@ -336,81 +125,18 @@ public sealed class CanvasRenderer : IDisposable
                 }
                 try
                 {
-                    foreach (var (leaf, worldTransform) in shape.EnumerateLeafShapesWithTransform())
-                    {
-                        if (!leaf.IsVisible) continue;
-                        LaserLayer? layer = null;
-                        SKColor color = DefaultShapeColor;
-                        if (_layerMap.TryGetValue(leaf.LayerId, out var layerInfo))
-                        {
-                            layer = layerInfo.Layer;
-                            if (!layer.IsVisible) continue;
-                            color = layerInfo.Color;
-                        }
-
-                        var leafBounds = leaf.GetWorldBounds(worldTransform, renderToleranceMm);
-                        if (applyDragDelta && !leafBounds.IsEmpty)
-                        {
-                            leafBounds = dragDelta.TransformBounds(leafBounds);
-                        }
-                        if (leafBounds.IsEmpty || !leafBounds.Intersects(visibleWorldBounds))
-                        {
-                            LastCulledShapeCount++;
-                            continue;
-                        }
-
-                        bool isFill = layer?.Mode == LaserOperationMode.Fill;
-
-                        var polys = leaf.GetCachedWorldPolylines(worldTransform, renderToleranceMm);
-                        if (polys.Count == 0) continue;
-
-                        LastDrawnLeafCount++;
-
-                        var skPath = GetOrBuildWorldPath(leaf, polys);
-                        if (isFill)
-                        {
-                            _shapeFill.Color = color.WithAlpha(65);
-                            canvas.DrawPath(skPath, _shapeFill);
-                        }
-
-                        _shapeStroke.Color = color;
-                        _shapeStroke.StrokeWidth = applyDragDelta ? dragStrokeWidth : (isSelected ? selectedStrokeWidth : normalStrokeWidth);
-                        bool isDashed = layer?.Mode == LaserOperationMode.Dashed;
-                        if (isDashed)
-                        {
-                            double dashMm = Math.Max(DashedPathGenerator.MinDashLengthMm, double.IsFinite(layer!.DashLengthMm) ? layer.DashLengthMm : 3.0);
-                            double gapMm = double.IsFinite(layer.DashGapMm) ? Math.Max(0.0, layer.DashGapMm) : 0.0;
-                            if (gapMm > 1e-4)
-                            {
-                                float dashWorld = Math.Max(minDashWorld, (float)dashMm);
-                                float gapWorld = Math.Max(minDashWorld, (float)gapMm);
-                                if (float.IsFinite(dashWorld) && float.IsFinite(gapWorld) && dashWorld > 0f && gapWorld > 0f)
-                                {
-                                    _shapeStroke.PathEffect = GetOrCreateDashEffect(dashWorld, gapWorld);
-                                    try
-                                    {
-                                        canvas.DrawPath(skPath, _shapeStroke);
-                                    }
-                                    finally
-                                    {
-                                        _shapeStroke.PathEffect = null;
-                                    }
-                                }
-                                else
-                                {
-                                    canvas.DrawPath(skPath, _shapeStroke);
-                                }
-                            }
-                            else
-                            {
-                                canvas.DrawPath(skPath, _shapeStroke);
-                            }
-                        }
-                        else
-                        {
-                            canvas.DrawPath(skPath, _shapeStroke);
-                        }
-                    }
+                    DrawShapeLeaves(
+                        canvas,
+                        shape,
+                        visibleWorldBounds,
+                        renderToleranceMm,
+                        dragDelta,
+                        applyDragDelta,
+                        isSelected,
+                        dragStrokeWidth,
+                        selectedStrokeWidth,
+                        normalStrokeWidth,
+                        minDashWorld);
                 }
                 finally
                 {
@@ -423,122 +149,103 @@ public sealed class CanvasRenderer : IDisposable
         }
         finally
         {
-            _shapeStroke.PathEffect = null;
+            _paints.ShapeStroke.PathEffect = null;
             canvas.Restore();
         }
 
-        if (_leafPathCache.Count > LastDrawnLeafCount)
-        {
-            EvictStaleLeafPaths();
-        }
+        _shapePathCache.EvictStaleIfNeeded(LastDrawnLeafCount);
     }
 
-    private SKPath GetOrBuildWorldPath(ShapeItem leaf, IReadOnlyList<Polyline2D> polys)
+    private void DrawShapeLeaves(
+        SKCanvas canvas,
+        ShapeItem shape,
+        Rect2D visibleWorldBounds,
+        double renderToleranceMm,
+        Matrix2D dragDelta,
+        bool applyDragDelta,
+        bool isSelected,
+        float dragStrokeWidth,
+        float selectedStrokeWidth,
+        float normalStrokeWidth,
+        float minDashWorld)
     {
-        if (_leafPathCache.TryGetValue(leaf, out var cached))
+        foreach (var (leaf, worldTransform) in shape.EnumerateLeafShapesWithTransform())
         {
-            cached.LastSeenFrame = _frameNumber;
-            if (ReferenceEquals(cached.Polylines, polys))
+            if (!leaf.IsVisible) continue;
+            LaserLayer? layer = null;
+            SKColor color = DefaultShapeColor;
+            if (_layerMap.TryGetValue(leaf.LayerId, out var layerInfo))
             {
-                return cached.Path;
+                layer = layerInfo.Layer;
+                if (!layer.IsVisible) continue;
+                color = layerInfo.Color;
             }
 
-            var rebuiltPath = BuildWorldPath(polys);
-            cached.Path.Dispose();
-            cached.Path = rebuiltPath;
-            cached.Polylines = polys;
-            LastRebuiltPathCount++;
-            return rebuiltPath;
-        }
-
-        var path = BuildWorldPath(polys);
-        _leafPathCache[leaf] = new CachedLeafPath(polys, path, _frameNumber);
-        LastRebuiltPathCount++;
-        return path;
-    }
-
-    private SKPath BuildWorldPath(IReadOnlyList<Polyline2D> polys)
-    {
-        _pathBuilder.Reset();
-        for (int p = 0; p < polys.Count; p++)
-        {
-            var poly = polys[p];
-            var pts = poly.Points;
-            if (pts.Count < 2) continue;
-            var first = pts[0];
-            _pathBuilder.MoveTo((float)first.X, (float)first.Y);
-            for (int i = 1; i < pts.Count; i++)
+            var leafBounds = leaf.GetWorldBounds(worldTransform, renderToleranceMm);
+            if (applyDragDelta && !leafBounds.IsEmpty)
             {
-                var pt = pts[i];
-                _pathBuilder.LineTo((float)pt.X, (float)pt.Y);
+                leafBounds = dragDelta.TransformBounds(leafBounds);
             }
-            if (poly.IsClosed) _pathBuilder.Close();
-        }
-
-        var skPath = _pathBuilder.Detach();
-        skPath.FillType = SKPathFillType.EvenOdd;
-        return skPath;
-    }
-
-    private SKPathEffect GetOrCreateDashEffect(float dashWorld, float gapWorld)
-    {
-        var key = (dashWorld, gapWorld);
-        if (_dashEffectCache.TryGetValue(key, out var effect))
-        {
-            return effect;
-        }
-
-        if (_dashEffectCache.Count >= MaxDashEffectCacheEntries)
-        {
-            ClearDashEffectCache();
-        }
-
-        _dashIntervalsScratch[0] = dashWorld;
-        _dashIntervalsScratch[1] = gapWorld;
-        effect = SKPathEffect.CreateDash(_dashIntervalsScratch, 0f);
-        _dashEffectCache[key] = effect;
-        return effect;
-    }
-
-    private void EvictStaleLeafPaths()
-    {
-        _evictScratch.Clear();
-        foreach (var (leaf, entry) in _leafPathCache)
-        {
-            if (_frameNumber - entry.LastSeenFrame >= LeafPathEvictionThresholdFrames)
+            if (leafBounds.IsEmpty || !leafBounds.Intersects(visibleWorldBounds))
             {
-                _evictScratch.Add(leaf);
+                LastCulledShapeCount++;
+                continue;
             }
-        }
 
-        for (int i = 0; i < _evictScratch.Count; i++)
-        {
-            var leaf = _evictScratch[i];
-            if (_leafPathCache.Remove(leaf, out var entry))
+            var polys = leaf.GetCachedWorldPolylines(worldTransform, renderToleranceMm);
+            if (polys.Count == 0) continue;
+
+            LastDrawnLeafCount++;
+            var skPath = _shapePathCache.GetOrBuildWorldPath(leaf, polys);
+
+            if (layer?.Mode == LaserOperationMode.Fill)
             {
-                entry.Path.Dispose();
+                _paints.ShapeFill.Color = color.WithAlpha(65);
+                canvas.DrawPath(skPath, _paints.ShapeFill);
             }
+
+            _paints.ShapeStroke.Color = color;
+            _paints.ShapeStroke.StrokeWidth = applyDragDelta
+                ? dragStrokeWidth
+                : (isSelected ? selectedStrokeWidth : normalStrokeWidth);
+
+            DrawLeafStroke(canvas, skPath, layer, minDashWorld);
         }
-        _evictScratch.Clear();
     }
 
-    private void ClearLeafPathCache()
+    private void DrawLeafStroke(SKCanvas canvas, SKPath skPath, LaserLayer? layer, float minDashWorld)
     {
-        foreach (var entry in _leafPathCache.Values)
+        if (layer?.Mode != LaserOperationMode.Dashed)
         {
-            entry.Path.Dispose();
+            canvas.DrawPath(skPath, _paints.ShapeStroke);
+            return;
         }
-        _leafPathCache.Clear();
-    }
 
-    private void ClearDashEffectCache()
-    {
-        _shapeStroke.PathEffect = null;
-        foreach (var effect in _dashEffectCache.Values)
+        double dashMm = Math.Max(DashedPathGenerator.MinDashLengthMm, double.IsFinite(layer.DashLengthMm) ? layer.DashLengthMm : 3.0);
+        double gapMm = double.IsFinite(layer.DashGapMm) ? Math.Max(0.0, layer.DashGapMm) : 0.0;
+        if (gapMm <= 1e-4)
         {
-            effect.Dispose();
+            canvas.DrawPath(skPath, _paints.ShapeStroke);
+            return;
         }
-        _dashEffectCache.Clear();
+
+        float dashWorld = Math.Max(minDashWorld, (float)dashMm);
+        float gapWorld = Math.Max(minDashWorld, (float)gapMm);
+        if (!float.IsFinite(dashWorld) || !float.IsFinite(gapWorld) || dashWorld <= 0f || gapWorld <= 0f)
+        {
+            canvas.DrawPath(skPath, _paints.ShapeStroke);
+            return;
+        }
+
+        _paints.ShapeStroke.PathEffect = _paints.GetOrCreateDashEffect(dashWorld, gapWorld);
+        try
+        {
+            canvas.DrawPath(skPath, _paints.ShapeStroke);
+        }
+        finally
+        {
+            _paints.ShapeStroke.PathEffect = null;
+        }
     }
 
     private void DrawToolpathOverlay(SKCanvas canvas, CanvasViewport viewport, CanvasRenderState state)
@@ -564,43 +271,21 @@ public sealed class CanvasRenderer : IDisposable
         var travelPath = _toolpathOverlayCache.TravelPath;
         var overscanPath = _toolpathOverlayCache.OverscanPath;
         var cutPath = _toolpathOverlayCache.CutPath;
-        if (travelPath is null && overscanPath is null && cutPath is null)
-        {
-            return;
-        }
+        if (travelPath is null && overscanPath is null && cutPath is null) return;
 
-        if (_travelDashEffect is null || _travelDashZoom != zoomF)
-        {
-            var nextEffect = ToolpathPalette.CreateTravelDashEffect(zoomF);
-            _travelPaint.PathEffect = nextEffect;
-            _travelDashEffect?.Dispose();
-            _travelDashEffect = nextEffect;
-            _travelDashZoom = zoomF;
-        }
-
-        _travelPaint.StrokeWidth = 1f / zoomF;
-        _overscanOverlayPaint.StrokeWidth = 1f / zoomF;
-        _cutOverlayPaint.StrokeWidth = 1.2f / zoomF;
+        _paints.EnsureTravelDashEffect(zoomF);
+        _paints.TravelPaint.StrokeWidth = 1f / zoomF;
+        _paints.OverscanOverlayPaint.StrokeWidth = 1f / zoomF;
+        _paints.CutOverlayPaint.StrokeWidth = 1.2f / zoomF;
 
         canvas.Save();
         canvas.Translate(panXF, panYF);
         canvas.Scale(zoomF, -zoomF);
         try
         {
-            if (travelPath is { IsEmpty: false })
-            {
-                canvas.DrawPath(travelPath, _travelPaint);
-            }
-
-            if (overscanPath is { IsEmpty: false })
-            {
-                canvas.DrawPath(overscanPath, _overscanOverlayPaint);
-            }
-
-            if (cutPath is { IsEmpty: false })
-            {
-                canvas.DrawPath(cutPath, _cutOverlayPaint);
-            }
+            if (travelPath is { IsEmpty: false }) canvas.DrawPath(travelPath, _paints.TravelPaint);
+            if (overscanPath is { IsEmpty: false }) canvas.DrawPath(overscanPath, _paints.OverscanOverlayPaint);
+            if (cutPath is { IsEmpty: false }) canvas.DrawPath(cutPath, _paints.CutOverlayPaint);
         }
         finally
         {
@@ -616,20 +301,20 @@ public sealed class CanvasRenderer : IDisposable
         var tr = viewport.WorldToScreen(new Point2D(bounds.MaxX, bounds.MaxY));
         var rect = new SKRect(bl.X, tr.Y, tr.X, bl.Y);
 
-        canvas.DrawRect(rect, _selectionDashPaint);
+        canvas.DrawRect(rect, _paints.SelectionDashPaint);
 
         var topMid = new SKPoint((rect.Left + rect.Right) * 0.5f, rect.Top);
         var rotPx = GetRotateHandleScreenPos(viewport, bounds);
-        canvas.DrawLine(topMid.X, topMid.Y, (float)rotPx.X, (float)rotPx.Y, _selectionLinePaint);
+        canvas.DrawLine(topMid.X, topMid.Y, (float)rotPx.X, (float)rotPx.Y, _paints.SelectionLinePaint);
 
-        canvas.DrawCircle((float)rotPx.X, (float)rotPx.Y, 5f, _handleFill);
-        canvas.DrawCircle((float)rotPx.X, (float)rotPx.Y, 5f, _handleStroke);
+        canvas.DrawCircle((float)rotPx.X, (float)rotPx.Y, 5f, _paints.HandleFill);
+        canvas.DrawCircle((float)rotPx.X, (float)rotPx.Y, 5f, _paints.HandleStroke);
 
         foreach (var h in GetResizeHandleScreenPositions(viewport, bounds))
         {
             var hr = new SKRect((float)h.X - 4f, (float)h.Y - 4f, (float)h.X + 4f, (float)h.Y + 4f);
-            canvas.DrawRect(hr, _handleFill);
-            canvas.DrawRect(hr, _handleStroke);
+            canvas.DrawRect(hr, _paints.HandleFill);
+            canvas.DrawRect(hr, _paints.HandleStroke);
         }
     }
 
@@ -640,88 +325,55 @@ public sealed class CanvasRenderer : IDisposable
             var a = viewport.WorldToScreen(state.DragStartWorld);
             var b = viewport.WorldToScreen(state.DragCurrentWorld);
             var r = new SKRect(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Max(a.X, b.X), Math.Max(a.Y, b.Y));
-            canvas.DrawRect(r, _marqueeFill);
-            canvas.DrawRect(r, _marqueeStroke);
+            canvas.DrawRect(r, _paints.MarqueeFill);
+            canvas.DrawRect(r, _paints.MarqueeStroke);
+            return;
         }
-        else if (state.IsDrawPreview)
+
+        if (!state.IsDrawPreview) return;
+
+        var startPx = viewport.WorldToScreen(state.DragStartWorld);
+        var currPx = viewport.WorldToScreen(state.DragCurrentWorld);
+        if (state.ActiveTool == CanvasTool.Line)
         {
-            var a = viewport.WorldToScreen(state.DragStartWorld);
-            var b = viewport.WorldToScreen(state.DragCurrentWorld);
-
-            if (state.ActiveTool == CanvasTool.Line)
-            {
-                canvas.DrawLine(a, b, _drawPreviewStroke);
-                return;
-            }
-
-            var r = new SKRect(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Max(a.X, b.X), Math.Max(a.Y, b.Y));
-            if (state.ShiftPressed)
-            {
-                float side = Math.Max(r.Width, r.Height);
-                r.Right = state.DragCurrentWorld.X < state.DragStartWorld.X ? a.X : a.X + side;
-                r.Left = state.DragCurrentWorld.X < state.DragStartWorld.X ? a.X - side : a.X;
-                r.Bottom = state.DragCurrentWorld.Y < state.DragStartWorld.Y ? a.Y + side : a.Y;
-                r.Top = state.DragCurrentWorld.Y < state.DragStartWorld.Y ? a.Y : a.Y - side;
-            }
-
-            if (state.ActiveTool == CanvasTool.Ellipse)
-                canvas.DrawOval(r, _drawPreviewStroke);
-            else if (state.ActiveTool == CanvasTool.RoundedRectangle)
-            {
-                float rad = Math.Min(r.Width, r.Height) * 0.15f;
-                canvas.DrawRoundRect(r, rad, rad, _drawPreviewStroke);
-            }
-            else
-                canvas.DrawRect(r, _drawPreviewStroke);
+            canvas.DrawLine(startPx, currPx, _paints.DrawPreviewStroke);
+            return;
         }
+
+        var rect = new SKRect(
+            Math.Min(startPx.X, currPx.X),
+            Math.Min(startPx.Y, currPx.Y),
+            Math.Max(startPx.X, currPx.X),
+            Math.Max(startPx.Y, currPx.Y));
+
+        if (state.ShiftPressed)
+        {
+            float side = Math.Max(rect.Width, rect.Height);
+            rect.Right = state.DragCurrentWorld.X < state.DragStartWorld.X ? startPx.X : startPx.X + side;
+            rect.Left = state.DragCurrentWorld.X < state.DragStartWorld.X ? startPx.X - side : startPx.X;
+            rect.Bottom = state.DragCurrentWorld.Y < state.DragStartWorld.Y ? startPx.Y + side : startPx.Y;
+            rect.Top = state.DragCurrentWorld.Y < state.DragStartWorld.Y ? startPx.Y : startPx.Y - side;
+        }
+
+        if (state.ActiveTool == CanvasTool.Ellipse)
+            canvas.DrawOval(rect, _paints.DrawPreviewStroke);
+        else if (state.ActiveTool == CanvasTool.RoundedRectangle)
+        {
+            float rad = Math.Min(rect.Width, rect.Height) * 0.15f;
+            canvas.DrawRoundRect(rect, rad, rad, _paints.DrawPreviewStroke);
+        }
+        else
+            canvas.DrawRect(rect, _paints.DrawPreviewStroke);
     }
 
     private void DrawLaserHeadCrosshair(SKCanvas canvas, CanvasViewport viewport, CanvasRenderState state)
     {
         if (state.LaserHeadPosMm == null) return;
         var pt = viewport.WorldToScreen(state.LaserHeadPosMm.Value);
-        var paint = state.LaserIsFiring ? _crosshairFiring : _crosshairIdle;
+        var paint = state.LaserIsFiring ? _paints.CrosshairFiring : _paints.CrosshairIdle;
         canvas.DrawLine(pt.X - 10, pt.Y, pt.X + 10, pt.Y, paint);
         canvas.DrawLine(pt.X, pt.Y - 10, pt.X, pt.Y + 10, paint);
         canvas.DrawCircle(pt.X, pt.Y, 5f, paint);
-    }
-
-    private void DrawRulers(SKCanvas canvas, float viewW, float viewH, CanvasViewport viewport)
-    {
-        float ruler = CanvasViewport.RulerPx;
-        canvas.DrawRect(new SKRect(0, 0, viewW, ruler), _rulerBg);
-        canvas.DrawRect(new SKRect(0, 0, ruler, viewH), _rulerBg);
-        canvas.DrawLine(ruler, ruler, viewW, ruler, _rulerLine);
-        canvas.DrawLine(ruler, ruler, ruler, viewH, _rulerLine);
-
-        double stepMm = viewport.PickRulerStepMm();
-        double minWorldX = viewport.ScreenToWorld(new Point(ruler, 0)).X;
-        double maxWorldX = viewport.ScreenToWorld(new Point(viewW, 0)).X;
-        double startX = Math.Floor(minWorldX / stepMm) * stepMm;
-
-        for (double x = startX; x <= maxWorldX; x += stepMm)
-        {
-            float sx = viewport.WorldToScreen(new Point2D(x, 0)).X;
-            if (sx < ruler) continue;
-            canvas.DrawLine(sx, ruler - 6, sx, ruler, _rulerLine);
-            canvas.DrawText(x.ToString("0", CultureInfo.InvariantCulture), sx + 2, ruler - 8, SKTextAlign.Left, _rulerFont, _rulerText);
-        }
-
-        double minWorldY = viewport.ScreenToWorld(new Point(0, viewH)).Y;
-        double maxWorldY = viewport.ScreenToWorld(new Point(0, ruler)).Y;
-        double startY = Math.Floor(minWorldY / stepMm) * stepMm;
-
-        for (double y = startY; y <= maxWorldY; y += stepMm)
-        {
-            float sy = viewport.WorldToScreen(new Point2D(0, y)).Y;
-            if (sy < ruler) continue;
-            canvas.DrawLine(ruler - 6, sy, ruler, sy, _rulerLine);
-            canvas.Save();
-            canvas.Translate(ruler - 8, sy - 2);
-            canvas.RotateDegrees(-90);
-            canvas.DrawText(y.ToString("0", CultureInfo.InvariantCulture), 0, 0, SKTextAlign.Left, _rulerFont, _rulerText);
-            canvas.Restore();
-        }
     }
 
     public static Point GetRotateHandleScreenPos(CanvasViewport viewport, Rect2D bounds)
@@ -761,132 +413,34 @@ public sealed class CanvasRenderer : IDisposable
         return result;
     }
 
-    private static SKColor ParseSkColor(string hex)
+    private static SKMatrix ToSkMatrix(Matrix2D m) =>
+        new((float)m.M11, (float)m.M12, (float)m.Tx, (float)m.M21, (float)m.M22, (float)m.Ty, 0f, 0f, 1f);
+
+    private static float ComputeDragStrokeWidth(Matrix2D dragDelta, float selectedStrokeWidth)
     {
-        return SKColor.TryParse(hex, out var c) ? c : DefaultShapeColor;
+        var (dsx, dsy) = dragDelta.GetScaleFactors();
+        double scaleMag = Math.Sqrt(Math.Abs(dsx * dsy));
+        if (double.IsFinite(scaleMag) && scaleMag > 1e-4)
+        {
+            float compensated = (float)(selectedStrokeWidth / scaleMag);
+            if (float.IsFinite(compensated) && compensated > 0f)
+            {
+                return compensated;
+            }
+        }
+        return selectedStrokeWidth;
     }
+
+    private static SKColor ParseSkColor(string hex) =>
+        SKColor.TryParse(hex, out var c) ? c : DefaultShapeColor;
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
 
-        ClearLeafPathCache();
-        ClearDashEffectCache();
+        _shapePathCache.Dispose();
         _toolpathOverlayCache.Dispose();
-        _cachedDocument = null;
-        _pathBuilder.Dispose();
-
-        _bedFill.Dispose();
-        _minorGrid.Dispose();
-        _majorGrid.Dispose();
-        _bedBorder.Dispose();
-        _xAxis.Dispose();
-        _yAxis.Dispose();
-        _shapeFill.Dispose();
-        _shapeStroke.Dispose();
-        _travelPaint.PathEffect = null;
-        _travelDashEffect?.Dispose();
-        _travelDashEffect = null;
-        _travelPaint.Dispose();
-        _cutOverlayPaint.Dispose();
-        _overscanOverlayPaint.Dispose();
-        _selectionDashEffect.Dispose();
-        _selectionDashPaint.Dispose();
-        _selectionLinePaint.Dispose();
-        _handleFill.Dispose();
-        _handleStroke.Dispose();
-        _marqueeFill.Dispose();
-        _marqueeStroke.Dispose();
-        _drawPreviewStroke.Dispose();
-        _crosshairIdle.Dispose();
-        _crosshairFiring.Dispose();
-        _rulerBg.Dispose();
-        _rulerLine.Dispose();
-        _rulerText.Dispose();
-        _rulerFont.Dispose();
-    }
-}
-
-internal sealed class ToolpathOverlayPathCache : IDisposable
-{
-    private readonly SkiaSegmentPathBucket _travelBucket = new();
-    private readonly SkiaSegmentPathBucket _overscanBucket = new();
-    private readonly SkiaSegmentPathBucket _cutBucket = new();
-    private ToolpathJob? _cachedJob;
-    private int _cachedMoveCount;
-    private bool _disposed;
-
-    public SKPath? TravelPath => _travelBucket.GetPath();
-    public SKPath? OverscanPath => _overscanBucket.GetPath();
-    public SKPath? CutPath => _cutBucket.GetPath();
-    public int CachedMoveCount => _cachedMoveCount;
-    public int RebuildCount { get; private set; }
-    public bool HasCachedPaths => _travelBucket.HasSegments || _overscanBucket.HasSegments || _cutBucket.HasSegments;
-
-    public void Update(ToolpathJob job)
-    {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        ArgumentNullException.ThrowIfNull(job);
-
-        int moveCount = job.Moves.Count;
-        if (ReferenceEquals(_cachedJob, job) && _cachedMoveCount == moveCount)
-        {
-            return;
-        }
-
-        Reset();
-        _cachedJob = job;
-        _cachedMoveCount = moveCount;
-
-        if (moveCount == 0)
-        {
-            return;
-        }
-
-        RebuildCount++;
-        var moves = job.Moves;
-        for (int i = 0; i < moveCount; i++)
-        {
-            var move = moves[i];
-            var a = new SKPoint((float)move.Start.X, (float)move.Start.Y);
-            var b = new SKPoint((float)move.End.X, (float)move.End.Y);
-            if (move.IsTravel)
-            {
-                _travelBucket.AddSegment(a, b);
-            }
-            else if (move.IsOverscan)
-            {
-                _overscanBucket.AddSegment(a, b);
-            }
-            else
-            {
-                _cutBucket.AddSegment(a, b);
-            }
-        }
-    }
-
-    public void Reset()
-    {
-        if (_disposed) return;
-        if (_cachedJob is null && _cachedMoveCount == 0 && !HasCachedPaths) return;
-
-        _travelBucket.Reset();
-        _overscanBucket.Reset();
-        _cutBucket.Reset();
-        _cachedJob = null;
-        _cachedMoveCount = 0;
-    }
-
-    public void Dispose()
-    {
-        if (_disposed) return;
-        _disposed = true;
-
-        _travelBucket.Dispose();
-        _overscanBucket.Dispose();
-        _cutBucket.Dispose();
-        _cachedJob = null;
-        _cachedMoveCount = 0;
+        _paints.Dispose();
     }
 }

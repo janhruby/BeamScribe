@@ -191,7 +191,7 @@ public class DarkThemeContrastTests
         double rulerRatio = ComputeCompositedContrastRatio(ToolpathPalette.RulerLineColor, ToolpathPalette.RulerBackgroundColor);
         Assert.True(rulerRatio >= 3.0, $"Ruler line contrast over ruler background was {rulerRatio:F2}:1 (expected >= 3.0:1).");
 
-        string canvasRendererSource = File.ReadAllText(FindRepoFile("src", "BeamScribe.App", "Controls", "CanvasRenderer.cs"));
+        string canvasRendererSource = File.ReadAllText(FindRepoFile("src", "BeamScribe.App", "Controls", "Canvas", "CanvasPaintResources.cs"));
         Assert.Contains("ToolpathPalette.RulerBackgroundColor", canvasRendererSource, StringComparison.Ordinal);
         Assert.Contains("ToolpathPalette.RulerLineColor", canvasRendererSource, StringComparison.Ordinal);
     }
@@ -272,8 +272,8 @@ public class DarkThemeContrastTests
     }
 
     [Theory]
-    [InlineData("src/BeamScribe.App/Controls/CanvasRenderer.cs")]
-    [InlineData("src/BeamScribe.App/Views/GCodePreviewWindow.xaml.cs")]
+    [InlineData("src/BeamScribe.App/Controls/Canvas/CanvasPaintResources.cs")]
+    [InlineData("src/BeamScribe.App/Controls/Preview/ToolpathPreviewRenderer.cs")]
     public void ToolpathRenderers_ConsumeSharedToolpathPalette(string relativePath)
     {
         string content = File.ReadAllText(FindRepoFile(relativePath.Split('/')));

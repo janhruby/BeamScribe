@@ -22,7 +22,7 @@
                 <DockPanel>
                     <Border DockPanel.Dock="Bottom" Background="{StaticResource BgPanelBrush}" Padding="8,6">
                         <DockPanel>
-                            <Button DockPanel.Dock="Left" x:Name="PlayBtn" Content="Play" Style="{StaticResource CompactButtonStyle}" Width="64" Margin="0,0,8,0" Click="OnPlayToggleClick"/>
+                            <Button DockPanel.Dock="Left" x:Name="PlayBtn" Content="{Binding PlayButtonText}" Command="{Binding TogglePlayCommand}" Style="{StaticResource CompactButtonStyle}" Width="64" Margin="0,0,8,0"/>
                             <Label DockPanel.Dock="Left" Content="Move:" Target="{Binding ElementName=ScrubMoveSlider}"
                                    Style="{StaticResource FormFieldLabelStyle}" Margin="0,0,6,0"/>
                             <TextBlock DockPanel.Dock="Right" Text="{Binding ScrubMoveIndex}" Width="55" TextAlignment="Right"/>
