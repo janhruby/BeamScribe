@@ -51,7 +51,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.nuget/packages
-          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'Directory.Build.props', 'dotnet-tools.json') }}
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'Directory.Build.props', '.config/dotnet-tools.json') }}
           restore-keys: |
             ${{ runner.os }}-nuget-
 
@@ -202,7 +202,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
-            dotnet-tools.json
+            .config/dotnet-tools.json
           sparse-checkout-cone-mode: false
 
       - name: Setup .NET 10 SDK
