@@ -408,7 +408,7 @@ public class AsyncToolpathAndSnapshotTests
             Transform = Matrix2D.CreateTranslation(10, 10)
         });
         var profile = new MachineProfile();
-        var job = new ToolpathGenerator().Generate(doc, profile);
+        var job = new ToolpathGenerator().Generate(doc, profile, TestContext.Current.CancellationToken);
 
         using var cts = new CancellationTokenSource();
         cts.Cancel();
@@ -464,11 +464,11 @@ public class AsyncToolpathAndSnapshotTests
         var profile = new MachineProfile();
 
         coordinator.ScheduleRebuild(doc.Clone(), profile.Clone());
-        await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
         coordinator.ScheduleRebuild(doc.Clone(), profile.Clone());
-        await firstCancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        var finalJob = await secondApplied.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await firstCancelled.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        var finalJob = await secondApplied.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
         Assert.Same(secondJob, finalJob);
         Assert.Single(appliedJobs);
@@ -496,7 +496,7 @@ public class AsyncToolpathAndSnapshotTests
         var profile = new MachineProfile();
 
         coordinator.ScheduleRebuild(doc.Clone(), profile.Clone());
-        await firstDone.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await firstDone.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
         // User toggles ShowToolpathOverlay off before the queued dispatcher callback runs
         coordinator.Clear();
@@ -530,7 +530,7 @@ public class AsyncToolpathAndSnapshotTests
             applyOverlay: _ => Interlocked.Increment(ref applyCount));
 
         coordinator.ScheduleRebuild(LaserDocument.CreateDefault(), new MachineProfile());
-        await buildQueued.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await buildQueued.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
         coordinator.Dispose();
 
@@ -549,8 +549,8 @@ public class AsyncToolpathAndSnapshotTests
         var generator = new ToolpathGenerator();
 
         // Baseline synchronous generation
-        var baselineJob = generator.Generate(doc, profile);
-        var baselineGCode = GCodeEmitter.Emit(baselineJob, profile, doc.OriginMode, doc.JobAnchor);
+        var baselineJob = generator.Generate(doc, profile, TestContext.Current.CancellationToken);
+        var baselineGCode = GCodeEmitter.Emit(baselineJob, profile, doc.OriginMode, doc.JobAnchor, TestContext.Current.CancellationToken);
 
         // Snapshot + background Task.Run generation
         var docSnapshot = doc.Clone();

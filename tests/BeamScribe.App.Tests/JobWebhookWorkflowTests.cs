@@ -168,7 +168,7 @@ public class JobWebhookWorkflowTests
             };
             var dialogs = new StubDialogService();
             using var grbl = new GrblController(transportFactory: _ => transport);
-            await grbl.ConnectAsync("COM5", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 0));
+            await grbl.ConnectAsync("COM5", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 0), TestContext.Current.CancellationToken);
 
             using var vm = new MachineControlViewModel(
                 () => doc,
@@ -232,7 +232,7 @@ public class JobWebhookWorkflowTests
             };
             var dialogs = new StubDialogService();
             using var grbl = new GrblController(transportFactory: _ => transport);
-            await grbl.ConnectAsync("COM5", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 0));
+            await grbl.ConnectAsync("COM5", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 0), TestContext.Current.CancellationToken);
 
             using var vm = new MachineControlViewModel(
                 () => doc,
@@ -291,7 +291,7 @@ public class JobWebhookWorkflowTests
             var webhooks = new RecordingWebhookClient();
             var dialogs = new StubDialogService();
             using var grbl = new GrblController(transportFactory: _ => transport);
-            await grbl.ConnectAsync("COM5", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 0));
+            await grbl.ConnectAsync("COM5", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 0), TestContext.Current.CancellationToken);
 
             using var vm = new MachineControlViewModel(
                 () => doc,
@@ -356,7 +356,7 @@ public class JobWebhookWorkflowTests
             var webhooks = new RecordingWebhookClient();
             var dialogs = new StubDialogService();
             using var grbl = new GrblController(transportFactory: _ => transport);
-            await grbl.ConnectAsync("COM5", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 0));
+            await grbl.ConnectAsync("COM5", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 0), TestContext.Current.CancellationToken);
 
             using var vm = new MachineControlViewModel(
                 () => doc,
@@ -371,10 +371,10 @@ public class JobWebhookWorkflowTests
             vm.SelectedPort = "COM5";
 
             Task jobTask = vm.StartJobCommand.ExecuteAsync(null);
-            await lineStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await lineStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
             await vm.EmergencyStopCommand.ExecuteAsync(null);
-            await jobTask.WaitAsync(TimeSpan.FromSeconds(5));
+            await jobTask.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
             Assert.Equal(2, webhooks.Calls.Count);
             Assert.Equal(JobWebhookEvent.JobStart, webhooks.Calls[0].Event);
@@ -400,7 +400,7 @@ public class JobWebhookWorkflowTests
             var machine = new MachineProfile { StatusPollIntervalMs = 0 };
             var transport = new RecordingGrblTransport();
             using var grbl = new GrblController(transportFactory: _ => transport);
-            await grbl.ConnectAsync("COM5", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 0));
+            await grbl.ConnectAsync("COM5", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 0), TestContext.Current.CancellationToken);
 
             using var vm = new MachineControlViewModel(
                 () => doc,

@@ -35,7 +35,7 @@ public class ToolpathAndGCodeTests
         });
 
         var machine = new MachineProfile { MaxSValue = 1000 };
-        var job = new ToolpathGenerator().Generate(doc, machine);
+        var job = new ToolpathGenerator().Generate(doc, machine, TestContext.Current.CancellationToken);
 
         var burnMoves = job.Moves.Where(m => !m.IsTravel).ToList();
         Assert.True(burnMoves.Count >= 8);
@@ -62,8 +62,8 @@ public class ToolpathAndGCodeTests
         });
 
         var machine = new MachineProfile { ReturnToOriginOnFinish = true, LaserCommandMode = LaserCommandMode.M4Dynamic };
-        var job = new ToolpathGenerator().Generate(doc, machine);
-        var gcode = GCodeEmitter.Emit(job, machine, OriginMode.CurrentPosition, AnchorPoint.BottomLeft);
+        var job = new ToolpathGenerator().Generate(doc, machine, TestContext.Current.CancellationToken);
+        var gcode = GCodeEmitter.Emit(job, machine, OriginMode.CurrentPosition, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
 
         Assert.Contains("G91", gcode);
         Assert.Contains("M4 S0", gcode);
@@ -121,8 +121,8 @@ public class ToolpathAndGCodeTests
             ReturnToOriginOnFinish = true,
             LaserCommandMode = LaserCommandMode.M4Dynamic
         };
-        var job = new ToolpathGenerator().Generate(doc, machine);
-        var gcode = GCodeEmitter.Emit(job, machine, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+        var job = new ToolpathGenerator().Generate(doc, machine, TestContext.Current.CancellationToken);
+        var gcode = GCodeEmitter.Emit(job, machine, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
 
         Assert.DoesNotContain(gcode, l => l.Trim() == "S0");
         Assert.DoesNotContain(gcode, l => !l.StartsWith(';') && l.Contains(';'));
@@ -151,8 +151,8 @@ public class ToolpathAndGCodeTests
         });
 
         var machine = new MachineProfile { ReturnToOriginOnFinish = true };
-        var job = new ToolpathGenerator().Generate(doc, machine);
-        var gcode = GCodeEmitter.Emit(job, machine, OriginMode.UserOrigin, AnchorPoint.BottomLeft);
+        var job = new ToolpathGenerator().Generate(doc, machine, TestContext.Current.CancellationToken);
+        var gcode = GCodeEmitter.Emit(job, machine, OriginMode.UserOrigin, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
 
         var rapidLines = gcode.Where(l => l.StartsWith("G0 ")).ToList();
         Assert.NotEmpty(rapidLines);
@@ -250,7 +250,7 @@ public class ToolpathAndGCodeTests
         });
 
         var machine = new MachineProfile { MaxSValue = 1000, UseCompactGCode = false };
-        var job = new ToolpathGenerator().Generate(doc, machine);
+        var job = new ToolpathGenerator().Generate(doc, machine, TestContext.Current.CancellationToken);
 
         var burnMoves = job.Moves.Where(m => !m.IsTravel).ToList();
         var travelMoves = job.Moves.Where(m => m.IsTravel).ToList();
@@ -260,7 +260,7 @@ public class ToolpathAndGCodeTests
         Assert.Equal(2, travelMoves.Count);
         Assert.All(travelMoves, m => Assert.Equal(0, m.PowerS));
 
-        var gcode = GCodeEmitter.Emit(job, machine, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+        var gcode = GCodeEmitter.Emit(job, machine, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
         Assert.Contains(gcode, l => l.StartsWith("G1 ") && l.Contains("S800"));
         Assert.Contains(gcode, l => l.StartsWith("G0 ") && l.Contains("S0"));
     }
@@ -285,7 +285,7 @@ public class ToolpathAndGCodeTests
         });
 
         var machine = new MachineProfile { MaxSValue = 1000 };
-        var job = new ToolpathGenerator().Generate(doc, machine);
+        var job = new ToolpathGenerator().Generate(doc, machine, TestContext.Current.CancellationToken);
 
         var burnMoves = job.Moves.Where(m => !m.IsTravel).ToList();
         Assert.True(burnMoves.Count >= 4 && burnMoves.Count % 2 == 0);
@@ -320,7 +320,7 @@ public class ToolpathAndGCodeTests
         });
 
         var machine = new MachineProfile { MaxSValue = 1000 };
-        var job = new ToolpathGenerator().Generate(doc, machine);
+        var job = new ToolpathGenerator().Generate(doc, machine, TestContext.Current.CancellationToken);
 
         Assert.Equal(20.5, job.Bounds.Width, 2);
         Assert.Equal(20.5, job.Bounds.Height, 2);
@@ -370,7 +370,7 @@ public class ToolpathAndGCodeTests
         doc.Shapes.Add(openLine);
 
         var machine = new MachineProfile { MaxSValue = 1000 };
-        var job = new ToolpathGenerator().Generate(doc, machine);
+        var job = new ToolpathGenerator().Generate(doc, machine, TestContext.Current.CancellationToken);
 
         Assert.Single(job.Warnings);
         Assert.Contains("skipped 1 open path(s)", job.Warnings[0], StringComparison.Ordinal);
@@ -383,7 +383,7 @@ public class ToolpathAndGCodeTests
         var head = Point2D.Zero;
         for (int pass = 0; pass < fillLayer.Passes; pass++)
         {
-            expectedMoves.AddRange(HatchFillGenerator.GenerateHatchMoves(closedPolys, fillLayer, machine, ref head));
+            expectedMoves.AddRange(HatchFillGenerator.GenerateHatchMoves(closedPolys, fillLayer, machine, ref head, cancellationToken: TestContext.Current.CancellationToken));
         }
 
         Assert.Equal(expectedMoves.Count, job.Moves.Count);
@@ -429,10 +429,10 @@ public class ToolpathAndGCodeTests
         });
 
         var machine = new MachineProfile { MaxSValue = 1000 };
-        var multiPassJob = new ToolpathGenerator().Generate(doc, machine);
+        var multiPassJob = new ToolpathGenerator().Generate(doc, machine, TestContext.Current.CancellationToken);
 
         lineLayer.Passes = 1;
-        var singlePassJob = new ToolpathGenerator().Generate(doc, machine);
+        var singlePassJob = new ToolpathGenerator().Generate(doc, machine, TestContext.Current.CancellationToken);
 
         var singleBurn = singlePassJob.Moves.Where(m => !m.IsTravel).ToList();
         var multiBurn = multiPassJob.Moves.Where(m => !m.IsTravel).ToList();
@@ -460,10 +460,7 @@ public class ToolpathAndGCodeTests
         var tieA = new Polyline2D(new[] { new Point2D(0, 100), new Point2D(10, 100) }, isClosed: false);
         var tieB = new Polyline2D(new[] { new Point2D(0, -100), new Point2D(10, -100) }, isClosed: false);
 
-        var ordered = PathOptimizer.OptimizeLineOrder(
-            Array.Empty<Polyline2D>(),
-            new[] { farLine, nearLineReversed, tieA, tieB },
-            Point2D.Zero);
+        var ordered = PathOptimizer.OptimizeLineOrder(Array.Empty<Polyline2D>(), new[] { farLine, nearLineReversed, tieA, tieB }, Point2D.Zero, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(4, ordered.Count);
         // nearLineReversed is closest at (5,0) so it must be picked first and reversed to (5,0)->(20,0)
@@ -505,7 +502,7 @@ public class ToolpathAndGCodeTests
             LaserCommandMode = LaserCommandMode.M4Dynamic
         };
 
-        var lines = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+        var lines = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
 
         Assert.StartsWith("; Generated by BeamScribe (", lines[0], StringComparison.Ordinal);
         string[] actualBody = lines.Skip(1).ToArray();
@@ -575,7 +572,7 @@ public class ToolpathAndGCodeTests
             LaserCommandMode = LaserCommandMode.M3Constant
         };
 
-        var lines = GCodeEmitter.Emit(job, profile, OriginMode.UserOrigin, AnchorPoint.BottomLeft);
+        var lines = GCodeEmitter.Emit(job, profile, OriginMode.UserOrigin, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
         string[] actualBody = lines.Skip(1).ToArray();
 
         string[] expectedBody = compact
@@ -637,7 +634,7 @@ public class ToolpathAndGCodeTests
             LaserCommandMode = LaserCommandMode.M4Dynamic
         };
 
-        var lines = GCodeEmitter.Emit(job, profile, OriginMode.CurrentPosition, AnchorPoint.BottomLeft);
+        var lines = GCodeEmitter.Emit(job, profile, OriginMode.CurrentPosition, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
         string[] actualBody = lines.Skip(1).ToArray();
 
         string[] expectedBody = compact
@@ -704,7 +701,7 @@ public class ToolpathAndGCodeTests
         try
         {
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("cs-CZ");
-            var lines = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+            var lines = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
 
             // Motion lines must use invariant '.' decimals and never emit X-0 or Y-0
             var motionLines = lines.Where(l => l.StartsWith("G0 ", StringComparison.Ordinal) || l.StartsWith("G1 ", StringComparison.Ordinal) || l.StartsWith('X')).ToList();
@@ -732,7 +729,7 @@ public class ToolpathAndGCodeTests
         var job = new ToolpathJob();
         var profile = new MachineProfile { Name = "EmptyTest", WorkAreaWidthMm = 300, WorkAreaHeightMm = 200 };
 
-        var lines = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+        var lines = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
 
         Assert.Equal(6, lines.Count);
         Assert.StartsWith("; Generated by BeamScribe (", lines[0], StringComparison.Ordinal);
@@ -764,7 +761,7 @@ public class ToolpathAndGCodeTests
             ReturnToOriginOnFinish = true
         };
 
-        var absLines = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+        var absLines = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
         string expectedHuge = huge.ToString("0.###", CultureInfo.InvariantCulture);
         string expectedHuge2 = (huge * 2).ToString("0.###", CultureInfo.InvariantCulture);
         string expectedFeed = Math.Round(ToolpathLimits.ClampSpeedMmPerMin(huge), 0).ToString(CultureInfo.InvariantCulture);
@@ -772,7 +769,7 @@ public class ToolpathAndGCodeTests
         Assert.Contains($"G0 X{expectedHuge} Y-{expectedHuge}", absLines);
         Assert.Contains($"G1 X{expectedHuge2} Y-{expectedHuge2} F{expectedFeed} S900", absLines);
 
-        var relLines = GCodeEmitter.Emit(job, profile, OriginMode.CurrentPosition, AnchorPoint.BottomLeft);
+        var relLines = GCodeEmitter.Emit(job, profile, OriginMode.CurrentPosition, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
         Assert.Contains($"G0 X{expectedHuge} Y-{expectedHuge}", relLines);
         Assert.Contains($"G0 X-{expectedHuge2} Y{expectedHuge2}", relLines);
     }
@@ -994,8 +991,8 @@ public class ToolpathAndGCodeTests
         };
 
         var generator = new ToolpathGenerator();
-        var groupedJob = generator.Generate(groupedDoc, profile);
-        var bakedJob = generator.Generate(bakedDoc, profile);
+        var groupedJob = generator.Generate(groupedDoc, profile, TestContext.Current.CancellationToken);
+        var bakedJob = generator.Generate(bakedDoc, profile, TestContext.Current.CancellationToken);
 
         Assert.NotEmpty(groupedJob.Moves);
         Assert.Equal(bakedJob.Moves.Count, groupedJob.Moves.Count);
@@ -1023,8 +1020,8 @@ public class ToolpathAndGCodeTests
         Assert.Equal(bakedJob.TotalTravelDistanceMm, groupedJob.TotalTravelDistanceMm, 9);
         Assert.Equal(bakedJob.Warnings, groupedJob.Warnings);
 
-        var groupedGCode = GCodeEmitter.Emit(groupedJob, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
-        var bakedGCode = GCodeEmitter.Emit(bakedJob, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+        var groupedGCode = GCodeEmitter.Emit(groupedJob, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
+        var bakedGCode = GCodeEmitter.Emit(bakedJob, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
         Assert.Equal(bakedGCode.Skip(1), groupedGCode.Skip(1));
     }
 
@@ -1061,12 +1058,12 @@ public class ToolpathAndGCodeTests
         var profile = new MachineProfile { CurveToleranceMm = 0.05 };
         var generator = new ToolpathGenerator();
 
-        var firstJob = generator.Generate(doc, profile);
+        var firstJob = generator.Generate(doc, profile, TestContext.Current.CancellationToken);
         Assert.NotEmpty(firstJob.Moves);
         Assert.Equal(1, text.LocalOutlineBuildCount);
 
-        var secondJob = generator.Generate(doc, profile);
-        var thirdJob = generator.Generate(doc, profile);
+        var secondJob = generator.Generate(doc, profile, TestContext.Current.CancellationToken);
+        var thirdJob = generator.Generate(doc, profile, TestContext.Current.CancellationToken);
 
         Assert.Equal(1, text.LocalOutlineBuildCount);
         Assert.Equal(firstJob.Moves.Count, secondJob.Moves.Count);
@@ -1151,7 +1148,7 @@ public class ToolpathAndGCodeTests
             layer.HatchIntervalMm = 2.0;
             layer.Passes = 2;
 
-            var job = generator.Generate(doc, profile);
+            var job = generator.Generate(doc, profile, TestContext.Current.CancellationToken);
             Assert.NotEmpty(job.Moves);
 
             foreach (var (leaf, worldTransform, expected) in snapshots)
@@ -1186,7 +1183,7 @@ public class ToolpathAndGCodeTests
             JobEndGCode = "M9\r\n\r\n; park head\r\nM2"
         };
 
-        var absLines = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+        var absLines = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
         Assert.Equal(
             new[]
             {
@@ -1210,7 +1207,7 @@ public class ToolpathAndGCodeTests
             },
             absLines.Skip(1).ToArray());
 
-        var relLines = GCodeEmitter.Emit(job, profile, OriginMode.CurrentPosition, AnchorPoint.BottomLeft);
+        var relLines = GCodeEmitter.Emit(job, profile, OriginMode.CurrentPosition, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
         Assert.Equal(
             new[]
             {
@@ -1257,7 +1254,7 @@ public class ToolpathAndGCodeTests
             JobEndGCode = "   \r\n  "
         };
 
-        var lines = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+        var lines = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
         Assert.Equal(
             new[]
             {
@@ -1326,7 +1323,7 @@ public class ToolpathAndGCodeTests
             LaserCommandMode = LaserCommandMode.M4Dynamic
         };
 
-        var lines = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+        var lines = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
         var coolantLines = lines.Where(l => l is "M7" or "M8" or "M9").ToArray();
         Assert.Equal(new[] { "M8", "M9", "M7", "M8", "M9" }, coolantLines);
 
@@ -1340,7 +1337,7 @@ public class ToolpathAndGCodeTests
         var offJob = new ToolpathJob { Bounds = new Rect2D(0, 0, 10, 0) };
         offJob.LayerAirAssistModes[offLayer] = AirAssistMode.Off;
         offJob.Moves.Add(new ToolpathMove(new Point2D(0, 0), new Point2D(10, 0), false, false, 1000, 300, offLayer));
-        var offLines = GCodeEmitter.Emit(offJob, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+        var offLines = GCodeEmitter.Emit(offJob, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
         Assert.DoesNotContain(offLines, l => l is "M7" or "M8" or "M9");
     }
 }

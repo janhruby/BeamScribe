@@ -10,7 +10,6 @@ using System.Threading.Tasks;
 using BeamScribe.Core.Grbl;
 using BeamScribe.Core.Models;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace BeamScribe.Core.Tests;
 
@@ -128,13 +127,10 @@ public class GrblUiBatchingAndTimerTests
 
         var fake = new AsyncAckGrblTransport();
         using var grbl = new GrblController(transportFactory: _ => fake);
-        await grbl.ConnectAsync(
-            "COM1",
-            115200,
-            new GrblConnectionOptions(
+        await grbl.ConnectAsync("COM1", 115200, new GrblConnectionOptions(
                 StreamingMode: GrblStreamingMode.Buffered,
                 RxBufferSizeBytes: 127,
-                StatusPollIntervalMs: 0));
+                StatusPollIntervalMs: 0), TestContext.Current.CancellationToken);
 
         var consoleLines = new BatchObservableCollection<string>();
         int dispatchCallbacks = 0;
@@ -185,7 +181,7 @@ public class GrblUiBatchingAndTimerTests
         }
 
         var sw = Stopwatch.StartNew();
-        await grbl.StreamJobAsync(jobLines, batcher);
+        await grbl.StreamJobAsync(jobLines, batcher, TestContext.Current.CancellationToken);
         sw.Stop();
 
         lock (uiLock)
@@ -224,23 +220,20 @@ public class GrblUiBatchingAndTimerTests
         var fake = new AsyncAckGrblTransport();
 
         using var grbl = new GrblController(transportFactory: _ => fake);
-        await grbl.ConnectAsync(
-            "COM1",
-            115200,
-            new GrblConnectionOptions(
+        await grbl.ConnectAsync("COM1", 115200, new GrblConnectionOptions(
                 StreamingMode: GrblStreamingMode.Synchronous,
                 StatusPollIntervalMs: 0,
-                CommandAckTimeoutSeconds: 60));
+                CommandAckTimeoutSeconds: 60), TestContext.Current.CancellationToken);
 
         var lines = Enumerable.Range(0, lineCount)
             .Select(i => $"G1 X{i % 50} Y{i / 50} F3000")
             .ToList();
 
         // Warm up thread pool and measure baseline timer count
-        await grbl.StreamJobAsync(new[] { "G21", "G90" });
+        await grbl.StreamJobAsync(new[] { "G21", "G90" }, externalCt: TestContext.Current.CancellationToken);
         long timersBefore = Timer.ActiveCount;
 
-        await grbl.StreamJobAsync(lines);
+        await grbl.StreamJobAsync(lines, externalCt: TestContext.Current.CancellationToken);
 
         // Measure immediately (well before the 1,000 ms Task.Delay slice would naturally expire)
         long timersAfter = Timer.ActiveCount;
@@ -287,17 +280,14 @@ public class GrblUiBatchingAndTimerTests
             transportFactory: _ => fake,
             timeProvider: timeProvider);
 
-        await grbl.ConnectAsync(
-            "COM1",
-            115200,
-            new GrblConnectionOptions(
+        await grbl.ConnectAsync("COM1", 115200, new GrblConnectionOptions(
                 StreamingMode: GrblStreamingMode.Synchronous,
                 StatusPollIntervalMs: 0,
-                CommandAckTimeoutSeconds: 5));
+                CommandAckTimeoutSeconds: 5), TestContext.Current.CancellationToken);
 
-        Task jobTask = grbl.StreamJobAsync(["G1 X10 F1000", "G1 X20 F1000"]);
-        await firstLineSent.Task.WaitAsync(TimeSpan.FromSeconds(3));
-        await Task.Delay(20);
+        Task jobTask = grbl.StreamJobAsync(["G1 X10 F1000", "G1 X20 F1000"], externalCt: TestContext.Current.CancellationToken);
+        await firstLineSent.Task.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await Task.Delay(20, TestContext.Current.CancellationToken);
 
         // Pause in Hold for 15s (3x the 5s timeout) — must NOT time out or send M5.
         fake.EmitLine("<Hold:0|MPos:0.000,0.000,0.000|FS:0,0>");
@@ -324,8 +314,8 @@ public class GrblUiBatchingAndTimerTests
         // Resume to Run and acknowledge first line.
         fake.EmitLine("<Run|MPos:0.000,0.000,0.000|FS:1000,500>");
         fake.EmitLine("ok");
-        await secondLineSent.Task.WaitAsync(TimeSpan.FromSeconds(3));
-        await Task.Delay(20);
+        await secondLineSent.Task.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        await Task.Delay(20, TestContext.Current.CancellationToken);
 
         // Advance 4s without ack — still under the 5s timeout.
         for (int s = 0; s < 4; s++)
@@ -338,7 +328,7 @@ public class GrblUiBatchingAndTimerTests
 
         // Advance past the 5s timeout — must send M5 and throw TimeoutException.
         timeProvider.Advance(TimeSpan.FromSeconds(2));
-        TimeoutException ex = await Assert.ThrowsAsync<TimeoutException>(() => jobTask.WaitAsync(TimeSpan.FromSeconds(3)));
+        TimeoutException ex = await Assert.ThrowsAsync<TimeoutException>(() => jobTask.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken));
         Assert.Contains("Timed out after 5s", ex.Message, StringComparison.Ordinal);
         Assert.Contains("M5", sentLines);
 
@@ -364,7 +354,7 @@ public class GrblUiBatchingAndTimerTests
         };
 
         using var grbl = new GrblController(transportFactory: _ => fake);
-        await grbl.ConnectAsync("COM1", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 0));
+        await grbl.ConnectAsync("COM1", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 0), TestContext.Current.CancellationToken);
 
         var consoleLines = new BatchObservableCollection<string>();
         using var alertFlushed = new ManualResetEventSlim(false);
@@ -400,9 +390,9 @@ public class GrblUiBatchingAndTimerTests
         };
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            grbl.StreamJobAsync(new[] { "G21", "G90", "G0 X10", "G1 X20 F1000", "G1 X30 F1000" }, batcher));
+            grbl.StreamJobAsync(new[] { "G21", "G90", "G0 X10", "G1 X20 F1000", "G1 X30 F1000" }, batcher, TestContext.Current.CancellationToken));
 
-        Assert.True(alertFlushed.Wait(TimeSpan.FromMilliseconds(250)), "Expected [ALERT] line to flush immediately without waiting for timer.");
+        Assert.True(alertFlushed.Wait(TimeSpan.FromMilliseconds(250), TestContext.Current.CancellationToken), "Expected [ALERT] line to flush immediately without waiting for timer.");
 
         lock (uiLock)
         {
@@ -518,7 +508,7 @@ public class GrblUiBatchingAndTimerTests
         batcher.RequestImmediateFlush();
         batcher.FlushNow();
 
-        await Task.Delay(150);
+        await Task.Delay(150, TestContext.Current.CancellationToken);
         Assert.Equal(0, Volatile.Read(ref dispatchCount));
     }
 
@@ -545,10 +535,7 @@ public class GrblUiBatchingAndTimerTests
 
         var baselineFake = new AsyncAckGrblTransport();
         using var baselineGrbl = new GrblController(transportFactory: _ => baselineFake);
-        await baselineGrbl.ConnectAsync(
-            "COM1",
-            115200,
-            new GrblConnectionOptions(StreamingMode: GrblStreamingMode.Buffered, RxBufferSizeBytes: 127, StatusPollIntervalMs: 0));
+        await baselineGrbl.ConnectAsync("COM1", 115200, new GrblConnectionOptions(StreamingMode: GrblStreamingMode.Buffered, RxBufferSizeBytes: 127, StatusPollIntervalMs: 0), TestContext.Current.CancellationToken);
 
         var baselineUiLock = new object();
         baselineGrbl.LogAdded += entry =>
@@ -570,7 +557,7 @@ public class GrblUiBatchingAndTimerTests
         });
 
         var baselineSw = Stopwatch.StartNew();
-        await baselineGrbl.StreamJobAsync(jobLines, baselineProgress);
+        await baselineGrbl.StreamJobAsync(jobLines, baselineProgress, TestContext.Current.CancellationToken);
         baselineSw.Stop();
         await baselineGrbl.DisconnectAsync();
 
@@ -589,10 +576,7 @@ public class GrblUiBatchingAndTimerTests
 
         var batchedFake = new AsyncAckGrblTransport();
         using var batchedGrbl = new GrblController(transportFactory: _ => batchedFake);
-        await batchedGrbl.ConnectAsync(
-            "COM1",
-            115200,
-            new GrblConnectionOptions(StreamingMode: GrblStreamingMode.Buffered, RxBufferSizeBytes: 127, StatusPollIntervalMs: 0));
+        await batchedGrbl.ConnectAsync("COM1", 115200, new GrblConnectionOptions(StreamingMode: GrblStreamingMode.Buffered, RxBufferSizeBytes: 127, StatusPollIntervalMs: 0), TestContext.Current.CancellationToken);
 
         var batchedUiLock = new object();
         using var batcher = new GrblUiFlushBatcher(
@@ -616,7 +600,7 @@ public class GrblUiBatchingAndTimerTests
         batchedGrbl.LogAdded += batcher.EnqueueLog;
 
         var batchedSw = Stopwatch.StartNew();
-        await batchedGrbl.StreamJobAsync(jobLines, batcher);
+        await batchedGrbl.StreamJobAsync(jobLines, batcher, TestContext.Current.CancellationToken);
         lock (batchedUiLock)
         {
             batcher.FlushNow();

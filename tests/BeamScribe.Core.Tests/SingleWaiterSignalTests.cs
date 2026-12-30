@@ -14,7 +14,7 @@ public sealed class SingleWaiterSignalTests
 
         signal.Signal();
 
-        bool result = await waitTask.AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        bool result = await waitTask.AsTask().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Assert.True(result);
     }
 
@@ -34,7 +34,7 @@ public sealed class SingleWaiterSignalTests
         signal.Signal();
         signal.Signal();
 
-        bool result = await waitTask.AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        bool result = await waitTask.AsTask().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Assert.True(result);
     }
 
@@ -54,7 +54,7 @@ public sealed class SingleWaiterSignalTests
 
         signal.Signal();
 
-        bool result = await secondWait.AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        bool result = await secondWait.AsTask().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Assert.True(result);
     }
 
@@ -70,7 +70,7 @@ public sealed class SingleWaiterSignalTests
 
             signal.Signal();
 
-            bool result = await waitTask.AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            bool result = await waitTask.AsTask().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
             Assert.True(result);
         }
     }
