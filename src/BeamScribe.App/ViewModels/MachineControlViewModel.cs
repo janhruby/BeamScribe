@@ -576,6 +576,8 @@ public sealed partial class MachineControlViewModel : ObservableObject, IDisposa
                     }
 
                     await _grbl.StreamJobAsync(gcode, _uiBatcher, token);
+                    JobProgressText = "Waiting for machine to finish...";
+                    await _grbl.WaitForIdleAsync(token);
 
                     if (webhooksEnabled && hasWebhookUrl)
                     {

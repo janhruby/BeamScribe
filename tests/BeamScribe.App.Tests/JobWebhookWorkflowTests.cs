@@ -72,6 +72,7 @@ public class JobWebhookWorkflowTests
         public ConcurrentQueue<string> SentLines { get; } = new();
         public List<byte> RealtimeBytes { get; } = [];
         public Func<string, CancellationToken, Task>? OnSendLine { get; set; }
+        public Action<byte>? OnRealtimeByte { get; set; }
 
         public event Action<string>? LineReceived;
 #pragma warning disable CS0067
@@ -107,7 +108,10 @@ public class JobWebhookWorkflowTests
             {
                 RealtimeBytes.Add(value);
             }
+            OnRealtimeByte?.Invoke(value);
         }
+
+        public void EmitLine(string line) => LineReceived?.Invoke(line);
 
         public void Dispose() { }
     }
@@ -427,6 +431,234 @@ public class JobWebhookWorkflowTests
             vm.ApplyGrblStatus(new GrblStatus(GrblState.Idle, default, default, default, 0, 0, MistCoolantActive: false, FloodCoolantActive: false));
             Assert.False(vm.IsMistCoolantActive);
             Assert.False(vm.IsFloodCoolantActive);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task StartJob_WaitsForMachineIdleBeforeFiringJobEndWebhook()
+    {
+        string tempDir = CreateTempDirectory();
+        try
+        {
+            var (doc, job) = CreateSimpleJob(AirAssistMode.Off);
+            var machine = new MachineProfile
+            {
+                Name = "Long Line Laser",
+                HasHoming = false,
+                HomeBeforeStart = false,
+                StatusPollIntervalMs = 100,
+                PollStatusDuringJob = false,
+                EnableJobWebhooks = true,
+                JobWebhookUrl = "http://homeassistant.local:8123/api/webhook/beamscribe",
+                JobWebhookTimeoutSeconds = 5,
+                AbortJobOnStartWebhookFailure = true
+            };
+
+            var waitingInRun = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var allowMachineIdle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            RecordingGrblTransport? transport = null;
+            transport = new RecordingGrblTransport
+            {
+                OnRealtimeByte = b =>
+                {
+                    if (b != (byte)'?') return;
+                    if (!allowMachineIdle.Task.IsCompleted)
+                    {
+                        transport!.EmitLine("<Run|MPos:50.000,0.000,0.000|FS:300,500>");
+                        waitingInRun.TrySetResult();
+                    }
+                    else
+                    {
+                        transport!.EmitLine("<Idle|MPos:200.000,0.000,0.000|FS:0,0>");
+                    }
+                }
+            };
+            var webhooks = new RecordingWebhookClient();
+            var dialogs = new StubDialogService();
+            using var grbl = new GrblController(transportFactory: _ => transport);
+            await grbl.ConnectAsync(
+                "COM5",
+                115200,
+                new GrblConnectionOptions(StatusPollIntervalMs: 100, PollStatusDuringJob: false),
+                TestContext.Current.CancellationToken);
+
+            using var vm = new MachineControlViewModel(
+                () => doc,
+                () => machine,
+                new AppSettings(),
+                new JsonStore(tempDir),
+                dialogs,
+                (_, _, _) => job,
+                grbl,
+                webhooks);
+            vm.IsConnected = true;
+            vm.SelectedPort = "COM5";
+
+            Task jobTask = vm.StartJobCommand.ExecuteAsync(null);
+            await waitingInRun.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+            // All G-code lines have been streamed and ACKed, yet machine is still moving (Run):
+            // job_end must NOT have fired yet.
+            Assert.Single(webhooks.Calls);
+            Assert.Equal(JobWebhookEvent.JobStart, webhooks.Calls[0].Event);
+            Assert.False(jobTask.IsCompleted);
+
+            allowMachineIdle.TrySetResult();
+            await jobTask.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+            Assert.Equal(2, webhooks.Calls.Count);
+            Assert.Equal(JobWebhookEvent.JobStart, webhooks.Calls[0].Event);
+            Assert.Equal(JobWebhookEvent.JobEnd, webhooks.Calls[1].Event);
+            Assert.Equal("Job complete", vm.JobProgressText);
+            Assert.Empty(dialogs.ErrorCalls);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task StartJob_AlarmWhileWaitingForIdle_FiresJobErrorInsteadOfJobEnd()
+    {
+        string tempDir = CreateTempDirectory();
+        try
+        {
+            var (doc, job) = CreateSimpleJob(AirAssistMode.Off);
+            var machine = new MachineProfile
+            {
+                Name = "Test Laser",
+                HasHoming = false,
+                HomeBeforeStart = false,
+                StatusPollIntervalMs = 100,
+                PollStatusDuringJob = false,
+                EnableJobWebhooks = true,
+                JobWebhookUrl = "http://homeassistant.local:8123/api/webhook/beamscribe",
+                JobWebhookTimeoutSeconds = 5,
+                AbortJobOnStartWebhookFailure = true
+            };
+
+            int pollCount = 0;
+            RecordingGrblTransport? transport = null;
+            transport = new RecordingGrblTransport
+            {
+                OnRealtimeByte = b =>
+                {
+                    if (b != (byte)'?') return;
+                    if (Interlocked.Increment(ref pollCount) == 1)
+                    {
+                        transport!.EmitLine("<Run|MPos:50.000,0.000,0.000|FS:300,500>");
+                    }
+                    else
+                    {
+                        transport!.EmitLine("<Alarm|MPos:55.000,0.000,0.000|FS:0,0>");
+                    }
+                }
+            };
+            var webhooks = new RecordingWebhookClient();
+            var dialogs = new StubDialogService();
+            using var grbl = new GrblController(transportFactory: _ => transport);
+            await grbl.ConnectAsync(
+                "COM5",
+                115200,
+                new GrblConnectionOptions(StatusPollIntervalMs: 100, PollStatusDuringJob: false),
+                TestContext.Current.CancellationToken);
+
+            using var vm = new MachineControlViewModel(
+                () => doc,
+                () => machine,
+                new AppSettings(),
+                new JsonStore(tempDir),
+                dialogs,
+                (_, _, _) => job,
+                grbl,
+                webhooks);
+            vm.IsConnected = true;
+            vm.SelectedPort = "COM5";
+
+            await vm.StartJobCommand.ExecuteAsync(null);
+
+            Assert.Equal(2, webhooks.Calls.Count);
+            Assert.Equal(JobWebhookEvent.JobStart, webhooks.Calls[0].Event);
+            Assert.Equal(JobWebhookEvent.JobError, webhooks.Calls[1].Event);
+            Assert.Contains("Alarm", webhooks.Calls[1].Payload.Reason, StringComparison.OrdinalIgnoreCase);
+            Assert.Single(dialogs.ErrorCalls);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task StartJob_EmergencyStopWhileWaitingForIdle_FiresJobEStopInsteadOfJobEnd()
+    {
+        string tempDir = CreateTempDirectory();
+        try
+        {
+            var (doc, job) = CreateSimpleJob(AirAssistMode.Off);
+            var machine = new MachineProfile
+            {
+                Name = "Test Laser",
+                HasHoming = false,
+                HomeBeforeStart = false,
+                StatusPollIntervalMs = 100,
+                PollStatusDuringJob = false,
+                EnableJobWebhooks = true,
+                JobWebhookUrl = "http://homeassistant.local:8123/api/webhook/beamscribe",
+                JobWebhookTimeoutSeconds = 5,
+                AbortJobOnStartWebhookFailure = true
+            };
+
+            var waitingInRun = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            RecordingGrblTransport? transport = null;
+            transport = new RecordingGrblTransport
+            {
+                OnRealtimeByte = b =>
+                {
+                    if (b == (byte)'?')
+                    {
+                        transport!.EmitLine("<Run|MPos:50.000,0.000,0.000|FS:300,500>");
+                        waitingInRun.TrySetResult();
+                    }
+                }
+            };
+            var webhooks = new RecordingWebhookClient();
+            var dialogs = new StubDialogService();
+            using var grbl = new GrblController(transportFactory: _ => transport);
+            await grbl.ConnectAsync(
+                "COM5",
+                115200,
+                new GrblConnectionOptions(StatusPollIntervalMs: 100, PollStatusDuringJob: false),
+                TestContext.Current.CancellationToken);
+
+            using var vm = new MachineControlViewModel(
+                () => doc,
+                () => machine,
+                new AppSettings(),
+                new JsonStore(tempDir),
+                dialogs,
+                (_, _, _) => job,
+                grbl,
+                webhooks);
+            vm.IsConnected = true;
+            vm.SelectedPort = "COM5";
+
+            Task jobTask = vm.StartJobCommand.ExecuteAsync(null);
+            await waitingInRun.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+            await vm.EmergencyStopCommand.ExecuteAsync(null);
+            await jobTask.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+            Assert.Equal(2, webhooks.Calls.Count);
+            Assert.Equal(JobWebhookEvent.JobStart, webhooks.Calls[0].Event);
+            Assert.Equal(JobWebhookEvent.JobEStop, webhooks.Calls[1].Event);
+            Assert.Contains("Emergency stop", webhooks.Calls[1].Payload.Reason, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains((byte)0x18, transport.RealtimeBytes);
         }
         finally
         {

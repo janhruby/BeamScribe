@@ -69,7 +69,7 @@ Frame traces (**Frame Bounds**) do **not** trigger job webhooks.
 | Event | When it fires | Typical action |
 | :--- | :--- | :--- |
 | `job_start` | Before homing (`$H`) and streaming G-code | Turn ON air assist and fume extraction |
-| `job_end` | After the final G-code line completes (including `Job End G-Code`) | Turn OFF air assist immediately; turn OFF extraction after a purge cooldown |
+| `job_end` | After all G-code completes and GRBL returns to `Idle` (when status polling is enabled) | Turn OFF air assist immediately; turn OFF extraction after a purge cooldown |
 | `job_error` | When a job fails or is cancelled mid-run | Turn OFF air assist; keep extraction running for a purge delay |
 | `job_estop` | When **STOP** (E-Stop) is pressed during a job | Turn OFF air assist; keep extraction running for an extended purge delay (never blocks GRBL `0x18` + `M5` + `M9`) |
 

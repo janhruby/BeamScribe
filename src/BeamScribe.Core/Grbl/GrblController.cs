@@ -13,6 +13,7 @@ public sealed class GrblController : IDisposable
     private readonly Lock _streamLock = new();
     private readonly Queue<int> _pendingLineBytes = new();
     private readonly SingleWaiterSignal _ackWaiter = new();
+    private readonly SingleWaiterSignal _statusWaiter = new();
     private readonly Func<string, IGrblTransport> _transportFactory;
     private readonly TimeProvider _timeProvider;
 
@@ -24,9 +25,12 @@ public sealed class GrblController : IDisposable
     private long _lastAckProgressTimestamp;
     private int _activeAckTimeoutSeconds;
     private bool _ackTimedOut;
+    private long _statusVersion;
+    private bool _idleProbeTimedOut;
     private CancellationTokenSource? _jobCts;
     private volatile string? _lastStreamError;
     private volatile bool _isStreaming;
+    private volatile bool _isWaitingForIdle;
     private volatile bool _disposed;
 
     public bool IsConnected => _transport is { IsConnected: true };
@@ -78,6 +82,7 @@ public sealed class GrblController : IDisposable
         transport.ErrorOccurred += OnTransportError;
 
         _transport = transport;
+        _lastStreamError = null;
         await transport.ConnectAsync(port, baudRate, _options, ct).ConfigureAwait(false);
 
         CurrentStatus = CurrentStatus with { State = GrblState.Idle };
@@ -118,6 +123,12 @@ public sealed class GrblController : IDisposable
     {
         if (_disposed) return;
         if (_isStreaming && !_options.PollStatusDuringJob) return;
+        SendStatusPollNow();
+    }
+
+    private void SendStatusPollNow()
+    {
+        if (_disposed) return;
         var t = _transport;
         if (t is not { IsConnected: true }) return;
         if (Interlocked.CompareExchange(ref _pollInFlight, 1, 0) != 0) return;
@@ -177,7 +188,9 @@ public sealed class GrblController : IDisposable
             _pendingLineBytes.Clear();
             _rxBufferUsed = 0;
             _ackTimedOut = false;
+            _idleProbeTimedOut = false;
             _ackWaiter.Signal();
+            _statusWaiter.Signal();
         }
 
         CurrentStatus = new GrblStatus(GrblState.Disconnected, default, default, default, 0, 0);
@@ -269,7 +282,9 @@ public sealed class GrblController : IDisposable
             _pendingLineBytes.Clear();
             _rxBufferUsed = 0;
             _ackTimedOut = false;
+            _idleProbeTimedOut = false;
             _ackWaiter.Signal();
+            _statusWaiter.Signal();
         }
 
         var transport = _transport;
@@ -547,6 +562,185 @@ public sealed class GrblController : IDisposable
         }
     }
 
+    /// <summary>
+    /// Polls GRBL status ('?') after G-code streaming completes until the controller reports Idle
+    /// (all buffered motion and dwells finished). Returns immediately when status polling is disabled
+    /// (<see cref="GrblConnectionOptions.StatusPollIntervalMs"/> &lt;= 0).
+    /// </summary>
+    public Task WaitForIdleAsync(CancellationToken ct = default)
+        => WaitForIdleInternalAsync(initialStatusTimeout: null, externalCt: ct);
+
+    internal async Task WaitForIdleInternalAsync(TimeSpan? initialStatusTimeout, CancellationToken externalCt = default)
+    {
+        var transport = _transport ?? throw new InvalidOperationException("Not connected to GRBL.");
+        if (!transport.IsConnected)
+        {
+            throw new InvalidOperationException("Serial connection is no longer active. Please reconnect.");
+        }
+        if (_isStreaming)
+        {
+            throw new InvalidOperationException("Cannot wait for idle while a job is still streaming.");
+        }
+        if (_isWaitingForIdle)
+        {
+            throw new InvalidOperationException("Already waiting for GRBL to become idle.");
+        }
+
+        var opts = _options;
+        if (opts.StatusPollIntervalMs <= 0)
+        {
+            return;
+        }
+
+        TimeSpan probeTimeout = initialStatusTimeout
+            ?? TimeSpan.FromMilliseconds(Math.Max(2_000, opts.StatusPollIntervalMs * 4));
+
+        _jobCts = CancellationTokenSource.CreateLinkedTokenSource(externalCt);
+        var ct = _jobCts.Token;
+
+        long lastSeenVersion;
+        lock (_streamLock)
+        {
+            lastSeenVersion = _statusVersion;
+            _idleProbeTimedOut = false;
+            _statusWaiter.Reset();
+        }
+
+        _isWaitingForIdle = true;
+        bool receivedFreshStatus = false;
+        bool probeTimerDisabled = false;
+        bool sawBusyState = false;
+        int consecutiveIdleCount = 0;
+
+        using CancellationTokenRegistration cancelReg = ct.UnsafeRegister(
+            static state => ((GrblController)state!).SignalStreamWakeup(),
+            this);
+
+        using ITimer probeTimer = _timeProvider.CreateTimer(
+            static state => ((GrblController)state!).OnIdleProbeTimeout(),
+            this,
+            dueTime: probeTimeout,
+            period: Timeout.InfiniteTimeSpan);
+
+        try
+        {
+            // Send an immediate '?' so completion is detected without waiting a full poll interval.
+            SendStatusPollNow();
+
+            while (true)
+            {
+                ValueTask<bool> waitTask = default;
+                bool sendConfirmingPoll = false;
+                bool timedOutWithoutStatus = false;
+                bool disableProbeTimerNow = false;
+                string? terminalError = null;
+
+                lock (_streamLock)
+                {
+                    ct.ThrowIfCancellationRequested();
+
+                    if (_lastStreamError != null)
+                    {
+                        terminalError = _lastStreamError;
+                    }
+                    else if (_transport is not { IsConnected: true })
+                    {
+                        terminalError = "Serial connection lost while waiting for machine to finish.";
+                    }
+                    else if (_statusVersion > lastSeenVersion)
+                    {
+                        lastSeenVersion = _statusVersion;
+                        receivedFreshStatus = true;
+                        if (!probeTimerDisabled)
+                        {
+                            probeTimerDisabled = true;
+                            disableProbeTimerNow = true;
+                        }
+
+                        switch (CurrentStatus.State)
+                        {
+                            case GrblState.Idle:
+                            case GrblState.Check:
+                                if (sawBusyState || ++consecutiveIdleCount >= 2)
+                                {
+                                    return;
+                                }
+
+                                // Request one confirming '?' to rule out a stale in-flight Idle from before streaming finished.
+                                sendConfirmingPoll = true;
+                                break;
+
+                            case GrblState.Alarm:
+                                terminalError = "GRBL entered Alarm state before job motion completed.";
+                                break;
+
+                            case GrblState.Disconnected:
+                                terminalError = "Serial connection lost while waiting for machine to finish.";
+                                break;
+
+                            default:
+                                sawBusyState = true;
+                                consecutiveIdleCount = 0;
+                                break;
+                        }
+                    }
+                    else if (!receivedFreshStatus && _idleProbeTimedOut)
+                    {
+                        timedOutWithoutStatus = true;
+                    }
+
+                    if (terminalError == null && !timedOutWithoutStatus)
+                    {
+                        waitTask = _statusWaiter.WaitAsync();
+                    }
+                }
+
+                if (disableProbeTimerNow)
+                {
+                    probeTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+                }
+
+                if (terminalError != null)
+                {
+                    throw new InvalidOperationException(terminalError);
+                }
+
+                if (timedOutWithoutStatus)
+                {
+                    Log(LogDirection.System, "No GRBL status response received while waiting for machine idle; continuing.");
+                    return;
+                }
+
+                if (sendConfirmingPoll)
+                {
+                    SendStatusPollNow();
+                }
+
+                await waitTask.ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _isWaitingForIdle = false;
+            lock (_streamLock)
+            {
+                _idleProbeTimedOut = false;
+            }
+            _jobCts?.Dispose();
+            _jobCts = null;
+        }
+    }
+
+    private void OnIdleProbeTimeout()
+    {
+        if (_disposed || !_isWaitingForIdle) return;
+        lock (_streamLock)
+        {
+            _idleProbeTimedOut = true;
+            _statusWaiter.Signal();
+        }
+    }
+
     private void OnTransportLineReceived(string line)
     {
         string trimmed = line.Trim();
@@ -554,7 +748,7 @@ public sealed class GrblController : IDisposable
 
         if (_statusParser.TryParse(trimmed, out var status))
         {
-            UpdateStatus(status);
+            UpdateStatus(status, fromTransport: true);
             return;
         }
 
@@ -563,7 +757,7 @@ public sealed class GrblController : IDisposable
             int end = trimmed.IndexOf('>');
             if (end > 0 && _statusParser.TryParse(trimmed[..(end + 1)], out var splitStatus))
             {
-                UpdateStatus(splitStatus);
+                UpdateStatus(splitStatus, fromTransport: true);
                 string rest = trimmed[(end + 1)..].Trim();
                 if (string.IsNullOrEmpty(rest)) return;
                 trimmed = rest;
@@ -579,7 +773,7 @@ public sealed class GrblController : IDisposable
                 string rest = trimmed[angle..].Trim();
                 if (_statusParser.TryParse(rest, out var trailingStatus))
                 {
-                    UpdateStatus(trailingStatus);
+                    UpdateStatus(trailingStatus, fromTransport: true);
                 }
                 return;
             }
@@ -593,7 +787,7 @@ public sealed class GrblController : IDisposable
             return;
         }
 
-        if (_isStreaming && trimmed.StartsWith("Grbl ", StringComparison.OrdinalIgnoreCase))
+        if ((_isStreaming || _isWaitingForIdle) && trimmed.StartsWith("Grbl ", StringComparison.OrdinalIgnoreCase))
         {
             _lastStreamError = $"Controller reset unexpectedly during job ({trimmed}).";
             SignalStreamWakeup();
@@ -613,16 +807,21 @@ public sealed class GrblController : IDisposable
         }
     }
 
-    private void UpdateStatus(GrblStatus status)
+    private void UpdateStatus(GrblStatus status, bool fromTransport = false)
     {
-        CurrentStatus = status;
-        if (_isStreaming && status.State is GrblState.Hold or GrblState.Door)
+        lock (_streamLock)
         {
-            lock (_streamLock)
+            CurrentStatus = status;
+            if (fromTransport)
+            {
+                _statusVersion++;
+            }
+            if (_isStreaming && status.State is GrblState.Hold or GrblState.Door)
             {
                 _lastAckProgressTimestamp = _timeProvider.GetTimestamp();
                 _ackTimedOut = false;
             }
+            _statusWaiter.Signal();
         }
         StatusUpdated?.Invoke(status);
     }
@@ -639,6 +838,7 @@ public sealed class GrblController : IDisposable
             _lastAckProgressTimestamp = _timeProvider.GetTimestamp();
             _ackTimedOut = false;
             _ackWaiter.Signal();
+            _statusWaiter.Signal();
         }
     }
 
@@ -647,6 +847,7 @@ public sealed class GrblController : IDisposable
         lock (_streamLock)
         {
             _ackWaiter.Signal();
+            _statusWaiter.Signal();
         }
     }
 
