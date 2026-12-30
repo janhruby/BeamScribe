@@ -289,7 +289,7 @@ public class OffsetFeatureTests
     [Fact]
     public void MainWindow_LeftToolstripAndEditMenu_ExposeOffsetCommand()
     {
-        var doc = XDocument.Load(FindRepoFile("src", "BeamScribe.App", "MainWindow.xaml"));
+        var doc = XamlTestHelper.LoadShellAndMainWindowXaml();
         var root = doc.Root!;
 
         var offsetButton = root.Descendants(WpfNs + "Button")

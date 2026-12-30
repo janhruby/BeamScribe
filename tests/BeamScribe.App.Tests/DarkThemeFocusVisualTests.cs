@@ -162,7 +162,7 @@ public class DarkThemeFocusVisualTests
 
     private static XDocument LoadDarkTheme() => XamlTestHelper.LoadMergedDarkTheme();
 
-    private static XDocument LoadMainWindow() => XDocument.Load(FindRepoFile("src", "BeamScribe.App", "MainWindow.xaml"));
+    private static XDocument LoadMainWindow() => XamlTestHelper.LoadShellAndMainWindowXaml();
 
     private static XElement FindStyleByKey(XElement root, string key) =>
         root.Elements(WpfNs + "Style")

@@ -217,7 +217,7 @@ public class XamlTabOrderTests
     [Fact]
     public void MainWindow_CutsLayersAndConsolePanels_DeclareControlsInVisualOrder()
     {
-        var doc = LoadXaml("src", "BeamScribe.App", "MainWindow.xaml");
+        var doc = XamlTestHelper.LoadShellAndMainWindowXaml();
         var root = doc.Root!;
 
         var layersList = root.Descendants(WpfNs + "ListBox")
@@ -280,7 +280,7 @@ public class XamlTabOrderTests
     [Fact]
     public void TitleBarButtonStyles_ExcludeCaptionButtonsFromTabOrderWithoutClearingFocusVisual()
     {
-        var themeDoc = LoadXaml("src", "BeamScribe.App", "Theme", "DarkTheme.xaml");
+        var themeDoc = XamlTestHelper.LoadMergedDarkTheme();
         var themeRoot = themeDoc.Root!;
 
         var titleBarStyle = themeRoot.Elements(WpfNs + "Style")
@@ -302,7 +302,7 @@ public class XamlTabOrderTests
             closeButtonStyle.Elements(WpfNs + "Setter"),
             s => s.Attribute("Property")?.Value == "IsTabStop");
 
-        var mainWindowDoc = LoadXaml("src", "BeamScribe.App", "MainWindow.xaml");
+        var mainWindowDoc = XamlTestHelper.LoadShellAndMainWindowXaml();
         var captionButtons = mainWindowDoc.Descendants(WpfNs + "Button")
             .Where(b => b.Attribute("ToolTip")?.Value is "Minimize" or "Maximize" or "Close")
             .ToList();

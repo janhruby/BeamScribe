@@ -1,0 +1,219 @@
+<UserControl x:Class="BeamScribe.App.Views.Shell.MachinePanelControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:BeamScribe.App.Controls">
+    <TabControl Style="{StaticResource PanelTabControlStyle}">
+        <TabItem Header="Laser / Job" Style="{StaticResource PanelTabItemStyle}">
+            <StackPanel Margin="10,8">
+                <Grid Margin="0,0,0,7">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Label Grid.Column="0" Content="Port:" Target="{Binding ElementName=SerialPortComboBox}"
+                           Style="{StaticResource FormFieldLabelStyle}" Margin="0,0,6,0"/>
+                    <ComboBox x:Name="SerialPortComboBox" Grid.Column="1" ItemsSource="{Binding Machine.AvailablePorts}" SelectedItem="{Binding Machine.SelectedPort}"
+                              Style="{StaticResource CompactComboBoxStyle}" Margin="0,0,5,0"
+                              ToolTip="Serial COM port connected to the GRBL laser controller."/>
+                    <Button Grid.Column="2" Content="↻" Command="{Binding Machine.RefreshPortsCommand}"
+                            Style="{StaticResource IconButtonStyle}" Width="28" Margin="0,0,5,0" ToolTip="Refresh COM Ports"/>
+                    <Button Grid.Column="3"
+                            Command="{Binding Machine.ToggleConnectCommand}"
+                            Width="86"
+                            controls:ButtonAssist.IsSuccessActive="{Binding Machine.IsConnected}">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource SuccessStateButtonStyle}">
+                                <Setter Property="Content" Value="Connect"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Machine.IsConnected}" Value="True">
+                                        <Setter Property="Content" Value="Disconnect"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                </Grid>
+
+                <Grid Margin="0,0,0,7">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="82"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Origin Mode:" Foreground="{StaticResource TextMutedBrush}" FontSize="12"/>
+                    <ComboBox Grid.Column="1" ItemsSource="{Binding OriginModes}" SelectedItem="{Binding OriginMode}"
+                              Style="{StaticResource CompactComboBoxStyle}"/>
+                </Grid>
+
+                <Grid Margin="0,0,0,9">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="82"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Job Anchor:" Foreground="{StaticResource TextMutedBrush}" FontSize="12"/>
+                    <ComboBox Grid.Column="1" ItemsSource="{Binding TransformBar.AnchorPoints}" SelectedItem="{Binding JobAnchor}"
+                              Style="{StaticResource CompactComboBoxStyle}"/>
+                </Grid>
+
+                <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="6"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Button Grid.Column="0" Content="Frame Bounds" Command="{Binding Machine.RunFrameCommand}" Style="{StaticResource StretchButtonStyle}"/>
+                    <Button Grid.Column="2" Content="Preview Toolpath" Command="{Binding PreviewToolpathCommand}" Style="{StaticResource StretchButtonStyle}"/>
+                </Grid>
+
+                <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="6"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="6"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Button Grid.Column="0" Content="START" Command="{Binding Machine.StartJobCommand}" Style="{StaticResource AccentButtonStyle}" Height="32"/>
+                    <Button Grid.Column="2" Command="{Binding Machine.PauseResumeJobCommand}" Height="32">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource StretchButtonStyle}">
+                                <Setter Property="Content" Value="Pause"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Machine.IsJobPaused}" Value="True">
+                                        <Setter Property="Content" Value="Resume"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                    <Button Grid.Column="4" Content="STOP" Command="{Binding Machine.EmergencyStopCommand}" Style="{StaticResource DangerButtonStyle}" Height="32"/>
+                </Grid>
+
+                <ProgressBar Minimum="0" Maximum="100" Value="{Binding Machine.JobProgressPercent}" Height="10" Margin="0,0,0,4"/>
+                <TextBlock Text="{Binding Machine.JobProgressText}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Center"/>
+            </StackPanel>
+        </TabItem>
+
+        <TabItem Header="Move / Jog" Style="{StaticResource PanelTabItemStyle}">
+            <Grid Margin="10,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="12"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- 3x3 Jog Pad -->
+                <UniformGrid Grid.Column="0" Columns="3" Rows="3" Width="126" Height="126" VerticalAlignment="Top">
+                    <UniformGrid.Resources>
+                        <Style TargetType="Button" BasedOn="{StaticResource CompactButtonStyle}">
+                            <Setter Property="Padding" Value="0"/>
+                            <Setter Property="Margin" Value="2"/>
+                            <Setter Property="FontSize" Value="14"/>
+                            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+                            <Setter Property="VerticalAlignment" Value="Stretch"/>
+                        </Style>
+                    </UniformGrid.Resources>
+                    <Button Content="↖" Command="{Binding Machine.JogCommand}" CommandParameter="NW"/>
+                    <Button Content="↑" Command="{Binding Machine.JogCommand}" CommandParameter="N"/>
+                    <Button Content="↗" Command="{Binding Machine.JogCommand}" CommandParameter="NE"/>
+                    <Button Content="←" Command="{Binding Machine.JogCommand}" CommandParameter="W"/>
+                    <Button Content="⌂" Command="{Binding Machine.HomeCommand}" ToolTip="Home ($H)"/>
+                    <Button Content="→" Command="{Binding Machine.JogCommand}" CommandParameter="E"/>
+                    <Button Content="↙" Command="{Binding Machine.JogCommand}" CommandParameter="SW"/>
+                    <Button Content="↓" Command="{Binding Machine.JogCommand}" CommandParameter="S"/>
+                    <Button Content="↘" Command="{Binding Machine.JogCommand}" CommandParameter="SE"/>
+                </UniformGrid>
+
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="Step (mm):" FontSize="11" Foreground="{StaticResource TextMutedBrush}"/>
+                    <ComboBox ItemsSource="{Binding Machine.JogStepPresets}" SelectedItem="{Binding Machine.JogStepMm}" IsEditable="True"
+                              Style="{StaticResource CompactComboBoxStyle}" Margin="0,2,0,6"/>
+
+                    <TextBlock Text="Jog Speed (mm/min):" FontSize="11" Foreground="{StaticResource TextMutedBrush}"/>
+                    <TextBox Text="{Binding Machine.JogSpeedMmPerMin, UpdateSourceTrigger=PropertyChanged}"
+                             Style="{StaticResource CompactTextBoxStyle}" Margin="0,2,0,8"/>
+
+                    <Grid Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="6"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0" Content="Set Origin" Command="{Binding Machine.SetOriginCommand}" Style="{StaticResource StretchButtonStyle}"/>
+                        <Button Grid.Column="2" Content="Go Origin" Command="{Binding Machine.GoToOriginCommand}" Style="{StaticResource StretchButtonStyle}"/>
+                    </Grid>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="6"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0" Content="Unlock ($X)" Command="{Binding Machine.UnlockCommand}" Style="{StaticResource StretchButtonStyle}"/>
+                        <ToggleButton Grid.Column="2" Content="Fire Laser" IsChecked="{Binding Machine.IsLaserFiring}" Command="{Binding Machine.ToggleFireLaserCommand}"
+                                      Style="{StaticResource CompactToggleButtonStyle}" HorizontalAlignment="Stretch" ToolTip="Low-power laser focus test"/>
+                    </Grid>
+
+                    <Grid Margin="0,6,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="4"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="4"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0"
+                                Content="M7 Mist"
+                                Command="{Binding Machine.EnableMistCoolantCommand}"
+                                Style="{StaticResource SuccessStateButtonStyle}"
+                                HorizontalAlignment="Stretch"
+                                controls:ButtonAssist.IsSuccessActive="{Binding Machine.IsMistCoolantActive}"
+                                ToolTip="Turn ON mist coolant / air assist (M7)"/>
+                        <Button Grid.Column="2"
+                                Content="M8 Air"
+                                Command="{Binding Machine.EnableFloodCoolantCommand}"
+                                Style="{StaticResource SuccessStateButtonStyle}"
+                                HorizontalAlignment="Stretch"
+                                controls:ButtonAssist.IsSuccessActive="{Binding Machine.IsFloodCoolantActive}"
+                                ToolTip="Turn ON flood coolant / air assist (M8)"/>
+                        <Button Grid.Column="4" Content="M9 Off" Command="{Binding Machine.DisableCoolantCommand}"
+                                Style="{StaticResource StretchButtonStyle}" ToolTip="Turn OFF both mist (M7) and flood (M8) coolant outputs (M9)"/>
+                    </Grid>
+
+                    <Border Background="{StaticResource DangerBrush}" CornerRadius="3" Padding="6,3" Margin="0,8,0,0"
+                            Visibility="{Binding Machine.IsLaserFiring, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="LASER FIRING (LOW POWER FOCUS)" Foreground="White" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center"/>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </TabItem>
+
+        <TabItem Header="Console" Style="{StaticResource PanelTabItemStyle}">
+            <Grid Margin="8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <ListBox Grid.Row="0" x:Name="ConsoleList" ItemsSource="{Binding Machine.ConsoleLines}" FontFamily="Consolas" FontSize="11"/>
+                <Grid Grid.Row="1" Margin="0,6,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Label Grid.Column="0" Content="Command:" Target="{Binding ElementName=ConsoleInputBox}"
+                           Style="{StaticResource FormFieldLabelStyle}" Margin="0,0,6,0"/>
+                    <TextBox Grid.Column="1" x:Name="ConsoleInputBox" Text="{Binding Machine.ConsoleInput, UpdateSourceTrigger=PropertyChanged}"
+                             Style="{StaticResource CompactTextBoxStyle}" FontFamily="Consolas"
+                             controls:InputAssist.PlaceholderText="e.g. $$, $H, G0 X10"
+                             controls:InputAssist.HelperText="Enter a GRBL or G-code command, such as $$, $H, or G0 X10."
+                             ToolTip="Enter a GRBL or G-code command (e.g. $$, $H, G0 X10) and press Enter or Send."
+                             KeyDown="OnConsoleInputKeyDown"/>
+                    <Button Grid.Column="2" Content="Send" Command="{Binding Machine.SendConsoleCommandCommand}"
+                            Style="{StaticResource CompactButtonStyle}" Width="64" Margin="6,0,0,0"/>
+                </Grid>
+            </Grid>
+        </TabItem>
+    </TabControl>
+</UserControl>

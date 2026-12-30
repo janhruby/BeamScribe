@@ -645,7 +645,7 @@ public class SafetyConfirmationAndDirtyStateTests
     [Fact]
     public void MainWindow_LayerControls_DoNotWireCodeBehindLayerMutationHandlers()
     {
-        var doc = XDocument.Load(FindRepoFile("src", "BeamScribe.App", "MainWindow.xaml"));
+        var doc = XamlTestHelper.LoadShellAndMainWindowXaml();
         var removedHandlers = new HashSet<string>(StringComparer.Ordinal)
         {
             "OnLayerControlGotFocus",

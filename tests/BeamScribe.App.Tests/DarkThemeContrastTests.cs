@@ -221,7 +221,7 @@ public class DarkThemeContrastTests
         Assert.True(ComputeContrastRatio(colors["ControlBorderColor"], colors["BgPanelColor"]) >= 3.0);
         Assert.True(ComputeContrastRatio(colors["ControlBorderHoverColor"], colors["BgPanelColor"]) >= 3.0);
 
-        var mainWindow = XDocument.Load(FindRepoFile("src", "BeamScribe.App", "MainWindow.xaml"));
+        var mainWindow = XamlTestHelper.LoadShellAndMainWindowXaml();
         var gridSplitter = mainWindow.Descendants(WpfNs + "GridSplitter").Single();
         Assert.Equal("{StaticResource PanelGridSplitterStyle}", gridSplitter.Attribute("Style")?.Value);
     }
@@ -256,7 +256,7 @@ public class DarkThemeContrastTests
         Assert.True(ComputeContrastRatio(borderHex, colors["BgControlColor"]) >= 3.0);
         Assert.True(ComputeContrastRatio(borderHex, "#111827") >= 3.0);
 
-        var mainWindow = XDocument.Load(FindRepoFile("src", "BeamScribe.App", "MainWindow.xaml"));
+        var mainWindow = XamlTestHelper.LoadShellAndMainWindowXaml();
         var listSwatch = mainWindow.Descendants(WpfNs + "Border")
             .Single(b => b.Attribute("Background")?.Value == "{Binding ColorHex}");
         Assert.Equal("{StaticResource ControlBorderBrush}", listSwatch.Attribute("BorderBrush")?.Value);

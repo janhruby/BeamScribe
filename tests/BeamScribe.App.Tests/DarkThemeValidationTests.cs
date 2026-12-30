@@ -81,7 +81,7 @@ public class DarkThemeValidationTests
     }
 
     [Theory]
-    [InlineData("src/BeamScribe.App/MainWindow.xaml", "TransformValidationSummaryText")]
+    [InlineData("src/BeamScribe.App/Views/Shell/StatusBarControl.xaml", "TransformValidationSummaryText")]
     [InlineData("src/BeamScribe.App/Controls/ValidationSummaryBanner.xaml", "ErrorSummaryText")]
     public void Views_ExposeAssertiveLiveRegionForValidationSummaries(string relativePath, string expectedElementName)
     {

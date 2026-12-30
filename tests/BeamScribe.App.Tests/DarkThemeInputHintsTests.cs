@@ -80,12 +80,12 @@ public class DarkThemeInputHintsTests
     }
 
     [Theory]
-    [InlineData("src/BeamScribe.App/MainWindow.xaml", "NumCornerBox", "Radius:")]
-    [InlineData("src/BeamScribe.App/MainWindow.xaml", "GridSpacingBox", "Grid:")]
-    [InlineData("src/BeamScribe.App/MainWindow.xaml", "LayerColorComboBox", "Color:")]
-    [InlineData("src/BeamScribe.App/MainWindow.xaml", "LayerNameTextBox", "Name:")]
-    [InlineData("src/BeamScribe.App/MainWindow.xaml", "SerialPortComboBox", "Port:")]
-    [InlineData("src/BeamScribe.App/MainWindow.xaml", "ConsoleInputBox", "Command:")]
+    [InlineData("src/BeamScribe.App/Views/Shell/TransformToolbarControl.xaml", "NumCornerBox", "Radius:")]
+    [InlineData("src/BeamScribe.App/Views/Shell/TransformToolbarControl.xaml", "GridSpacingBox", "Grid:")]
+    [InlineData("src/BeamScribe.App/Views/Shell/LayersPanelControl.xaml", "LayerColorComboBox", "Color:")]
+    [InlineData("src/BeamScribe.App/Views/Shell/LayersPanelControl.xaml", "LayerNameTextBox", "Name:")]
+    [InlineData("src/BeamScribe.App/Views/Shell/MachinePanelControl.xaml", "SerialPortComboBox", "Port:")]
+    [InlineData("src/BeamScribe.App/Views/Shell/MachinePanelControl.xaml", "ConsoleInputBox", "Command:")]
     [InlineData("src/BeamScribe.App/Views/PresetsDialog.xaml", "PresetSearchBox", "Search presets:")]
     [InlineData("src/BeamScribe.App/Views/GCodePreviewWindow.xaml", "ScrubMoveSlider", "Move:")]
     public void PreviouslyUnlabeledInputs_HaveVisibleTargetedLabels(
@@ -107,8 +107,8 @@ public class DarkThemeInputHintsTests
     }
 
     [Theory]
-    [InlineData("src/BeamScribe.App/MainWindow.xaml", "LayerNameTextBox")]
-    [InlineData("src/BeamScribe.App/MainWindow.xaml", "ConsoleInputBox")]
+    [InlineData("src/BeamScribe.App/Views/Shell/LayersPanelControl.xaml", "LayerNameTextBox")]
+    [InlineData("src/BeamScribe.App/Views/Shell/MachinePanelControl.xaml", "ConsoleInputBox")]
     [InlineData("src/BeamScribe.App/Views/PresetsDialog.xaml", "PresetSearchBox")]
     public void FreeTextInputs_ProvideSupplementaryPlaceholders(string relativePath, string elementName)
     {
@@ -135,7 +135,7 @@ public class DarkThemeInputHintsTests
         string elementName,
         string expectedUnit)
     {
-        var doc = LoadXaml("src", "BeamScribe.App", "MainWindow.xaml");
+        var doc = XamlTestHelper.LoadShellAndMainWindowXaml();
         var input = doc.Descendants(WpfNs + "TextBox")
             .Single(tb => tb.Attribute(XamlNs + "Name")?.Value == elementName);
 
@@ -144,9 +144,9 @@ public class DarkThemeInputHintsTests
     }
 
     [Theory]
-    [InlineData("src/BeamScribe.App/MainWindow.xaml", "LayerPowerBox", "0-100%")]
-    [InlineData("src/BeamScribe.App/MainWindow.xaml", "LayerKerfOffsetBox", "+ outward, - inward")]
-    [InlineData("src/BeamScribe.App/MainWindow.xaml", "LayerDashGapBox", "0 = solid")]
+    [InlineData("src/BeamScribe.App/Views/Shell/LayersPanelControl.xaml", "LayerPowerBox", "0-100%")]
+    [InlineData("src/BeamScribe.App/Views/Shell/LayersPanelControl.xaml", "LayerKerfOffsetBox", "+ outward, - inward")]
+    [InlineData("src/BeamScribe.App/Views/Shell/LayersPanelControl.xaml", "LayerDashGapBox", "0 = solid")]
     [InlineData("src/BeamScribe.App/Views/PresetsDialog.xaml", "KerfOffsetInput", "+ outward, - inward")]
     [InlineData("src/BeamScribe.App/Views/MachineSettingsDialog.xaml", "RxBufferSizeInput", "Range: 32-127 bytes (64 safest)")]
     [InlineData("src/BeamScribe.App/Views/MachineSettingsDialog.xaml", "StatusPollIntervalInput", "Range: 100-5000 ms (0 disables)")]
