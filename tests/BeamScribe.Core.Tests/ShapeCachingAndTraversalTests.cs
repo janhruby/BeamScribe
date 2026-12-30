@@ -672,7 +672,7 @@ public class ShapeCachingAndTraversalTests
 
         var profile = new MachineProfile { CurveToleranceMm = 0.05 };
         var generator = new ToolpathGenerator();
-        var baseline = generator.Generate(doc, profile);
+        var baseline = generator.Generate(doc, profile, TestContext.Current.CancellationToken);
 
         // Clone multiple snapshots before starting concurrent reads + live mutations
         var snapshots = Enumerable.Range(0, 8).Select(_ => doc.Clone()).ToArray();

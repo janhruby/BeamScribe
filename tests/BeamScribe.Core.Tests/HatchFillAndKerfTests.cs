@@ -102,7 +102,7 @@ public class HatchFillAndKerfTests
         var machine = new MachineProfile { MaxSValue = 1000 };
         var head = Point2D.Zero;
 
-        var moves = HatchFillGenerator.GenerateHatchMoves(new[] { outer, innerHole }, layer, machine, ref head);
+        var moves = HatchFillGenerator.GenerateHatchMoves(new[] { outer, innerHole }, layer, machine, ref head, cancellationToken: TestContext.Current.CancellationToken);
 
         var burnMoves = moves.Where(m => !m.IsTravel && !m.IsOverscan).ToList();
         var overscanMoves = moves.Where(m => m.IsOverscan).ToList();
@@ -259,7 +259,7 @@ public class HatchFillAndKerfTests
         var machine = new MachineProfile { MaxSValue = 1000 };
         var head = Point2D.Zero;
 
-        var moves = HatchFillGenerator.GenerateHatchMoves(new[] { tinySquare }, layer, machine, ref head);
+        var moves = HatchFillGenerator.GenerateHatchMoves(new[] { tinySquare }, layer, machine, ref head, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Empty(moves);
     }
 
@@ -303,7 +303,7 @@ public class HatchFillAndKerfTests
         // hitting the exact diamond side vertices at y = 5.5 and the exact horizontal edges at y = 3.5 and y = 7.5.
         var machine = new MachineProfile { MaxSValue = 1000, TravelSpeedEstimateMmPerMin = 6000 };
         var head = Point2D.Zero;
-        var moves = HatchFillGenerator.GenerateHatchMoves(new[] { diamond, stepped }, layer, machine, ref head);
+        var moves = HatchFillGenerator.GenerateHatchMoves(new[] { diamond, stepped }, layer, machine, ref head, cancellationToken: TestContext.Current.CancellationToken);
         var burnMoves = moves.Where(m => !m.IsTravel && !m.IsOverscan).ToList();
 
         // Every scanline from 0.5 to 10.5 hits both diamond and stepped -> 11 rows * 2 spans = 22 burn moves.

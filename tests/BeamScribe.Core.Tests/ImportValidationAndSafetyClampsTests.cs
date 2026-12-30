@@ -188,8 +188,8 @@ public class ImportValidationAndSafetyClampsTests
 
             var transport = new RecordingGrblTransport();
             using var controller = new GrblController(transportFactory: _ => transport);
-            await controller.ConnectAsync("TEST", 115200);
-            await controller.SetFireLaserAsync(true, profile.FramePowerPercent, profile);
+            await controller.ConnectAsync("TEST", 115200, TestContext.Current.CancellationToken);
+            await controller.SetFireLaserAsync(true, profile.FramePowerPercent, profile, TestContext.Current.CancellationToken);
 
             Assert.DoesNotContain(transport.SentLines, l => l.Contains("M3 S200000", StringComparison.Ordinal));
             Assert.Contains("M3 S2000", transport.SentLines);
@@ -222,8 +222,8 @@ public class ImportValidationAndSafetyClampsTests
 
         var transport = new RecordingGrblTransport();
         using var controller = new GrblController(transportFactory: _ => transport);
-        await controller.ConnectAsync("TEST", 115200);
-        await controller.SetFireLaserAsync(true, 95, extremeProfile);
+        await controller.ConnectAsync("TEST", 115200, TestContext.Current.CancellationToken);
+        await controller.SetFireLaserAsync(true, 95, extremeProfile, TestContext.Current.CancellationToken);
         Assert.DoesNotContain(transport.SentLines, l => l.Contains("M3 S200000", StringComparison.Ordinal));
         Assert.Contains("M3 S2000", transport.SentLines);
 
@@ -239,7 +239,7 @@ public class ImportValidationAndSafetyClampsTests
         Assert.DoesNotContain(nanFrameLines, l => l.Contains("NaN", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(nanFrameLines, l => l.Contains("Infinity", StringComparison.OrdinalIgnoreCase));
 
-        await controller.SetFireLaserAsync(true, double.NaN, nanProfile);
+        await controller.SetFireLaserAsync(true, double.NaN, nanProfile, TestContext.Current.CancellationToken);
         Assert.DoesNotContain(transport.SentLines, l => l.Contains("S-", StringComparison.Ordinal));
     }
 
@@ -270,11 +270,11 @@ public class ImportValidationAndSafetyClampsTests
             UseCompactGCode = false
         };
 
-        var job = new ToolpathGenerator().Generate(doc, negProfile);
+        var job = new ToolpathGenerator().Generate(doc, negProfile, TestContext.Current.CancellationToken);
         Assert.NotEmpty(job.Moves);
         Assert.All(job.Moves, m => Assert.True(m.PowerS >= 0, $"Expected non-negative PowerS, got {m.PowerS}"));
 
-        var gcode = GCodeEmitter.Emit(job, negProfile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+        var gcode = GCodeEmitter.Emit(job, negProfile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
         Assert.DoesNotContain(gcode, l => l.Contains("S-", StringComparison.Ordinal));
     }
 

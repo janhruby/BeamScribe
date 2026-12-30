@@ -63,10 +63,7 @@ public class GrblConcurrencyAndEmergencyStopTests
             simSpeedMultiplier: 1.0,
             transportFactory: _ => slowTransport,
             timeProvider: timeProvider);
-        await grbl.ConnectAsync(
-            "COM1",
-            115200,
-            new GrblConnectionOptions(StatusPollIntervalMs: 100));
+        await grbl.ConnectAsync("COM1", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 100), TestContext.Current.CancellationToken);
 
         ManualPollTimer pollTimer = Assert.IsType<ManualPollTimer>(timeProvider.LastTimer);
         Assert.Equal(TimeSpan.FromMilliseconds(100), pollTimer.DueTime);
@@ -80,7 +77,7 @@ public class GrblConcurrencyAndEmergencyStopTests
 
         try
         {
-            await firstPollEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await firstPollEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
             // Fire overlapping ticks synchronously while the first poll is blocked.
             pollTimer.Fire();
@@ -95,11 +92,11 @@ public class GrblConcurrencyAndEmergencyStopTests
             releaseFirstPoll.Set();
         }
 
-        await firstTickTask.WaitAsync(TimeSpan.FromSeconds(5));
+        await firstTickTask.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
         // Confirm guard resets in finally so subsequent polls resume.
         pollTimer.Fire();
-        await secondPollEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await secondPollEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Assert.Equal(2, Volatile.Read(ref totalPolls));
         Assert.Equal(1, Volatile.Read(ref maxConcurrentPolls));
 
@@ -131,7 +128,7 @@ public class GrblConcurrencyAndEmergencyStopTests
 
         using var grbl = new GrblController(transportFactory: _ => blockedTransport);
         grbl.AlarmOrErrorReceived += msg => alerts.Enqueue(msg);
-        await grbl.ConnectAsync("COM1", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 0));
+        await grbl.ConnectAsync("COM1", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 0), TestContext.Current.CancellationToken);
 
         // Invoke from a dedicated non-ThreadPool thread so callerThreadId cannot collide with a reused worker.
         int callerThreadId = -1;
@@ -151,7 +148,7 @@ public class GrblConcurrencyAndEmergencyStopTests
         {
             Assert.False(callerWasThreadPoolThread);
             Assert.False(estopTask.IsCompleted);
-            await estopStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await estopStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
             Assert.True(Volatile.Read(ref estopRanOnThreadPool), "Expected emergency stop to run on a ThreadPool worker.");
             Assert.NotEqual(Volatile.Read(ref callerThreadId), Volatile.Read(ref estopThreadId));
         }
@@ -160,7 +157,7 @@ public class GrblConcurrencyAndEmergencyStopTests
             releaseEstop.TrySetResult();
         }
 
-        await estopTask.WaitAsync(TimeSpan.FromSeconds(10));
+        await estopTask.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
         Assert.Contains(alerts, a => a.Contains("Emergency stop failed", StringComparison.OrdinalIgnoreCase));
         await grbl.DisconnectAsync();
@@ -176,20 +173,20 @@ public class GrblConcurrencyAndEmergencyStopTests
         var transport = new PriorityBypassMockTransport(estopEntered, releaseEstop);
         using var grbl = new GrblController(transportFactory: _ => transport);
         grbl.AlarmOrErrorReceived += msg => alerts.Enqueue(msg);
-        await grbl.ConnectAsync("COM1", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 0));
+        await grbl.ConnectAsync("COM1", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 0), TestContext.Current.CancellationToken);
 
         Task estopTask = grbl.EmergencyStopAsync();
         try
         {
             Assert.False(estopTask.IsCompleted);
-            await estopEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await estopEntered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         }
         finally
         {
             releaseEstop.TrySetResult();
         }
 
-        await estopTask.WaitAsync(TimeSpan.FromSeconds(10));
+        await estopTask.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
         Assert.Contains(alerts, a => a.Contains("0x18", StringComparison.OrdinalIgnoreCase));
         await grbl.DisconnectAsync();
@@ -218,7 +215,7 @@ public class GrblConcurrencyAndEmergencyStopTests
             reportedError = msg;
         };
 
-        await transport.SendEmergencyStopAsync();
+        await transport.SendEmergencyStopAsync(TestContext.Current.CancellationToken);
 
         Assert.NotNull(reportedError);
         Assert.Contains("0x18", reportedError, StringComparison.OrdinalIgnoreCase);
@@ -233,7 +230,7 @@ public class GrblConcurrencyAndEmergencyStopTests
             streamProvider: () => stream,
             discardOutBuffer: stream.AbortActiveWrite);
 
-        Task sendTask = transport.SendLineAsync("G0 X10 Y20");
+        Task sendTask = transport.SendLineAsync("G0 X10 Y20", TestContext.Current.CancellationToken);
         Assert.False(sendTask.IsCompleted);
 
         await stream.WaitForWriteStartAsync(TimeSpan.FromSeconds(3));
@@ -258,7 +255,7 @@ public class GrblConcurrencyAndEmergencyStopTests
                 stream.AbortActiveWrite();
             });
 
-        Task sendTask = transport.SendLineAsync("G1 X50 F500");
+        Task sendTask = transport.SendLineAsync("G1 X50 F500", TestContext.Current.CancellationToken);
         await stream.WaitForWriteStartAsync(TimeSpan.FromSeconds(3));
 
         transport.CancelPendingWrites();
@@ -268,7 +265,7 @@ public class GrblConcurrencyAndEmergencyStopTests
 
         // Confirm _writeLock was released and subsequent writes succeed.
         stream.StallNextWrite = false;
-        await transport.SendLineAsync("G0 X0");
+        await transport.SendLineAsync("G0 X0", TestContext.Current.CancellationToken);
         Assert.Equal("G0 X0\n", Encoding.ASCII.GetString(stream.WrittenBytes));
     }
 
@@ -290,13 +287,13 @@ public class GrblConcurrencyAndEmergencyStopTests
             writeTimeoutMs: 5_000);
         transport.ErrorOccurred += errors.Enqueue;
 
-        Task stalledLineTask = transport.SendLineAsync("G1 X100 Y100 F1000");
+        Task stalledLineTask = transport.SendLineAsync("G1 X100 Y100 F1000", TestContext.Current.CancellationToken);
         await stream.WaitForWriteStartAsync(TimeSpan.FromSeconds(5));
 
         var sw = Stopwatch.StartNew();
-        Task estopTask = transport.SendEmergencyStopAsync();
+        Task estopTask = transport.SendEmergencyStopAsync(TestContext.Current.CancellationToken);
         Assert.True(Volatile.Read(ref discardCalls) >= 1, "Expected DiscardOutBuffer to abort in-flight line write immediately.");
-        await estopTask.WaitAsync(TimeSpan.FromSeconds(10));
+        await estopTask.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         sw.Stop();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => stalledLineTask);
@@ -323,12 +320,12 @@ public class GrblConcurrencyAndEmergencyStopTests
             },
             writeTimeoutMs: 120);
 
-        await Assert.ThrowsAsync<TimeoutException>(() => transport.SendLineAsync("G1 X25"));
+        await Assert.ThrowsAsync<TimeoutException>(() => transport.SendLineAsync("G1 X25", TestContext.Current.CancellationToken));
         Assert.True(Volatile.Read(ref discardCalls) >= 1, "Expected DiscardOutBuffer to be called on write timeout.");
 
         // Confirm _writeLock was released and subsequent writes succeed.
         stream.StallNextWrite = false;
-        await transport.SendLineAsync("G0 X0");
+        await transport.SendLineAsync("G0 X0", TestContext.Current.CancellationToken);
         Assert.Equal("G0 X0\n", Encoding.ASCII.GetString(stream.WrittenBytes));
     }
 
@@ -384,7 +381,7 @@ public class GrblConcurrencyAndEmergencyStopTests
 
         // Confirm writer state was released and subsequent writes succeed.
         stream.StallNextWrite = false;
-        await transport.SendLineAsync("G0 X0");
+        await transport.SendLineAsync("G0 X0", TestContext.Current.CancellationToken);
         Assert.Equal("G0 X0\n", Encoding.ASCII.GetString(stream.WrittenBytes));
     }
 
@@ -403,7 +400,7 @@ public class GrblConcurrencyAndEmergencyStopTests
             });
         transport.ErrorOccurred += errors.Enqueue;
 
-        Task firstEstopTask = transport.SendEmergencyStopAsync();
+        Task firstEstopTask = transport.SendEmergencyStopAsync(TestContext.Current.CancellationToken);
         await stream.WaitForWriteStartAsync(TimeSpan.FromSeconds(3));
 
         using var queuedCts = new CancellationTokenSource();
@@ -438,7 +435,7 @@ public class GrblConcurrencyAndEmergencyStopTests
             streamProvider: () => stream,
             discardOutBuffer: stream.AbortActiveWrite);
 
-        IOException ex = await Assert.ThrowsAsync<IOException>(() => transport.SendLineAsync("G0 X5"));
+        IOException ex = await Assert.ThrowsAsync<IOException>(() => transport.SendLineAsync("G0 X5", TestContext.Current.CancellationToken));
         Assert.Contains("Simulated USB serial disconnect", ex.Message, StringComparison.Ordinal);
     }
 
@@ -456,7 +453,7 @@ public class GrblConcurrencyAndEmergencyStopTests
                     throw new InvalidOperationException("Port closed concurrently.");
                 });
 
-            Task sendTask = disconnectTransport.SendLineAsync("G1 X30");
+            Task sendTask = disconnectTransport.SendLineAsync("G1 X30", TestContext.Current.CancellationToken);
             await disconnectStream.WaitForWriteStartAsync(TimeSpan.FromSeconds(3));
 
             await disconnectTransport.DisconnectAsync();
@@ -473,7 +470,7 @@ public class GrblConcurrencyAndEmergencyStopTests
                 throw new ObjectDisposedException("SerialPort");
             });
 
-        Task disposedSendTask = disposeTransport.SendLineAsync("G1 X40");
+        Task disposedSendTask = disposeTransport.SendLineAsync("G1 X40", TestContext.Current.CancellationToken);
         await disposeStream.WaitForWriteStartAsync(TimeSpan.FromSeconds(3));
 
         disposeTransport.Dispose();
@@ -488,11 +485,11 @@ public class GrblConcurrencyAndEmergencyStopTests
             streamProvider: () => stream,
             discardOutBuffer: stream.AbortActiveWrite);
 
-        Task line1Task = transport.SendLineAsync("G1 X10");
+        Task line1Task = transport.SendLineAsync("G1 X10", TestContext.Current.CancellationToken);
         await stream.WaitForWriteStartAsync(TimeSpan.FromSeconds(3));
 
         // Enqueue a second line behind the stalled first line
-        Task line2Task = transport.SendLineAsync("G1 X20");
+        Task line2Task = transport.SendLineAsync("G1 X20", TestContext.Current.CancellationToken);
 
         // Enqueue redundant '?' polls and ordered realtime control bytes while WriteAsync is stalled.
         // None of these calls may block the caller thread.
@@ -554,7 +551,7 @@ public class GrblConcurrencyAndEmergencyStopTests
                         break;
                     }
                 }
-            }),
+            }, TestContext.Current.CancellationToken),
             Task.Run(async () =>
             {
                 while (!cts.IsCancellationRequested)
@@ -568,7 +565,7 @@ public class GrblConcurrencyAndEmergencyStopTests
                         break;
                     }
                 }
-            })
+            }, TestContext.Current.CancellationToken)
         ];
 
         await stream.WaitForLineWriteCountAsync(4, TimeSpan.FromSeconds(10));

@@ -27,7 +27,7 @@ public class ToolpathLimitsTests
         var doc = LaserDocument.DeserializeFromJson(json);
         var profile = new MachineProfile();
 
-        var ex = Assert.Throws<ToolpathLimitExceededException>(() => new ToolpathGenerator().Generate(doc, profile));
+        var ex = Assert.Throws<ToolpathLimitExceededException>(() => new ToolpathGenerator().Generate(doc, profile, TestContext.Current.CancellationToken));
         Assert.Equal(nameof(ToolpathLimits.MaxScanlinesPerLayer), ex.LimitName);
     }
 
@@ -39,7 +39,7 @@ public class ToolpathLimitsTests
         var doc = LaserDocument.DeserializeFromJson(json);
         var profile = new MachineProfile();
 
-        var ex = Assert.Throws<ToolpathLimitExceededException>(() => new ToolpathGenerator().Generate(doc, profile));
+        var ex = Assert.Throws<ToolpathLimitExceededException>(() => new ToolpathGenerator().Generate(doc, profile, TestContext.Current.CancellationToken));
         Assert.Equal(nameof(ToolpathLimits.MaxDashesPerPolyline), ex.LimitName);
     }
 
@@ -59,7 +59,7 @@ public class ToolpathLimitsTests
             Y2 = 0
         });
 
-        var ex = Assert.Throws<ToolpathLimitExceededException>(() => new ToolpathGenerator().Generate(doc, new MachineProfile()));
+        var ex = Assert.Throws<ToolpathLimitExceededException>(() => new ToolpathGenerator().Generate(doc, new MachineProfile(), TestContext.Current.CancellationToken));
         Assert.Equal(nameof(ToolpathLimits.MaxPasses), ex.LimitName);
     }
 
@@ -77,7 +77,7 @@ public class ToolpathLimitsTests
         });
 
         var strictLimits = new ToolpathLimits { MaxTotalMovesPerJob = 10 };
-        var ex = Assert.Throws<ToolpathLimitExceededException>(() => new ToolpathGenerator(strictLimits).Generate(doc, new MachineProfile()));
+        var ex = Assert.Throws<ToolpathLimitExceededException>(() => new ToolpathGenerator(strictLimits).Generate(doc, new MachineProfile(), TestContext.Current.CancellationToken));
         Assert.Equal(nameof(ToolpathLimits.MaxTotalMovesPerJob), ex.LimitName);
     }
 
@@ -101,7 +101,7 @@ public class ToolpathLimitsTests
         var head = Point2D.Zero;
 
         var ex = Assert.Throws<ToolpathLimitExceededException>(() =>
-            HatchFillGenerator.GenerateHatchMoves(new[] { rect }, layer, new MachineProfile(), ref head));
+            HatchFillGenerator.GenerateHatchMoves(new[] { rect }, layer, new MachineProfile(), ref head, cancellationToken: TestContext.Current.CancellationToken));
         Assert.Equal(nameof(ToolpathLimits.MaxScanlinesPerLayer), ex.LimitName);
     }
 
@@ -128,7 +128,7 @@ public class ToolpathLimitsTests
         var head = Point2D.Zero;
 
         var ex = Assert.Throws<ToolpathLimitExceededException>(() =>
-            HatchFillGenerator.GenerateHatchMoves(new[] { poly }, layer, new MachineProfile(), ref head));
+            HatchFillGenerator.GenerateHatchMoves(new[] { poly }, layer, new MachineProfile(), ref head, cancellationToken: TestContext.Current.CancellationToken));
         Assert.Equal(nameof(ToolpathLimits.MaxCoordinateMm), ex.LimitName);
     }
 
@@ -249,7 +249,7 @@ public class ToolpathLimitsTests
             Y2 = 0
         });
 
-        var ex = Assert.Throws<ToolpathLimitExceededException>(() => new ToolpathGenerator().Generate(doc, new MachineProfile()));
+        var ex = Assert.Throws<ToolpathLimitExceededException>(() => new ToolpathGenerator().Generate(doc, new MachineProfile(), TestContext.Current.CancellationToken));
         Assert.Equal(nameof(ToolpathLimits.MaxSpeedMmPerMin), ex.LimitName);
     }
 
@@ -264,7 +264,7 @@ public class ToolpathLimitsTests
         const string highSpeedJson = """{"SchemaVersion":1,"Layers":[{"Id":"55555555-5555-5555-5555-555555555555","Name":"FastEngrave","SpeedMmPerMin":100000}],"Shapes":[{"$type":"group","Children":[{"$type":"group","Children":[{"$type":"line","LayerId":"55555555-5555-5555-5555-555555555555","X1":0,"Y1":0,"X2":10,"Y2":0}]}]}]}""";
         var doc = LaserDocument.DeserializeFromJson(highSpeedJson);
         Assert.Equal(100_000, doc.Layers[0].SpeedMmPerMin);
-        var job = new ToolpathGenerator().Generate(doc, new MachineProfile());
+        var job = new ToolpathGenerator().Generate(doc, new MachineProfile(), TestContext.Current.CancellationToken);
         Assert.NotEmpty(job.Moves);
     }
 
@@ -299,7 +299,7 @@ public class ToolpathLimitsTests
             PowerS: 500,
             LayerId: Guid.NewGuid()));
 
-        var lines = GCodeEmitter.Emit(job, new MachineProfile(), OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+        var lines = GCodeEmitter.Emit(job, new MachineProfile(), OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
 
         Assert.Contains(lines, l => l.Contains("F100000", StringComparison.Ordinal));
         Assert.DoesNotContain(lines, l => l.Contains("E+", StringComparison.OrdinalIgnoreCase));
@@ -332,7 +332,7 @@ public class ToolpathLimitsTests
         string json = $$"""{"SchemaVersion":1,"Layers":[{"Id":"{{layerId}}","Name":"ExtremeSlow","Mode":"Line","SpeedMmPerMin":1.0,"Passes":100,"IsVisible":true,"IsOutputEnabled":true}],"Shapes":[{"$type":"path","LayerId":"{{layerId}}","IsVisible":true,"SubPaths":[{"Points":[{{string.Join(",", points)}}],"IsClosed":false}]}]}""";
 
         LaserDocument doc = LaserDocument.DeserializeFromJson(json);
-        ToolpathJob job = new ToolpathGenerator().Generate(doc, new MachineProfile());
+        ToolpathJob job = new ToolpathGenerator().Generate(doc, new MachineProfile(), TestContext.Current.CancellationToken);
 
         Assert.Equal(TimeSpan.MaxValue, job.EstimatedDuration);
         Assert.Contains(job.Warnings, w => w.Contains("clamped", StringComparison.OrdinalIgnoreCase));
@@ -397,7 +397,7 @@ public class ToolpathLimitsTests
         LaserDocument loadedDoc = LaserDocument.DeserializeFromJson(bsprojJson);
 
         var ex = Assert.Throws<ToolpathLimitExceededException>(() =>
-            new ToolpathGenerator(ToolpathLimits.Default).Generate(loadedDoc, new MachineProfile()));
+            new ToolpathGenerator(ToolpathLimits.Default).Generate(loadedDoc, new MachineProfile(), TestContext.Current.CancellationToken));
 
         Assert.Equal(nameof(ToolpathLimits.MaxTotalMovesPerJob), ex.LimitName);
         Assert.NotNull(ex.StackTrace);
@@ -420,13 +420,7 @@ public class ToolpathLimitsTests
         long beforeBytes = GC.GetAllocatedBytesForCurrentThread();
 
         var ex = Assert.Throws<ToolpathLimitExceededException>(() =>
-            HatchFillGenerator.GenerateHatchMoves(
-                closedPolys,
-                loadedDoc.Layers[0],
-                profile,
-                ref headPos,
-                ToolpathLimits.Default,
-                maxMoves: 1_000));
+            HatchFillGenerator.GenerateHatchMoves(closedPolys, loadedDoc.Layers[0], profile, ref headPos, ToolpathLimits.Default, maxMoves: 1_000, cancellationToken: TestContext.Current.CancellationToken));
 
         long allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - beforeBytes;
 
@@ -456,7 +450,7 @@ public class ToolpathLimitsTests
 
         var strictLimits = new ToolpathLimits { MaxTotalMovesPerJob = 2_000 };
         var ex = Assert.Throws<ToolpathLimitExceededException>(() =>
-            new ToolpathGenerator(strictLimits).Generate(doc, new MachineProfile()));
+            new ToolpathGenerator(strictLimits).Generate(doc, new MachineProfile(), TestContext.Current.CancellationToken));
 
         Assert.Equal(nameof(ToolpathLimits.MaxTotalMovesPerJob), ex.LimitName);
         Assert.NotNull(ex.StackTrace);
@@ -498,7 +492,7 @@ public class ToolpathLimitsTests
 
         var strictLimits = new ToolpathLimits { MaxTotalMovesPerJob = 45 };
         var ex = Assert.Throws<ToolpathLimitExceededException>(() =>
-            new ToolpathGenerator(strictLimits).Generate(doc, new MachineProfile()));
+            new ToolpathGenerator(strictLimits).Generate(doc, new MachineProfile(), TestContext.Current.CancellationToken));
 
         Assert.Equal(nameof(ToolpathLimits.MaxTotalMovesPerJob), ex.LimitName);
         Assert.NotNull(ex.StackTrace);
@@ -526,16 +520,10 @@ public class ToolpathLimitsTests
         var profile = new MachineProfile();
 
         var headDefault = Point2D.Zero;
-        var defaultMoves = HatchFillGenerator.GenerateHatchMoves(new[] { rect }, layer, profile, ref headDefault);
+        var defaultMoves = HatchFillGenerator.GenerateHatchMoves(new[] { rect }, layer, profile, ref headDefault, cancellationToken: TestContext.Current.CancellationToken);
 
         var headExact = Point2D.Zero;
-        var exactBudgetMoves = HatchFillGenerator.GenerateHatchMoves(
-            new[] { rect },
-            layer,
-            profile,
-            ref headExact,
-            ToolpathLimits.Default,
-            maxMoves: defaultMoves.Count);
+        var exactBudgetMoves = HatchFillGenerator.GenerateHatchMoves(new[] { rect }, layer, profile, ref headExact, ToolpathLimits.Default, maxMoves: defaultMoves.Count, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(defaultMoves, exactBudgetMoves);
         Assert.Equal(headDefault, headExact);

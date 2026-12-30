@@ -68,11 +68,7 @@ public class JobWebhookClientTests
             UsesNativeAirAssist: true,
             Reason: null);
 
-        var result = await client.SendAsync(
-            "http://homeassistant.local:8123/api/webhook/beam_{event}",
-            JobWebhookEvent.JobStart,
-            payload,
-            TimeSpan.FromSeconds(5));
+        var result = await client.SendAsync("http://homeassistant.local:8123/api/webhook/beam_{event}", JobWebhookEvent.JobStart, payload, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
         Assert.True(result.Succeeded);
         Assert.Equal(200, result.StatusCode);
@@ -103,12 +99,12 @@ public class JobWebhookClientTests
         using (var httpClient = new HttpClient(errorHandler))
         {
             var client = new HttpJobWebhookClient(httpClient);
-            var result = await client.SendAsync("http://localhost/hook", JobWebhookEvent.JobEnd, payload, TimeSpan.FromSeconds(5));
+            var result = await client.SendAsync("http://localhost/hook", JobWebhookEvent.JobEnd, payload, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
             Assert.False(result.Succeeded);
             Assert.Equal(500, result.StatusCode);
             Assert.Contains("500", result.ErrorMessage);
 
-            var badUrlResult = await client.SendAsync("invalid-url", JobWebhookEvent.JobEnd, payload, TimeSpan.FromSeconds(5));
+            var badUrlResult = await client.SendAsync("invalid-url", JobWebhookEvent.JobEnd, payload, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
             Assert.False(badUrlResult.Succeeded);
             Assert.Null(badUrlResult.StatusCode);
             Assert.NotNull(badUrlResult.ErrorMessage);
@@ -119,7 +115,7 @@ public class JobWebhookClientTests
         using (var httpClient = new HttpClient(netHandler))
         {
             var client = new HttpJobWebhookClient(httpClient);
-            var result = await client.SendAsync("http://localhost/hook", JobWebhookEvent.JobError, payload, TimeSpan.FromSeconds(5));
+            var result = await client.SendAsync("http://localhost/hook", JobWebhookEvent.JobError, payload, TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
             Assert.False(result.Succeeded);
             Assert.Contains("Connection refused", result.ErrorMessage);
         }
@@ -132,7 +128,7 @@ public class JobWebhookClientTests
         using (var httpClient = new HttpClient(slowHandler) { Timeout = Timeout.InfiniteTimeSpan })
         {
             var client = new HttpJobWebhookClient(httpClient);
-            var result = await client.SendAsync("http://localhost/hook", JobWebhookEvent.JobStart, payload, TimeSpan.FromSeconds(1));
+            var result = await client.SendAsync("http://localhost/hook", JobWebhookEvent.JobStart, payload, TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
             Assert.False(result.Succeeded);
             Assert.Contains("Timed out", result.ErrorMessage);
 

@@ -237,7 +237,7 @@ public class SafetyConfirmationAndDirtyStateTests
             var store = new JsonStore(tempDir);
             var dialogs = new RecordingDialogService { UnsavedChangesResult = UnsavedChangesChoice.Cancel };
             string existingPath = Path.Combine(tempDir, "other.bsproj");
-            await File.WriteAllTextAsync(existingPath, CreateDocumentWithRectangle().SerializeToJson());
+            await File.WriteAllTextAsync(existingPath, CreateDocumentWithRectangle().SerializeToJson(), TestContext.Current.CancellationToken);
 
             using var vm = new MainViewModel(dialogs, store, new StubUpdateService());
             var originalDoc = vm.Document;
