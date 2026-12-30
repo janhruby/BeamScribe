@@ -23,6 +23,7 @@ public partial class LayersViewModel : ObservableObject
     [ObservableProperty] public partial LaserLayer? SelectedLayer { get; set; }
 
     public Array OperationModes => Enum.GetValues<LaserOperationMode>();
+    public Array AirAssistModes => Enum.GetValues<AirAssistMode>();
     public string[] LayerPalette { get; } =
     {
         "#DC2626", "#2563EB", "#059669", "#C25E00", "#7C3AED", "#DB2777", "#0891B2", "#111827"

@@ -46,7 +46,9 @@ public sealed record GrblStatus(
     Position3D WorkPos,
     Position3D Wco,
     double FeedRate,
-    int SpindleS);
+    int SpindleS,
+    bool MistCoolantActive = false,
+    bool FloodCoolantActive = false);
 
 public enum LogDirection
 {

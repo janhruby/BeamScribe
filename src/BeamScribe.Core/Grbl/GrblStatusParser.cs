@@ -7,6 +7,8 @@ public sealed class GrblStatusParser
     private Position3D _lastWco;
     private Position3D _lastMachinePos;
     private Position3D _lastWorkPos;
+    private bool _lastMistCoolantActive;
+    private bool _lastFloodCoolantActive;
 
     public bool TryParse(string line, out GrblStatus status)
     {
@@ -22,6 +24,8 @@ public sealed class GrblStatusParser
         var state = ParseState(parts[0]);
         bool hasMpos = false;
         bool hasWpos = false;
+        bool hasAccessory = false;
+        bool hasOverride = false;
         double feed = 0;
         int spindle = 0;
 
@@ -55,6 +59,23 @@ public sealed class GrblStatusParser
             {
                 double.TryParse(field[2..], NumberStyles.Float, CultureInfo.InvariantCulture, out feed);
             }
+            else if (field.StartsWith("Ov:", StringComparison.OrdinalIgnoreCase))
+            {
+                hasOverride = true;
+            }
+            else if (field.StartsWith("A:", StringComparison.OrdinalIgnoreCase))
+            {
+                hasAccessory = true;
+                ReadOnlySpan<char> flags = field.AsSpan(2);
+                _lastMistCoolantActive = flags.Contains('M') || flags.Contains('m');
+                _lastFloodCoolantActive = flags.Contains('F') || flags.Contains('f');
+            }
+        }
+
+        if (!hasAccessory && hasOverride)
+        {
+            _lastMistCoolantActive = false;
+            _lastFloodCoolantActive = false;
         }
 
         if (hasMpos && !hasWpos)
@@ -72,7 +93,15 @@ public sealed class GrblStatusParser
                 _lastWorkPos.Z + _lastWco.Z);
         }
 
-        status = new GrblStatus(state, _lastMachinePos, _lastWorkPos, _lastWco, feed, spindle);
+        status = new GrblStatus(
+            state,
+            _lastMachinePos,
+            _lastWorkPos,
+            _lastWco,
+            feed,
+            spindle,
+            _lastMistCoolantActive,
+            _lastFloodCoolantActive);
         return true;
     }
 

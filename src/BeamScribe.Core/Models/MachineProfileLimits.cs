@@ -46,6 +46,11 @@ public static class MachineProfileLimits
     public const string DefaultJobEndGCode = "M2";
     public const int MaxCustomGCodeLength = 4_000;
 
+    public const int MinWebhookTimeoutSeconds = 1;
+    public const int MaxWebhookTimeoutSeconds = 30;
+    public const int DefaultWebhookTimeoutSeconds = 5;
+    public const int MaxWebhookUrlLength = 2_048;
+
     public static double ClampWorkAreaMm(double value) =>
         double.IsFinite(value) ? Math.Clamp(value, MinWorkAreaMm, MaxWorkAreaMm) : DefaultWorkAreaMm;
 
@@ -78,6 +83,72 @@ public static class MachineProfileLimits
 
     public static int ClampCommandAckTimeoutSeconds(int value) =>
         value <= 0 ? 0 : Math.Clamp(value, MinCommandAckTimeoutSeconds, MaxCommandAckTimeoutSeconds);
+
+    public static int ClampWebhookTimeoutSeconds(int value) =>
+        value <= 0 ? DefaultWebhookTimeoutSeconds : Math.Clamp(value, MinWebhookTimeoutSeconds, MaxWebhookTimeoutSeconds);
+
+    public static string SanitizeWebhookUrl(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return string.Empty;
+        }
+
+        var sb = new System.Text.StringBuilder(Math.Min(value.Length, MaxWebhookUrlLength));
+        for (int i = 0; i < value.Length; i++)
+        {
+            char c = value[i];
+            if (!char.IsControl(c))
+            {
+                sb.Append(c);
+            }
+
+            if (sb.Length >= MaxWebhookUrlLength)
+            {
+                break;
+            }
+        }
+
+        return sb.ToString().Trim();
+    }
+
+    public static bool TryValidateWebhookUrl(string? value, out string? errorMessage)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            errorMessage = null;
+            return true;
+        }
+
+        string trimmed = value.Trim();
+        if (trimmed.Length > MaxWebhookUrlLength)
+        {
+            errorMessage = $"Webhook URL must be at most {MaxWebhookUrlLength} characters.";
+            return false;
+        }
+
+        for (int i = 0; i < trimmed.Length; i++)
+        {
+            char c = trimmed[i];
+            if (char.IsControl(c) || char.IsWhiteSpace(c))
+            {
+                errorMessage = "Webhook URL cannot contain whitespace or control characters.";
+                return false;
+            }
+        }
+
+        string sample = trimmed.Replace("{event}", "job_start", StringComparison.OrdinalIgnoreCase);
+        if (!Uri.TryCreate(sample, UriKind.Absolute, out Uri? uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+            string.IsNullOrWhiteSpace(uri.Host))
+        {
+            errorMessage = "Webhook URL must be an absolute http:// or https:// URL.";
+            return false;
+        }
+
+        errorMessage = null;
+        return true;
+    }
 
     public static string SanitizeCustomGCode(string? value, string defaultValue)
     {
@@ -148,6 +219,8 @@ public static class MachineProfileLimits
         profile.CommandAckTimeoutSeconds = ClampCommandAckTimeoutSeconds(profile.CommandAckTimeoutSeconds);
         profile.JobStartGCode = SanitizeCustomGCode(profile.JobStartGCode, DefaultJobStartGCode);
         profile.JobEndGCode = SanitizeCustomGCode(profile.JobEndGCode, DefaultJobEndGCode);
+        profile.JobWebhookUrl = SanitizeWebhookUrl(profile.JobWebhookUrl);
+        profile.JobWebhookTimeoutSeconds = ClampWebhookTimeoutSeconds(profile.JobWebhookTimeoutSeconds);
 
         return profile;
     }
@@ -190,6 +263,9 @@ public static class MachineProfileLimits
         preset.Mode = Enum.IsDefined(preset.Mode)
             ? preset.Mode
             : LaserOperationMode.Line;
+        preset.AirAssistMode = Enum.IsDefined(preset.AirAssistMode)
+            ? preset.AirAssistMode
+            : AirAssistMode.Off;
 
         preset.ThicknessMm = ToolpathLimits.ClampThicknessMm(preset.ThicknessMm);
         preset.SpeedMmPerMin = ToolpathLimits.ClampSpeedMmPerMin(preset.SpeedMmPerMin);

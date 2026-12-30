@@ -79,6 +79,7 @@ public partial class CuttingPresetEditorViewModel : ValidatedViewModelBase
     [CustomValidation(typeof(CuttingPresetEditorViewModel), nameof(ValidateDashGapMm))]
     public partial string DashGapMmText { get; set; }
 
+    [ObservableProperty] public partial AirAssistMode AirAssistMode { get; set; }
     [ObservableProperty] public partial string Notes { get; set; }
 
     [ObservableProperty] public partial string NameError { get; set; }
@@ -112,6 +113,7 @@ public partial class CuttingPresetEditorViewModel : ValidatedViewModelBase
         KerfOffsetMmText = model.KerfOffsetMm.ToString(CultureInfo.InvariantCulture);
         DashLengthMmText = model.DashLengthMm.ToString(CultureInfo.InvariantCulture);
         DashGapMmText = model.DashGapMm.ToString(CultureInfo.InvariantCulture);
+        AirAssistMode = model.AirAssistMode;
         Notes = model.Notes;
 
         NameError = string.Empty;
@@ -177,6 +179,7 @@ public partial class CuttingPresetEditorViewModel : ValidatedViewModelBase
         Model.KerfOffsetMm = ValidationParsing.ParseDoubleOrDefault(KerfOffsetMmText, Model.KerfOffsetMm);
         Model.DashLengthMm = ValidationParsing.ParseDoubleOrDefault(DashLengthMmText, Model.DashLengthMm);
         Model.DashGapMm = ValidationParsing.ParseDoubleOrDefault(DashGapMmText, Model.DashGapMm);
+        Model.AirAssistMode = AirAssistMode;
         Model.Notes = Notes ?? string.Empty;
         return true;
     }
@@ -249,6 +252,7 @@ public partial class PresetsViewModel : ObservableObject
     [ObservableProperty] public partial string SearchText { get; set; }
 
     public Array OperationModes => Enum.GetValues<LaserOperationMode>();
+    public Array AirAssistModes => Enum.GetValues<AirAssistMode>();
 
     public PresetsViewModel(JsonStore store, LaserLayer? targetLayer, Action? onLayerUpdated, IDialogService dialogs, Action? onBeforeApply = null)
     {

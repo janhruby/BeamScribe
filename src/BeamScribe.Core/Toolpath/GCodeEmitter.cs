@@ -40,10 +40,22 @@ public static class GCodeEmitter
         var writer = new GCodeMotionWriter(lines, originMode, anchorPt, compactMode: profile.UseCompactGCode);
         writer.WriteModeHeader();
 
+        AirAssistMode currentAirAssist = AirAssistMode.Off;
+
         for (int i = 0; i < job.Moves.Count; i++)
         {
             if ((i & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
             var move = job.Moves[i];
+            AirAssistMode desiredAirAssist = job.LayerAirAssistModes.TryGetValue(move.LayerId, out var mode) && Enum.IsDefined(mode)
+                ? mode
+                : AirAssistMode.Off;
+            if (desiredAirAssist != currentAirAssist)
+            {
+                writer.EnsureLaserOffBeforeStop();
+                EmitAirAssistTransition(lines, currentAirAssist, desiredAirAssist);
+                currentAirAssist = desiredAirAssist;
+            }
+
             if (move.IsTravel)
             {
                 writer.MoveTo(move.End, isTravel: true, feedRate: move.FeedRate, powerS: 0);
@@ -57,6 +69,11 @@ public static class GCodeEmitter
 
         writer.EnsureLaserOffBeforeStop();
         lines.Add("M5");
+        if (currentAirAssist != AirAssistMode.Off)
+        {
+            lines.Add("M9");
+            currentAirAssist = AirAssistMode.Off;
+        }
         if (profile.ReturnToOriginOnFinish)
         {
             writer.ReturnToOrigin();
@@ -519,6 +536,32 @@ public static class GCodeEmitter
             {
                 lines.Add(cleaned);
             }
+        }
+    }
+
+    private static void EmitAirAssistTransition(List<string> lines, AirAssistMode current, AirAssistMode target)
+    {
+        bool hadM7 = current is AirAssistMode.M7Mist or AirAssistMode.M7AndM8;
+        bool hadM8 = current is AirAssistMode.M8Flood or AirAssistMode.M7AndM8;
+        bool wantM7 = target is AirAssistMode.M7Mist or AirAssistMode.M7AndM8;
+        bool wantM8 = target is AirAssistMode.M8Flood or AirAssistMode.M7AndM8;
+
+        // In GRBL 1.1, M9 disables both M7 and M8 simultaneously.
+        if ((hadM7 && !wantM7) || (hadM8 && !wantM8))
+        {
+            lines.Add("M9");
+            hadM7 = false;
+            hadM8 = false;
+        }
+
+        if (wantM7 && !hadM7)
+        {
+            lines.Add("M7");
+        }
+
+        if (wantM8 && !hadM8)
+        {
+            lines.Add("M8");
         }
     }
 

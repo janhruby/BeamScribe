@@ -27,6 +27,8 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
     private double _modalFeed = 1000;
     private int _modalS;
     private int _laserMode; // 0=off, 3=M3, 4=M4
+    private bool _mistCoolantActive;
+    private bool _floodCoolantActive;
     private double _activeFeed;
     private int _activeS;
     private bool _holdRequested;
@@ -59,6 +61,8 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
         PortName = port;
         _state = GrblState.Idle;
         _modalIsRapid = false;
+        _mistCoolantActive = false;
+        _floodCoolantActive = false;
         _simCts = new CancellationTokenSource();
         _simTask = Task.Run(() => SimulationLoopAsync(_simCts.Token), _simCts.Token);
         LineReceived?.Invoke("Grbl 1.1h ['$' for help] (Virtual Simulator)");
@@ -72,6 +76,8 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
         {
             _pendingCommands.Clear();
             _motionQueue.Clear();
+            _mistCoolantActive = false;
+            _floodCoolantActive = false;
         }
 
         var simCts = Interlocked.Exchange(ref _simCts, null);
@@ -157,6 +163,8 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
                     _holdRequested = false;
                     _jogActive = false;
                     _laserMode = 0;
+                    _mistCoolantActive = false;
+                    _floodCoolantActive = false;
                     _modalS = 0;
                     _activeS = 0;
                     _activeFeed = 0;
@@ -178,6 +186,20 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
                         _activeFeed = 0;
                         _state = GrblState.Idle;
                     }
+                }
+                break;
+
+            case 0xA0: // Toggle flood coolant (M8)
+                lock (_stateLock)
+                {
+                    _floodCoolantActive = !_floodCoolantActive;
+                }
+                break;
+
+            case 0xA1: // Toggle mist coolant (M7)
+                lock (_stateLock)
+                {
+                    _mistCoolantActive = !_mistCoolantActive;
                 }
                 break;
         }
@@ -265,6 +287,9 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
             if (M3Regex().IsMatch(cmd)) _laserMode = 3;
             if (M4Regex().IsMatch(cmd)) _laserMode = 4;
             if (M5Regex().IsMatch(cmd)) { _laserMode = 0; _modalS = 0; }
+            if (M7Regex().IsMatch(cmd)) _mistCoolantActive = true;
+            if (M8Regex().IsMatch(cmd)) _floodCoolantActive = true;
+            if (M9Regex().IsMatch(cmd)) { _mistCoolantActive = false; _floodCoolantActive = false; }
             if (G0Regex().IsMatch(cmd)) _modalIsRapid = true;
             if (G1Regex().IsMatch(cmd)) _modalIsRapid = false;
 
@@ -403,10 +428,16 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
         string msg;
         lock (_stateLock)
         {
+            string accessories = string.Concat(
+                _laserMode > 0 ? "S" : string.Empty,
+                _floodCoolantActive ? "F" : string.Empty,
+                _mistCoolantActive ? "M" : string.Empty);
+            string accessoryField = accessories.Length > 0 ? $"|A:{accessories}" : string.Empty;
+
             msg = string.Format(
                 CultureInfo.InvariantCulture,
-                "<{0}|MPos:{1:0.000},{2:0.000},0.000|FS:{3:0},{4}|WCO:{5:0.000},{6:0.000},0.000>",
-                _state, _mposX, _mposY, _activeFeed, _activeS, _wcoX, _wcoY);
+                "<{0}|MPos:{1:0.000},{2:0.000},0.000|FS:{3:0},{4}|WCO:{5:0.000},{6:0.000},0.000|Ov:100,100,100{7}>",
+                _state, _mposX, _mposY, _activeFeed, _activeS, _wcoX, _wcoY, accessoryField);
         }
         LineReceived?.Invoke(msg);
     }
@@ -447,6 +478,15 @@ public sealed partial class VirtualGrblTransport : IGrblTransport
 
     [GeneratedRegex(@"(?:^|[^A-Z0-9])M5(?![0-9])", RegexOptions.IgnoreCase, 2000)]
     private static partial Regex M5Regex();
+
+    [GeneratedRegex(@"(?:^|[^A-Z0-9])M7(?![0-9])", RegexOptions.IgnoreCase, 2000)]
+    private static partial Regex M7Regex();
+
+    [GeneratedRegex(@"(?:^|[^A-Z0-9])M8(?![0-9])", RegexOptions.IgnoreCase, 2000)]
+    private static partial Regex M8Regex();
+
+    [GeneratedRegex(@"(?:^|[^A-Z0-9])M9(?![0-9])", RegexOptions.IgnoreCase, 2000)]
+    private static partial Regex M9Regex();
 
     [GeneratedRegex(@"(?:^|[^A-Z0-9])G0(?![0-9])", RegexOptions.IgnoreCase, 2000)]
     private static partial Regex G0Regex();

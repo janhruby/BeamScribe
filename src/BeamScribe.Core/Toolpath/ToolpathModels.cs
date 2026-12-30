@@ -17,6 +17,7 @@ public sealed record ToolpathMove(
 public sealed class ToolpathJob
 {
     public List<ToolpathMove> Moves { get; } = new();
+    public Dictionary<Guid, BeamScribe.Core.Models.AirAssistMode> LayerAirAssistModes { get; } = new();
     public Rect2D Bounds { get; set; } = Rect2D.Empty;
     public double TotalCutDistanceMm { get; set; }
     public double TotalTravelDistanceMm { get; set; }

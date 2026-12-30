@@ -27,7 +27,9 @@ public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
         nameof(StatusPollIntervalMsText),
         nameof(CommandAckTimeoutSecondsText),
         nameof(JobStartGCode),
-        nameof(JobEndGCode)
+        nameof(JobEndGCode),
+        nameof(JobWebhookUrl),
+        nameof(JobWebhookTimeoutSecondsText)
     ];
 
     public MachineProfile Model { get; }
@@ -101,6 +103,18 @@ public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
     [CustomValidation(typeof(MachineProfileEditorViewModel), nameof(ValidateJobEndGCode))]
     public partial string JobEndGCode { get; set; }
 
+    [ObservableProperty] public partial bool EnableJobWebhooks { get; set; }
+
+    [ObservableProperty]
+    [CustomValidation(typeof(MachineProfileEditorViewModel), nameof(ValidateJobWebhookUrl))]
+    public partial string JobWebhookUrl { get; set; }
+
+    [ObservableProperty]
+    [CustomValidation(typeof(MachineProfileEditorViewModel), nameof(ValidateJobWebhookTimeoutSeconds))]
+    public partial string JobWebhookTimeoutSecondsText { get; set; }
+
+    [ObservableProperty] public partial bool AbortJobOnStartWebhookFailure { get; set; }
+
     [ObservableProperty] public partial string NameError { get; set; }
     [ObservableProperty] public partial string WorkAreaWidthError { get; set; }
     [ObservableProperty] public partial string WorkAreaHeightError { get; set; }
@@ -114,6 +128,8 @@ public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
     [ObservableProperty] public partial string CommandAckTimeoutError { get; set; }
     [ObservableProperty] public partial string JobStartGCodeError { get; set; }
     [ObservableProperty] public partial string JobEndGCodeError { get; set; }
+    [ObservableProperty] public partial string JobWebhookUrlError { get; set; }
+    [ObservableProperty] public partial string JobWebhookTimeoutError { get; set; }
 
     protected override IReadOnlyList<string> ValidationFieldOrder => FieldOrder;
 
@@ -147,6 +163,10 @@ public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
         UseCompactGCode = model.UseCompactGCode;
         JobStartGCode = model.JobStartGCode;
         JobEndGCode = model.JobEndGCode;
+        EnableJobWebhooks = model.EnableJobWebhooks;
+        JobWebhookUrl = model.JobWebhookUrl;
+        JobWebhookTimeoutSecondsText = model.JobWebhookTimeoutSeconds.ToString(CultureInfo.InvariantCulture);
+        AbortJobOnStartWebhookFailure = model.AbortJobOnStartWebhookFailure;
 
         NameError = string.Empty;
         WorkAreaWidthError = string.Empty;
@@ -161,6 +181,8 @@ public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
         CommandAckTimeoutError = string.Empty;
         JobStartGCodeError = string.Empty;
         JobEndGCodeError = string.Empty;
+        JobWebhookUrlError = string.Empty;
+        JobWebhookTimeoutError = string.Empty;
     }
 
     partial void OnNameChanged(string value) => RevalidateIfInvalid(value, nameof(Name));
@@ -176,6 +198,9 @@ public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
     partial void OnCommandAckTimeoutSecondsTextChanged(string value) => RevalidateIfInvalid(value, nameof(CommandAckTimeoutSecondsText));
     partial void OnJobStartGCodeChanged(string value) => RevalidateIfInvalid(value, nameof(JobStartGCode));
     partial void OnJobEndGCodeChanged(string value) => RevalidateIfInvalid(value, nameof(JobEndGCode));
+    partial void OnEnableJobWebhooksChanged(bool value) => RevalidateIfInvalid(JobWebhookUrl, nameof(JobWebhookUrl));
+    partial void OnJobWebhookUrlChanged(string value) => RevalidateIfInvalid(value, nameof(JobWebhookUrl));
+    partial void OnJobWebhookTimeoutSecondsTextChanged(string value) => RevalidateIfInvalid(value, nameof(JobWebhookTimeoutSecondsText));
 
     public void ValidateField(string propertyName)
     {
@@ -194,6 +219,8 @@ public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
             case nameof(CommandAckTimeoutSecondsText): ValidateProperty(CommandAckTimeoutSecondsText, nameof(CommandAckTimeoutSecondsText)); break;
             case nameof(JobStartGCode): ValidateProperty(JobStartGCode, nameof(JobStartGCode)); break;
             case nameof(JobEndGCode): ValidateProperty(JobEndGCode, nameof(JobEndGCode)); break;
+            case nameof(JobWebhookUrl): ValidateProperty(JobWebhookUrl, nameof(JobWebhookUrl)); break;
+            case nameof(JobWebhookTimeoutSecondsText): ValidateProperty(JobWebhookTimeoutSecondsText, nameof(JobWebhookTimeoutSecondsText)); break;
         }
     }
 
@@ -230,6 +257,12 @@ public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
         Model.UseCompactGCode = UseCompactGCode;
         Model.JobStartGCode = MachineProfileLimits.SanitizeCustomGCode(JobStartGCode, string.Empty);
         Model.JobEndGCode = MachineProfileLimits.SanitizeCustomGCode(JobEndGCode, string.Empty);
+        Model.EnableJobWebhooks = EnableJobWebhooks;
+        Model.JobWebhookUrl = MachineProfileLimits.SanitizeWebhookUrl(JobWebhookUrl);
+        Model.JobWebhookTimeoutSeconds = ValidationParsing.ParseIntOrDefault(
+            JobWebhookTimeoutSecondsText,
+            MachineProfileLimits.DefaultWebhookTimeoutSeconds);
+        Model.AbortJobOnStartWebhookFailure = AbortJobOnStartWebhookFailure;
         return true;
     }
 
@@ -274,6 +307,29 @@ public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
     public static ValidationResult? ValidateJobEndGCode(string? value, ValidationContext _) =>
         ValidateCustomGCode(value, "Job End G-Code");
 
+    public static ValidationResult? ValidateJobWebhookUrl(string? value, ValidationContext context)
+    {
+        bool enabled = context.ObjectInstance is MachineProfileEditorViewModel vm && vm.EnableJobWebhooks;
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return enabled
+                ? new ValidationResult("Webhook URL is required when job lifecycle webhooks are enabled.")
+                : ValidationResult.Success;
+        }
+
+        return MachineProfileLimits.TryValidateWebhookUrl(value, out string? error)
+            ? ValidationResult.Success
+            : new ValidationResult(error);
+    }
+
+    public static ValidationResult? ValidateJobWebhookTimeoutSeconds(string? value, ValidationContext _) =>
+        ValidationParsing.ValidateIntRange(
+            value,
+            MachineProfileLimits.MinWebhookTimeoutSeconds,
+            MachineProfileLimits.MaxWebhookTimeoutSeconds,
+            "Webhook Timeout",
+            "s");
+
     private static ValidationResult? ValidateCustomGCode(string? value, string fieldLabel)
     {
         if (string.IsNullOrEmpty(value))
@@ -309,6 +365,8 @@ public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
         CommandAckTimeoutError = GetFirstError(nameof(CommandAckTimeoutSecondsText));
         JobStartGCodeError = GetFirstError(nameof(JobStartGCode));
         JobEndGCodeError = GetFirstError(nameof(JobEndGCode));
+        JobWebhookUrlError = GetFirstError(nameof(JobWebhookUrl));
+        JobWebhookTimeoutError = GetFirstError(nameof(JobWebhookTimeoutSecondsText));
     }
 }
 

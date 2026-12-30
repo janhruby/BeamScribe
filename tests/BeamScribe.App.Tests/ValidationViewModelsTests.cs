@@ -333,6 +333,52 @@ public class ValidationViewModelsTests
     }
 
     [Fact]
+    public void MachineSettingsViewModel_JobWebhooks_ValidatesAndPersists()
+    {
+        string tempDir = CreateTempDirectory();
+        try
+        {
+            var store = new JsonStore(tempDir);
+            var vm = new MachineSettingsViewModel(store, null, new StubDialogService());
+            var editor = Assert.IsType<MachineProfileEditorViewModel>(vm.SelectedProfileEditor);
+
+            Assert.False(editor.EnableJobWebhooks);
+            Assert.Equal(string.Empty, editor.JobWebhookUrl);
+            Assert.Equal("5", editor.JobWebhookTimeoutSecondsText);
+            Assert.True(editor.AbortJobOnStartWebhookFailure);
+
+            // Required when enabled
+            editor.EnableJobWebhooks = true;
+            editor.JobWebhookTimeoutSecondsText = "31";
+            Assert.False(vm.TrySaveAll());
+            Assert.NotEmpty(editor.JobWebhookUrlError);
+            Assert.NotEmpty(editor.JobWebhookTimeoutError);
+
+            // Invalid scheme rejected
+            editor.JobWebhookUrl = "ftp://homeassistant.local/webhook";
+            editor.JobWebhookTimeoutSecondsText = "5";
+            Assert.False(vm.TrySaveAll());
+            Assert.NotEmpty(editor.JobWebhookUrlError);
+
+            // Valid {event} URL passes and persists
+            editor.JobWebhookUrl = "http://homeassistant.local:8123/api/webhook/beam_{event}";
+            editor.AbortJobOnStartWebhookFailure = false;
+            Assert.True(vm.TrySaveAll());
+            Assert.False(editor.HasValidationErrors);
+
+            var persisted = Assert.Single(store.LoadMachineProfiles());
+            Assert.True(persisted.EnableJobWebhooks);
+            Assert.Equal("http://homeassistant.local:8123/api/webhook/beam_{event}", persisted.JobWebhookUrl);
+            Assert.Equal(5, persisted.JobWebhookTimeoutSeconds);
+            Assert.False(persisted.AbortJobOnStartWebhookFailure);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
     public void PresetsViewModel_InvalidEditorValuesBlockSaveAndApplyToLayer()
     {
         string tempDir = CreateTempDirectory();
@@ -374,10 +420,12 @@ public class ValidationViewModelsTests
             editor.SpeedMmPerMinText = "420";
             editor.PassesText = "2";
             editor.HatchIntervalMmText = "0.15";
+            editor.AirAssistMode = AirAssistMode.M8Flood;
 
             Assert.True(vm.TryApplyToSelectedLayer());
             Assert.False(editor.HasValidationErrors);
             Assert.Equal(1, updatedCalls);
+            Assert.Equal(AirAssistMode.M8Flood, targetLayer.AirAssistMode);
             Assert.Equal(420, targetLayer.SpeedMmPerMin);
             Assert.Equal(85, targetLayer.PowerPercent);
             Assert.Equal(2, targetLayer.Passes);

@@ -749,6 +749,92 @@ public class GrblProtocolAndStreamerTests
         await transport.DisconnectAsync();
     }
 
+    [Fact]
+    public void GrblStatusParser_ParsesAccessoryCoolantFlagsAndClearsOnOverrideWithoutAccessory()
+    {
+        var parser = new GrblStatusParser();
+
+        Assert.True(parser.TryParse("<Run|MPos:1.000,2.000,0.000|FS:1000,500|Ov:100,100,100|A:SFM>", out var both));
+        Assert.True(both.MistCoolantActive);
+        Assert.True(both.FloodCoolantActive);
+
+        Assert.True(parser.TryParse("<Run|MPos:1.000,2.000,0.000|FS:1000,500|A:F>", out var floodOnly));
+        Assert.False(floodOnly.MistCoolantActive);
+        Assert.True(floodOnly.FloodCoolantActive);
+
+        Assert.True(parser.TryParse("<Run|MPos:1.000,2.000,0.000|FS:1000,500|A:M>", out var mistOnly));
+        Assert.True(mistOnly.MistCoolantActive);
+        Assert.False(mistOnly.FloodCoolantActive);
+
+        Assert.True(parser.TryParse("<Idle|MPos:1.000,2.000,0.000|FS:0,0|Ov:100,100,100>", out var cleared));
+        Assert.False(cleared.MistCoolantActive);
+        Assert.False(cleared.FloodCoolantActive);
+    }
+
+    [Fact]
+    public async Task VirtualGrblTransport_SimulatesM7M8M9AndClearsOnSoftReset()
+    {
+        using var sim = new VirtualGrblTransport(speedMultiplier: 100.0);
+        var parser = new GrblStatusParser();
+        GrblStatus? latest = null;
+        sim.LineReceived += line =>
+        {
+            if (parser.TryParse(line, out var parsed))
+            {
+                latest = parsed;
+            }
+        };
+
+        await sim.ConnectAsync(SerialGrblTransport.VirtualPortName, 115200);
+
+        await sim.SendLineAsync("M7");
+        sim.SendRealtimeByte((byte)'?');
+        Assert.NotNull(latest);
+        Assert.True(latest!.MistCoolantActive);
+        Assert.False(latest.FloodCoolantActive);
+
+        await sim.SendLineAsync("M8");
+        sim.SendRealtimeByte((byte)'?');
+        Assert.True(latest.MistCoolantActive);
+        Assert.True(latest.FloodCoolantActive);
+
+        await sim.SendLineAsync("M9");
+        sim.SendRealtimeByte((byte)'?');
+        Assert.False(latest.MistCoolantActive);
+        Assert.False(latest.FloodCoolantActive);
+
+        await sim.SendLineAsync("M8");
+        sim.SendRealtimeByte(0x18);
+        sim.SendRealtimeByte((byte)'?');
+        Assert.False(latest.MistCoolantActive);
+        Assert.False(latest.FloodCoolantActive);
+
+        await sim.DisconnectAsync();
+    }
+
+    [Fact]
+    public async Task GrblController_SendsM7M8M9AndSendsM9OnEmergencyStop()
+    {
+        var sent = new List<string>();
+        var fake = new FakeGrblTransport
+        {
+            OnSendLine = line => sent.Add(line)
+        };
+        using var grbl = new GrblController(transportFactory: _ => fake);
+        await grbl.ConnectAsync("COM1", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 0));
+
+        await grbl.SendAirAssistMistOnAsync();
+        await grbl.SendAirAssistFloodOnAsync();
+        await grbl.SendAirAssistOffAsync();
+        Assert.Equal(new[] { "M7", "M8", "M9" }, sent);
+
+        sent.Clear();
+        await grbl.EmergencyStopAsync();
+        Assert.Equal(new[] { "M5", "M9" }, sent);
+
+        await grbl.DisconnectAsync();
+    }
+
     private static Task<GrblStatus> WaitForIdleStatusAsync(VirtualGrblTransport sim, Func<GrblStatus?> getLatest)
         => WaitForStatusAsync(sim, getLatest, s => s.State == GrblState.Idle);
 

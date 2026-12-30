@@ -85,6 +85,12 @@
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="175"/>
@@ -271,6 +277,43 @@
                             <TextBlock Text="Runs after laser off (M5) and return to origin. Default: M2" Style="{StaticResource FormHintTextStyle}"/>
                             <TextBlock Text="{Binding JobEndGCodeError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
+
+                        <Border Grid.Row="27" Grid.ColumnSpan="2" Height="1" Background="{StaticResource BorderBrushDark}" Margin="0,10,0,8"/>
+                        <TextBlock Grid.Row="28" Grid.ColumnSpan="2" Text="Job Lifecycle Webhooks (Home Assistant)"
+                                   Foreground="{StaticResource TextMutedBrush}" FontWeight="SemiBold" Margin="0,0,0,8"/>
+
+                        <CheckBox Grid.Row="29" Grid.Column="1" Content="Enable job lifecycle webhooks (HTTP POST)" IsChecked="{Binding EnableJobWebhooks}" Margin="0,0,0,6"
+                                  ToolTip="Sends HTTP POST notifications for job_start, job_end, job_error, and job_estop (for example, Home Assistant webhooks controlling air assist and extraction)."/>
+
+                        <TextBlock Grid.Row="30" Grid.Column="0" Text="Webhook URL:" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="30" Grid.Column="1" Margin="0,0,0,6">
+                            <TextBox x:Name="JobWebhookUrlInput"
+                                     Text="{Binding JobWebhookUrl, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                     AutomationProperties.Name="Webhook URL"
+                                     controls:InputAssist.PlaceholderText="http://homeassistant.local:8123/api/webhook/beamscribe"
+                                     controls:InputAssist.HelperText="HTTP or HTTPS webhook URL. Supports optional {event} placeholder (job_start, job_end, job_error, job_estop)."
+                                     Style="{StaticResource CompactTextBoxStyle}"
+                                     LostFocus="OnFieldLostFocus" Tag="JobWebhookUrl"
+                                     ToolTip="HTTP(S) endpoint receiving JSON POST payloads. Use {event} to route each event to a separate URL."/>
+                            <TextBlock Text="Events: job_start, job_end, job_error, job_estop (optional {event} in URL)" Style="{StaticResource FormHintTextStyle}"/>
+                            <TextBlock Text="{Binding JobWebhookUrlError}" Style="{StaticResource FieldErrorTextStyle}"/>
+                        </StackPanel>
+
+                        <TextBlock Grid.Row="31" Grid.Column="0" Text="Webhook Timeout (s):" VerticalAlignment="Top" Margin="0,5,8,6"/>
+                        <StackPanel Grid.Row="31" Grid.Column="1" Margin="0,0,0,6">
+                            <TextBox x:Name="JobWebhookTimeoutInput"
+                                     Text="{Binding JobWebhookTimeoutSecondsText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
+                                     AutomationProperties.Name="Webhook Timeout (s)"
+                                     controls:InputAssist.HelperText="Range: 1-30 s (default 5)"
+                                     Style="{StaticResource CompactTextBoxStyle}"
+                                     LostFocus="OnFieldLostFocus" Tag="JobWebhookTimeoutSecondsText"
+                                     ToolTip="Maximum seconds to wait for each webhook HTTP POST before timing out (1-30)."/>
+                            <TextBlock Text="Range: 1-30 s (default 5)" Style="{StaticResource FormHintTextStyle}"/>
+                            <TextBlock Text="{Binding JobWebhookTimeoutError}" Style="{StaticResource FieldErrorTextStyle}"/>
+                        </StackPanel>
+
+                        <CheckBox Grid.Row="32" Grid.Column="1" Content="Abort job if start webhook fails (recommended for air assist)" IsChecked="{Binding AbortJobOnStartWebhookFailure}" Margin="0,0,0,0"
+                                  ToolTip="Prevents starting the laser if the job_start webhook fails or times out."/>
                     </Grid>
                 </ScrollViewer>
             </Border>

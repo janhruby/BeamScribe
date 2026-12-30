@@ -10,6 +10,14 @@ public enum LaserOperationMode
     Fill
 }
 
+public enum AirAssistMode
+{
+    Off,
+    M8Flood,
+    M7Mist,
+    M7AndM8
+}
+
 public sealed class LaserLayer : INotifyPropertyChanged
 {
     private Guid _id = Guid.NewGuid();
@@ -28,6 +36,7 @@ public sealed class LaserLayer : INotifyPropertyChanged
     private double _kerfOffsetMm;
     private double _dashLengthMm = 3.0;
     private double _dashGapMm = 2.0;
+    private AirAssistMode _airAssistMode = AirAssistMode.Off;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -49,6 +58,7 @@ public sealed class LaserLayer : INotifyPropertyChanged
     public double KerfOffsetMm { get => _kerfOffsetMm; set => SetField(ref _kerfOffsetMm, value); }
     public double DashLengthMm { get => _dashLengthMm; set => SetField(ref _dashLengthMm, value); }
     public double DashGapMm { get => _dashGapMm; set => SetField(ref _dashGapMm, value); }
+    public AirAssistMode AirAssistMode { get => _airAssistMode; set => SetField(ref _airAssistMode, value); }
 
     private void SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
     {
@@ -74,6 +84,7 @@ public sealed class LaserLayer : INotifyPropertyChanged
         OverscanMm = OverscanMm,
         KerfOffsetMm = KerfOffsetMm,
         DashLengthMm = DashLengthMm,
-        DashGapMm = DashGapMm
+        DashGapMm = DashGapMm,
+        AirAssistMode = AirAssistMode
     };
 }
