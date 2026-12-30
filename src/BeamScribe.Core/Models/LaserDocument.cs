@@ -1,6 +1,6 @@
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using BeamScribe.Core.Geometry;
+using BeamScribe.Core.Storage;
 using BeamScribe.Core.Toolpath;
 
 namespace BeamScribe.Core.Models;
@@ -12,12 +12,6 @@ public sealed class LaserDocument
     public AnchorPoint JobAnchor { get; set; } = AnchorPoint.BottomLeft;
     public List<LaserLayer> Layers { get; set; } = new();
     public List<ShapeItem> Shapes { get; set; } = new();
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        Converters = { new JsonStringEnumConverter() }
-    };
 
     public static LaserDocument CreateDefault()
     {
@@ -59,13 +53,13 @@ public sealed class LaserDocument
         Shapes = Shapes.Select(s => s.CloneWithNewIds(preserveIds: true)).ToList()
     };
 
-    public string SerializeToJson() => JsonSerializer.Serialize(this, JsonOptions);
+    public string SerializeToJson() => JsonSerializer.Serialize(this, BeamScribeJsonContext.Default.LaserDocument);
 
     internal const int MaxShapeNestingDepth = 64;
 
     public static LaserDocument DeserializeFromJson(string json)
     {
-        var doc = JsonSerializer.Deserialize<LaserDocument>(json, JsonOptions)
+        var doc = JsonSerializer.Deserialize(json, BeamScribeJsonContext.Default.LaserDocument)
                   ?? CreateDefault();
         if (doc.Layers == null)
         {
