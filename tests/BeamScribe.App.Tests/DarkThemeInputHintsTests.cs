@@ -16,7 +16,7 @@ public class DarkThemeInputHintsTests
     [Fact]
     public void TextMutedColor_MeetsWcagAaTextContrastOnDarkSurfaces()
     {
-        var doc = LoadXaml("src", "BeamScribe.App", "Theme", "DarkTheme.xaml");
+        var doc = XamlTestHelper.LoadMergedDarkTheme();
         var colors = doc.Root!.Elements(WpfNs + "Color")
             .ToDictionary(e => e.Attribute(XamlNs + "Key")!.Value, e => e.Value.Trim());
 
@@ -30,7 +30,7 @@ public class DarkThemeInputHintsTests
     [Fact]
     public void DarkTheme_DefinesFormFieldLabelStyleAndFormHintTextStyle()
     {
-        var doc = LoadXaml("src", "BeamScribe.App", "Theme", "DarkTheme.xaml");
+        var doc = XamlTestHelper.LoadMergedDarkTheme();
         var root = doc.Root!;
 
         var labelStyle = FindStyleByKey(root, "FormFieldLabelStyle");
@@ -48,7 +48,7 @@ public class DarkThemeInputHintsTests
     [Fact]
     public void CompactTextBoxStyle_SupportsPlaceholderUnitSuffixAndHelperText()
     {
-        var doc = LoadXaml("src", "BeamScribe.App", "Theme", "DarkTheme.xaml");
+        var doc = XamlTestHelper.LoadMergedDarkTheme();
         var style = FindStyleByKey(doc.Root!, "CompactTextBoxStyle");
 
         string? helpTextSetter = GetSetterValue(style, "AutomationProperties.HelpText");

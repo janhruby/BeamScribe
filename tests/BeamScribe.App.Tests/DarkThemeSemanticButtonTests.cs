@@ -177,7 +177,7 @@ public class DarkThemeSemanticButtonTests
         Assert.Equal(expectedValue, setter!.Attribute("Value")?.Value);
     }
 
-    private static XDocument LoadDarkTheme() => XDocument.Load(FindRepoFile("src", "BeamScribe.App", "Theme", "DarkTheme.xaml"));
+    private static XDocument LoadDarkTheme() => XamlTestHelper.LoadMergedDarkTheme();
 
     private static XDocument LoadMainWindow() => XDocument.Load(FindRepoFile("src", "BeamScribe.App", "MainWindow.xaml"));
 

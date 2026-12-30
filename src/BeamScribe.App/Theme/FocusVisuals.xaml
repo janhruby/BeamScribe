@@ -1,0 +1,47 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- Shared Dual-Ring Keyboard Focus Visuals (WCAG 2.2 SC 2.4.7 / SC 1.4.11 / G195) -->
+    <Style x:Key="SharedKeyboardFocusVisualStyle" TargetType="Control">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Control">
+                    <Border Margin="-2"
+                            BorderBrush="{StaticResource FocusRingOuterBrush}"
+                            BorderThickness="2"
+                            CornerRadius="5"
+                            SnapsToDevicePixels="True"
+                            IsHitTestVisible="False">
+                        <Border BorderBrush="{StaticResource FocusRingInnerBrush}"
+                                BorderThickness="1"
+                                CornerRadius="3"
+                                SnapsToDevicePixels="True"
+                                IsHitTestVisible="False"/>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="InsetKeyboardFocusVisualStyle" TargetType="Control">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Control">
+                    <Border Margin="1"
+                            BorderBrush="{StaticResource FocusRingOuterBrush}"
+                            BorderThickness="2"
+                            CornerRadius="4"
+                            SnapsToDevicePixels="True"
+                            IsHitTestVisible="False">
+                        <Border BorderBrush="{StaticResource FocusRingInnerBrush}"
+                                BorderThickness="1"
+                                CornerRadius="2"
+                                SnapsToDevicePixels="True"
+                                IsHitTestVisible="False"/>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+</ResourceDictionary>

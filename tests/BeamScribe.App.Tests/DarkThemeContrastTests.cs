@@ -319,7 +319,7 @@ public class DarkThemeContrastTests
     }
 
     private static XDocument LoadDarkTheme() =>
-        XDocument.Load(FindRepoFile("src", "BeamScribe.App", "Theme", "DarkTheme.xaml"));
+        XamlTestHelper.LoadMergedDarkTheme();
 
     private static Dictionary<string, string> LoadDarkThemeColors(XElement? root = null)
     {
