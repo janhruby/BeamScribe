@@ -820,6 +820,204 @@ public class GrblProtocolAndStreamerTests
         await grbl.DisconnectAsync();
     }
 
+    [Fact]
+    public async Task WaitForIdleAsync_VirtualGrblLongMove_WaitsUntilMotionFinishesAndReportsIdle()
+    {
+        using var grbl = new GrblController(simSpeedMultiplier: 20.0);
+        await grbl.ConnectAsync(
+            SerialGrblTransport.VirtualPortName,
+            115200,
+            new GrblConnectionOptions(StreamingMode: GrblStreamingMode.Synchronous, StatusPollIntervalMs: 100),
+            TestContext.Current.CancellationToken);
+
+        // At 600 mm/min with 20x simulation speed = 200 mm/s, a 120 mm move takes ~600 ms after streaming finishes.
+        var lines = new[]
+        {
+            "G21",
+            "G90",
+            "M4 S0",
+            "G1 X120 Y0 F600 S500",
+            "M2",
+            "G1 S0",
+            "M5"
+        };
+
+        await grbl.StreamJobAsync(lines, externalCt: TestContext.Current.CancellationToken);
+
+        // Streaming finishes before the physical move finishes; WaitForIdleAsync must wait until Idle at X=120.
+        await grbl.WaitForIdleAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(GrblState.Idle, grbl.CurrentStatus.State);
+        Assert.InRange(grbl.CurrentStatus.MachinePos.X, 119.5, 120.5);
+        await grbl.DisconnectAsync();
+    }
+
+    [Fact]
+    public async Task WaitForIdleAsync_StaleInitialIdleFollowedByRunAndHold_WaitsUntilFinalIdle()
+    {
+        int pollCount = 0;
+        var sawRun = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sawHold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowIdle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        FakeGrblTransport? fake = null;
+        fake = new FakeGrblTransport
+        {
+            OnRealtimeByte = b =>
+            {
+                if (b != (byte)'?') return;
+                int n = Interlocked.Increment(ref pollCount);
+                if (n == 1)
+                {
+                    // Simulate a stale in-flight Idle response from before motion began.
+                    fake!.EmitLine("<Idle|MPos:0.000,0.000,0.000|FS:0,0>");
+                }
+                else if (n == 2)
+                {
+                    fake!.EmitLine("<Run|MPos:10.000,0.000,0.000|FS:600,500>");
+                    sawRun.TrySetResult();
+                }
+                else if (!allowIdle.Task.IsCompleted)
+                {
+                    fake!.EmitLine("<Hold:0|MPos:20.000,0.000,0.000|FS:0,0>");
+                    sawHold.TrySetResult();
+                }
+                else
+                {
+                    fake!.EmitLine("<Idle|MPos:100.000,0.000,0.000|FS:0,0>");
+                }
+            }
+        };
+
+        using var grbl = new GrblController(transportFactory: _ => fake);
+        await grbl.ConnectAsync(
+            "COM1",
+            115200,
+            new GrblConnectionOptions(StatusPollIntervalMs: 100, PollStatusDuringJob: false),
+            TestContext.Current.CancellationToken);
+
+        Task waitTask = grbl.WaitForIdleAsync(TestContext.Current.CancellationToken);
+
+        await sawRun.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.False(waitTask.IsCompleted);
+
+        await sawHold.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.False(waitTask.IsCompleted);
+
+        allowIdle.TrySetResult();
+        await waitTask.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.Equal(GrblState.Idle, grbl.CurrentStatus.State);
+        Assert.Equal(100.0, grbl.CurrentStatus.MachinePos.X, 3);
+        await grbl.DisconnectAsync();
+    }
+
+    [Fact]
+    public async Task WaitForIdleAsync_ThrowsOnAlarmAndReset_AndCancelsOnEmergencyStop()
+    {
+        // 1. Alarm status report aborts WaitForIdleAsync
+        FakeGrblTransport? alarmFake = null;
+        alarmFake = new FakeGrblTransport
+        {
+            OnRealtimeByte = b =>
+            {
+                if (b == (byte)'?')
+                {
+                    alarmFake!.EmitLine("<Alarm|MPos:5.000,0.000,0.000|FS:0,0>");
+                }
+            }
+        };
+        using (var grbl = new GrblController(transportFactory: _ => alarmFake))
+        {
+            await grbl.ConnectAsync("COM1", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 100), TestContext.Current.CancellationToken);
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => grbl.WaitForIdleAsync(TestContext.Current.CancellationToken));
+            Assert.Contains("Alarm", ex.Message, StringComparison.OrdinalIgnoreCase);
+            await grbl.DisconnectAsync();
+        }
+
+        // 2. Unexpected controller reset aborts WaitForIdleAsync
+        var resetPollSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        FakeGrblTransport? resetFake = null;
+        resetFake = new FakeGrblTransport
+        {
+            OnRealtimeByte = b =>
+            {
+                if (b == (byte)'?')
+                {
+                    resetFake!.EmitLine("<Run|MPos:5.000,0.000,0.000|FS:500,500>");
+                    resetPollSeen.TrySetResult();
+                }
+            }
+        };
+        using (var grbl = new GrblController(transportFactory: _ => resetFake))
+        {
+            await grbl.ConnectAsync("COM1", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 100), TestContext.Current.CancellationToken);
+            Task waitTask = grbl.WaitForIdleAsync(TestContext.Current.CancellationToken);
+            await resetPollSeen.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            resetFake.EmitLine("Grbl 1.1h ['$' for help]");
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => waitTask);
+            Assert.Contains("reset", ex.Message, StringComparison.OrdinalIgnoreCase);
+            await grbl.DisconnectAsync();
+        }
+
+        // 3. EmergencyStopAsync cancels WaitForIdleAsync
+        var estopPollSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        FakeGrblTransport? estopFake = null;
+        estopFake = new FakeGrblTransport
+        {
+            OnRealtimeByte = b =>
+            {
+                if (b == (byte)'?')
+                {
+                    estopFake!.EmitLine("<Run|MPos:5.000,0.000,0.000|FS:500,500>");
+                    estopPollSeen.TrySetResult();
+                }
+            }
+        };
+        using (var grbl = new GrblController(transportFactory: _ => estopFake))
+        {
+            await grbl.ConnectAsync("COM1", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 100), TestContext.Current.CancellationToken);
+            Task waitTask = grbl.WaitForIdleAsync(TestContext.Current.CancellationToken);
+            await estopPollSeen.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            await grbl.EmergencyStopAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waitTask);
+            await grbl.DisconnectAsync();
+        }
+    }
+
+    [Fact]
+    public async Task WaitForIdleAsync_DisabledPollingOrSilentTransport_ReturnsGracefully()
+    {
+        // 1. StatusPollIntervalMs == 0 returns immediately without sending '?'
+        int disabledPolls = 0;
+        var disabledFake = new FakeGrblTransport
+        {
+            OnRealtimeByte = b =>
+            {
+                if (b == (byte)'?') Interlocked.Increment(ref disabledPolls);
+            }
+        };
+        using (var grbl = new GrblController(transportFactory: _ => disabledFake))
+        {
+            await grbl.ConnectAsync("COM1", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 0), TestContext.Current.CancellationToken);
+            await grbl.WaitForIdleAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(0, disabledPolls);
+            await grbl.DisconnectAsync();
+        }
+
+        // 2. Silent transport that never replies to '?' falls through after initialStatusTimeout
+        var logs = new List<string>();
+        var silentFake = new FakeGrblTransport();
+        using (var grbl = new GrblController(transportFactory: _ => silentFake))
+        {
+            grbl.LogAdded += entry => logs.Add(entry.Text);
+            await grbl.ConnectAsync("COM1", 115200, new GrblConnectionOptions(StatusPollIntervalMs: 100), TestContext.Current.CancellationToken);
+            await grbl.WaitForIdleInternalAsync(TimeSpan.FromMilliseconds(150), TestContext.Current.CancellationToken);
+            Assert.Contains(logs, m => m.Contains("No GRBL status response", StringComparison.OrdinalIgnoreCase));
+            await grbl.DisconnectAsync();
+        }
+    }
+
     private static Task<GrblStatus> WaitForIdleStatusAsync(VirtualGrblTransport sim, Func<GrblStatus?> getLatest)
         => WaitForStatusAsync(sim, getLatest, s => s.State == GrblState.Idle);
 
