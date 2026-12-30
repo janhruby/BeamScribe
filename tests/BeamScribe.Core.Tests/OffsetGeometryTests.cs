@@ -57,6 +57,24 @@ public class OffsetGeometryTests
         Assert.True(DocumentEditor.HasClosedGeometry(doc, new[] { line.Id, rect.Id }));
     }
 
+    private static List<ShapeItem> ApplyOffsetToDocument(
+        LaserDocument doc,
+        IReadOnlyCollection<Guid> selectedIds,
+        double offsetMm,
+        UndoRedoManager undo,
+        OffsetCornerStyle cornerStyle = OffsetCornerStyle.Round)
+    {
+        var selected = DocumentEditor.GetSelectedShapes(doc, selectedIds);
+        var validLayerIds = new HashSet<Guid>(doc.Layers.Select(l => l.Id));
+        Guid defaultLayerId = doc.Layers.Count > 0 ? doc.Layers[0].Id : Guid.Empty;
+        var created = DocumentEditor.ComputeOffsetShapes(selected, validLayerIds, defaultLayerId, offsetMm, cornerStyle);
+        if (created.Count == 0) return created;
+
+        undo.PushCheckpoint("Offset", doc);
+        doc.Shapes.AddRange(created);
+        return created;
+    }
+
     [Fact]
     public void OffsetShapes_PositiveOffset_InflatesRectangleAndPreservesOriginal()
     {
@@ -74,7 +92,7 @@ public class OffsetGeometryTests
         };
         doc.Shapes.Add(rect);
 
-        var created = DocumentEditor.OffsetShapes(doc, new[] { rect.Id }, offsetMm: 2.5, undo);
+        var created = ApplyOffsetToDocument(doc, new[] { rect.Id }, offsetMm: 2.5, undo);
 
         var offsetPath = Assert.IsType<PathShape>(Assert.Single(created));
         Assert.Equal(2, doc.Shapes.Count);
@@ -95,18 +113,18 @@ public class OffsetGeometryTests
     public void OffsetShapes_NegativeOffset_DeflatesRectangle()
     {
         var doc = LaserDocument.CreateDefault();
-        var undo = new UndoRedoManager();
+        Guid layerId = doc.Layers[0].Id;
         var rect = new RectangleShape
         {
             Name = "Box",
-            LayerId = doc.Layers[0].Id,
+            LayerId = layerId,
             LocalWidth = 20,
             LocalHeight = 12,
             Transform = Matrix2D.CreateTranslation(10, 10)
         };
-        doc.Shapes.Add(rect);
+        var validLayerIds = new HashSet<Guid> { layerId };
 
-        var created = DocumentEditor.OffsetShapes(doc, new[] { rect.Id }, offsetMm: -2.0, undo);
+        var created = DocumentEditor.ComputeOffsetShapes(new ShapeItem[] { rect }, validLayerIds, layerId, offsetMm: -2.0);
 
         var offsetPath = Assert.IsType<PathShape>(Assert.Single(created));
         var bounds = offsetPath.GetWorldBounds();
@@ -120,8 +138,8 @@ public class OffsetGeometryTests
     public void OffsetShapes_EllipseAndRotatedFlippedRectangle_InflateAndDeflateCorrectly()
     {
         var doc = LaserDocument.CreateDefault();
-        var undo = new UndoRedoManager();
         Guid layerId = doc.Layers[0].Id;
+        var validLayerIds = new HashSet<Guid> { layerId };
 
         var ellipse = new EllipseShape
         {
@@ -141,11 +159,9 @@ public class OffsetGeometryTests
                 Matrix2D.CreateRotationDegrees(45, 50, 50),
                 Matrix2D.Multiply(Matrix2D.CreateScale(-1, 1, 50, 50), Matrix2D.CreateTranslation(40, 45)))
         };
-        doc.Shapes.Add(ellipse);
-        doc.Shapes.Add(flippedRotatedRect);
 
         var inflatedEllipse = Assert.IsType<PathShape>(
-            Assert.Single(DocumentEditor.OffsetShapes(doc, new[] { ellipse.Id }, offsetMm: 3.0, undo)));
+            Assert.Single(DocumentEditor.ComputeOffsetShapes(new ShapeItem[] { ellipse }, validLayerIds, layerId, offsetMm: 3.0)));
         var eb = inflatedEllipse.GetWorldBounds();
         Assert.Equal(46.0, eb.Width, tolerance: 0.15);
         Assert.Equal(26.0, eb.Height, tolerance: 0.15);
@@ -154,7 +170,7 @@ public class OffsetGeometryTests
 
         var origRectBounds = flippedRotatedRect.GetWorldBounds();
         var deflatedRect = Assert.IsType<PathShape>(
-            Assert.Single(DocumentEditor.OffsetShapes(doc, new[] { flippedRotatedRect.Id }, offsetMm: -1.5, undo)));
+            Assert.Single(DocumentEditor.ComputeOffsetShapes(new ShapeItem[] { flippedRotatedRect }, validLayerIds, layerId, offsetMm: -1.5)));
         var rb = deflatedRect.GetWorldBounds();
         Assert.True(rb.Width < origRectBounds.Width - 2.0);
         Assert.True(rb.Height < origRectBounds.Height - 2.0);
@@ -166,7 +182,8 @@ public class OffsetGeometryTests
     public void OffsetShapes_HollowShape_InflatesOuterAndShrinksHole_AndViceVersa()
     {
         var doc = LaserDocument.CreateDefault();
-        var undo = new UndoRedoManager();
+        Guid layerId = doc.Layers[0].Id;
+        var validLayerIds = new HashSet<Guid> { layerId };
         var outer = new Polyline2D(new[]
         {
             new Point2D(0, 0), new Point2D(30, 0), new Point2D(30, 30), new Point2D(0, 30)
@@ -180,20 +197,19 @@ public class OffsetGeometryTests
         var hollow = new PathShape
         {
             Name = "Frame",
-            LayerId = doc.Layers[0].Id,
+            LayerId = layerId,
             SubPaths = new List<Polyline2D> { outer, hole }
         };
-        doc.Shapes.Add(hollow);
 
         var positive = Assert.IsType<PathShape>(
-            Assert.Single(DocumentEditor.OffsetShapes(doc, new[] { hollow.Id }, offsetMm: 1.5, undo)));
+            Assert.Single(DocumentEditor.ComputeOffsetShapes(new ShapeItem[] { hollow }, validLayerIds, layerId, offsetMm: 1.5)));
         Assert.Equal(2, positive.SubPaths.Count);
         var posOrdered = positive.SubPaths.OrderBy(p => p.GetBounds().Width).ToList();
         Assert.Equal(7.0, posOrdered[0].GetBounds().Width, 2);
         Assert.Equal(33.0, posOrdered[1].GetBounds().Width, 2);
 
         var negative = Assert.IsType<PathShape>(
-            Assert.Single(DocumentEditor.OffsetShapes(doc, new[] { hollow.Id }, offsetMm: -1.5, undo)));
+            Assert.Single(DocumentEditor.ComputeOffsetShapes(new ShapeItem[] { hollow }, validLayerIds, layerId, offsetMm: -1.5)));
         Assert.Equal(2, negative.SubPaths.Count);
         var negOrdered = negative.SubPaths.OrderBy(p => p.GetBounds().Width).ToList();
         Assert.Equal(13.0, negOrdered[0].GetBounds().Width, 2);
@@ -204,21 +220,22 @@ public class OffsetGeometryTests
     public void OffsetShapes_CornerStyles_ProduceExpectedGeometry()
     {
         var doc = LaserDocument.CreateDefault();
-        var undo = new UndoRedoManager();
+        Guid layerId = doc.Layers[0].Id;
+        var validLayerIds = new HashSet<Guid> { layerId };
         var rect = new RectangleShape
         {
-            LayerId = doc.Layers[0].Id,
+            LayerId = layerId,
             LocalWidth = 20,
             LocalHeight = 20
         };
-        doc.Shapes.Add(rect);
+        var selected = new ShapeItem[] { rect };
 
         var miter = Assert.IsType<PathShape>(
-            Assert.Single(DocumentEditor.OffsetShapes(doc, new[] { rect.Id }, 2.0, undo, OffsetCornerStyle.Miter)));
+            Assert.Single(DocumentEditor.ComputeOffsetShapes(selected, validLayerIds, layerId, 2.0, OffsetCornerStyle.Miter)));
         var bevel = Assert.IsType<PathShape>(
-            Assert.Single(DocumentEditor.OffsetShapes(doc, new[] { rect.Id }, 2.0, undo, OffsetCornerStyle.Bevel)));
+            Assert.Single(DocumentEditor.ComputeOffsetShapes(selected, validLayerIds, layerId, 2.0, OffsetCornerStyle.Bevel)));
         var round = Assert.IsType<PathShape>(
-            Assert.Single(DocumentEditor.OffsetShapes(doc, new[] { rect.Id }, 2.0, undo, OffsetCornerStyle.Round)));
+            Assert.Single(DocumentEditor.ComputeOffsetShapes(selected, validLayerIds, layerId, 2.0, OffsetCornerStyle.Round)));
 
         Assert.Equal(4, Assert.Single(miter.SubPaths).Points.Count);
         Assert.Equal(8, Assert.Single(bevel.SubPaths).Points.Count);
@@ -239,10 +256,15 @@ public class OffsetGeometryTests
     {
         var doc = LaserDocument.CreateDefault();
         var undo = new UndoRedoManager();
-        var rect = new RectangleShape { LayerId = doc.Layers[0].Id, LocalWidth = 20, LocalHeight = 20 };
+        Guid layerId = doc.Layers[0].Id;
+        var rect = new RectangleShape { LayerId = layerId, LocalWidth = 20, LocalHeight = 20 };
         doc.Shapes.Add(rect);
 
-        var created = DocumentEditor.OffsetShapes(doc, new[] { rect.Id }, offsetMm: -15.0, undo);
+        var created = DocumentEditor.ComputeOffsetShapes(
+            new ShapeItem[] { rect },
+            new HashSet<Guid> { layerId },
+            layerId,
+            offsetMm: -15.0);
 
         Assert.Empty(created);
         Assert.Single(doc.Shapes);
@@ -261,10 +283,15 @@ public class OffsetGeometryTests
     {
         var doc = LaserDocument.CreateDefault();
         var undo = new UndoRedoManager();
-        var rect = new RectangleShape { LayerId = doc.Layers[0].Id, LocalWidth = 20, LocalHeight = 20 };
+        Guid layerId = doc.Layers[0].Id;
+        var rect = new RectangleShape { LayerId = layerId, LocalWidth = 20, LocalHeight = 20 };
         doc.Shapes.Add(rect);
 
-        var created = DocumentEditor.OffsetShapes(doc, new[] { rect.Id }, offsetMm, undo);
+        var created = DocumentEditor.ComputeOffsetShapes(
+            new ShapeItem[] { rect },
+            new HashSet<Guid> { layerId },
+            layerId,
+            offsetMm);
 
         Assert.Empty(created);
         Assert.Single(doc.Shapes);
@@ -279,8 +306,8 @@ public class OffsetGeometryTests
         var rect = new RectangleShape { Name = "Base", LayerId = doc.Layers[0].Id, LocalWidth = 20, LocalHeight = 20 };
         doc.Shapes.Add(rect);
 
-        var first = Assert.Single(DocumentEditor.OffsetShapes(doc, new[] { rect.Id }, 2.0, undo));
-        var second = Assert.Single(DocumentEditor.OffsetShapes(doc, new[] { first.Id }, -1.0, undo));
+        var first = Assert.Single(ApplyOffsetToDocument(doc, new[] { rect.Id }, 2.0, undo));
+        var second = Assert.Single(ApplyOffsetToDocument(doc, new[] { first.Id }, -1.0, undo));
         Assert.Equal(3, doc.Shapes.Count);
         Assert.Equal(22.0, second.GetWorldBounds().Width, 2);
 

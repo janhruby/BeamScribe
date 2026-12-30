@@ -112,7 +112,10 @@ public class DocumentEditorAndUndoTests
         Assert.Equal(200, rect.GetWorldBounds().Center.X, 2);
         Assert.Equal(200, rect.GetWorldBounds().Center.Y, 2);
 
-        var copies = DocumentEditor.CreateGridArray(doc, new[] { rect.Id }, rows: 2, columns: 3, xGapMm: 5, yGapMm: 5, undo);
+        var selected = DocumentEditor.GetSelectedShapes(doc, new[] { rect.Id });
+        var bounds = DocumentEditor.GetSelectionBounds(doc, new[] { rect.Id });
+        var copies = DocumentEditor.ComputeGridArray(selected, bounds, rows: 2, columns: 3, xGapMm: 5, yGapMm: 5);
+        doc.Shapes.AddRange(copies);
         Assert.Equal(5, copies.Count);
         Assert.Equal(6, doc.Shapes.Count);
     }
@@ -307,8 +310,8 @@ public class DocumentEditorAndUndoTests
         Assert.Equal(2 + 28, lastBounds.MinX, 3);
         Assert.Equal(3 + 11, lastBounds.MinY, 3);
 
-        // 1x1 CreateGridArray should create 0 copies and push 0 checkpoints
-        var none = DocumentEditor.CreateGridArray(doc, new[] { rect.Id }, rows: 1, columns: 1, xGapMm: 5, yGapMm: 5, undo);
+        // 1x1 ComputeGridArray should create 0 copies without mutating document or undo history
+        var none = DocumentEditor.ComputeGridArray(cloned, bounds, rows: 1, columns: 1, xGapMm: 5, yGapMm: 5);
         Assert.Empty(none);
         Assert.Single(doc.Shapes);
         Assert.False(undo.CanUndo);

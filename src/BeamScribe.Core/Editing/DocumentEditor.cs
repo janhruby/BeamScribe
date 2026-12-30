@@ -237,49 +237,6 @@ public static class DocumentEditor
         return created;
     }
 
-    public static List<ShapeItem> OffsetShapes(
-        LaserDocument doc,
-        IReadOnlyCollection<Guid> selectedIds,
-        double offsetMm,
-        UndoRedoManager undo,
-        OffsetCornerStyle cornerStyle = OffsetCornerStyle.Round,
-        double curveToleranceMm = MachineProfileLimits.DefaultCurveToleranceMm)
-    {
-        if (!double.IsFinite(offsetMm) || Math.Abs(offsetMm) < 1e-4 || Math.Abs(offsetMm) > MaxOffsetMm)
-        {
-            return new List<ShapeItem>();
-        }
-
-        var selected = GetSelectedShapes(doc, selectedIds);
-        if (selected.Count == 0) return new List<ShapeItem>();
-
-        var validLayerIds = new HashSet<Guid>(doc.Layers.Count);
-        foreach (var layer in doc.Layers)
-        {
-            validLayerIds.Add(layer.Id);
-        }
-
-        Guid defaultLayerId = doc.Layers.Count > 0 ? doc.Layers[0].Id : Guid.Empty;
-        var created = ComputeOffsetShapes(selected, validLayerIds, defaultLayerId, offsetMm, cornerStyle, curveToleranceMm);
-        if (created.Count == 0) return created;
-
-        if (defaultLayerId == Guid.Empty)
-        {
-            Guid fallbackLayerId = doc.EnsureDefaultLayer().Id;
-            foreach (var item in created)
-            {
-                if (item.LayerId == Guid.Empty)
-                {
-                    item.LayerId = fallbackLayerId;
-                }
-            }
-        }
-
-        undo.PushCheckpoint("Offset", doc);
-        doc.Shapes.AddRange(created);
-        return created;
-    }
-
     private static Guid ResolveOffsetLayerId(ShapeItem shape, IReadOnlySet<Guid> validLayerIds, Guid defaultLayerId)
     {
         if (shape.LayerId != Guid.Empty && validLayerIds.Contains(shape.LayerId))
@@ -348,27 +305,6 @@ public static class DocumentEditor
             }
         }
 
-        return created;
-    }
-
-    public static List<ShapeItem> CreateGridArray(
-        LaserDocument doc,
-        IReadOnlyCollection<Guid> selectedIds,
-        int rows,
-        int columns,
-        double xGapMm,
-        double yGapMm,
-        UndoRedoManager undo)
-    {
-        var selected = GetSelectedShapes(doc, selectedIds);
-        if (selected.Count == 0 || rows < 1 || columns < 1) return new List<ShapeItem>();
-
-        var bounds = GetSelectionBounds(doc, selectedIds);
-        var created = ComputeGridArray(selected, bounds, rows, columns, xGapMm, yGapMm);
-        if (created.Count == 0) return created;
-
-        undo.PushCheckpoint("Grid Array", doc);
-        doc.Shapes.AddRange(created);
         return created;
     }
 
