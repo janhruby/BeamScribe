@@ -25,6 +25,7 @@ public class JobWebhookWorkflowTests
         public bool ConfirmInfo(string message, string title) => true;
         public bool ConfirmWarning(string message, string title) => ConfirmWarningResult;
         public UnsavedChangesChoice ConfirmUnsavedChanges(string documentName, string actionDescription) => UnsavedChangesChoice.Cancel;
+        public CustomGCodeImportChoice ConfirmImportedCustomGCode(IReadOnlyList<ImportedProfileCustomGCode> profilesWithCustomGCode) => CustomGCodeImportChoice.AcceptCustomGCode;
         public bool ShowPreBurnConfirmation(PreBurnSummary summary) => PreBurnResult;
         public string? OpenFile(string filter) => null;
         public string? SaveFile(string filter, string defaultExt, string fileName) => null;

@@ -33,6 +33,7 @@ public class MainViewModelUpdateTests
 
         public bool ConfirmWarning(string message, string title) => true;
         public UnsavedChangesChoice ConfirmUnsavedChanges(string documentName, string actionDescription) => UnsavedChangesChoice.DontSave;
+        public CustomGCodeImportChoice ConfirmImportedCustomGCode(IReadOnlyList<ImportedProfileCustomGCode> profilesWithCustomGCode) => CustomGCodeImportChoice.AcceptCustomGCode;
         public bool ShowPreBurnConfirmation(PreBurnSummary summary) => true;
         public string? OpenFile(string filter) => null;
         public string? SaveFile(string filter, string defaultExt, string fileName) => null;

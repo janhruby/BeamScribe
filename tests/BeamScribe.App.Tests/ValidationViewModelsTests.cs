@@ -22,6 +22,7 @@ public class ValidationViewModelsTests
         public bool ConfirmInfo(string message, string title) => true;
         public bool ConfirmWarning(string message, string title) => true;
         public UnsavedChangesChoice ConfirmUnsavedChanges(string documentName, string actionDescription) => UnsavedChangesChoice.DontSave;
+        public CustomGCodeImportChoice ConfirmImportedCustomGCode(IReadOnlyList<ImportedProfileCustomGCode> profilesWithCustomGCode) => CustomGCodeImportChoice.AcceptCustomGCode;
         public bool ShowPreBurnConfirmation(PreBurnSummary summary) => true;
         public string? OpenFile(string filter) => null;
         public string? SaveFile(string filter, string defaultExt, string fileName) => null;
@@ -325,6 +326,25 @@ public class ValidationViewModelsTests
             var persisted = Assert.Single(store.LoadMachineProfiles());
             Assert.Equal("G21\nM8", persisted.JobStartGCode);
             Assert.Equal("", persisted.JobEndGCode);
+
+            // Unsafe custom G-code commands must produce clear inline errors and block save
+            editor.JobStartGCode = "(comment) $32=0";
+            editor.JobEndGCode = "M03 S1000";
+            Assert.False(vm.TrySaveAll());
+            Assert.Contains("$", editor.JobStartGCodeError, StringComparison.Ordinal);
+            Assert.Contains("M3/M4", editor.JobEndGCodeError, StringComparison.Ordinal);
+
+            editor.JobStartGCode = "G20";
+            editor.JobEndGCode = "G1 S250";
+            Assert.False(vm.TrySaveAll());
+            Assert.Contains("G20", editor.JobStartGCodeError, StringComparison.Ordinal);
+            Assert.Contains("S", editor.JobEndGCodeError, StringComparison.Ordinal);
+
+            editor.JobStartGCode = "G21\nM8\nG4 P1";
+            editor.JobEndGCode = "M9\nM5\nM2";
+            Assert.True(vm.TrySaveAll());
+            Assert.Equal(string.Empty, editor.JobStartGCodeError);
+            Assert.Equal(string.Empty, editor.JobEndGCodeError);
         }
         finally
         {

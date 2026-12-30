@@ -330,25 +330,10 @@ public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
             "Webhook Timeout",
             "s");
 
-    private static ValidationResult? ValidateCustomGCode(string? value, string fieldLabel)
-    {
-        if (string.IsNullOrEmpty(value))
-        {
-            return ValidationResult.Success;
-        }
-
-        if (value.Contains('\0'))
-        {
-            return new ValidationResult($"{fieldLabel} cannot contain null characters.");
-        }
-
-        if (value.Length > MachineProfileLimits.MaxCustomGCodeLength)
-        {
-            return new ValidationResult($"{fieldLabel} must be at most {MachineProfileLimits.MaxCustomGCodeLength} characters.");
-        }
-
-        return ValidationResult.Success;
-    }
+    private static ValidationResult? ValidateCustomGCode(string? value, string fieldLabel) =>
+        MachineProfileLimits.TryValidateCustomGCode(value, fieldLabel, out string? errorMessage)
+            ? ValidationResult.Success
+            : new ValidationResult(errorMessage);
 
     protected override void UpdateFieldErrorProperties()
     {
@@ -436,6 +421,30 @@ public partial class MachineSettingsViewModel : ObservableObject
         try
         {
             var list = JsonStore.ImportMachineProfiles(path);
+            var nonDefaultProfiles = list
+                .Where(p => p is not null && MachineProfileLimits.HasNonDefaultCustomGCode(p))
+                .Select(p => new ImportedProfileCustomGCode(p.Name, p.JobStartGCode, p.JobEndGCode))
+                .ToList();
+
+            if (nonDefaultProfiles.Count > 0)
+            {
+                var choice = _dialogs.ConfirmImportedCustomGCode(nonDefaultProfiles);
+                if (choice == CustomGCodeImportChoice.Cancel)
+                {
+                    return;
+                }
+
+                if (choice == CustomGCodeImportChoice.ResetToDefaults)
+                {
+                    foreach (var p in list)
+                    {
+                        if (p is null) continue;
+                        p.JobStartGCode = MachineProfileLimits.DefaultJobStartGCode;
+                        p.JobEndGCode = MachineProfileLimits.DefaultJobEndGCode;
+                    }
+                }
+            }
+
             foreach (var p in list)
             {
                 if (p is null) continue;

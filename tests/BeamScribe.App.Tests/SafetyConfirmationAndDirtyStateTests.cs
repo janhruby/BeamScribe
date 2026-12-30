@@ -52,6 +52,9 @@ public class SafetyConfirmationAndDirtyStateTests
             return UnsavedChangesResult;
         }
 
+        public CustomGCodeImportChoice ConfirmImportedCustomGCode(IReadOnlyList<ImportedProfileCustomGCode> profilesWithCustomGCode) =>
+            CustomGCodeImportChoice.AcceptCustomGCode;
+
         public bool ShowPreBurnConfirmation(PreBurnSummary summary)
         {
             PreBurnCalls.Add(summary);
@@ -543,12 +546,62 @@ public class SafetyConfirmationAndDirtyStateTests
         Assert.True(vm.HasWarnings);
         Assert.False(vm.HasNoWarnings);
         Assert.Single(vm.Warnings);
+        Assert.False(vm.HasCustomGCode);
+    }
+
+    [Fact]
+    public async Task MachineControlViewModel_StartJobAsync_WithNonDefaultCustomGCode_SurfacesLinesAndWarningInPreBurnSummary()
+    {
+        string tempDir = CreateTempDirectory();
+        try
+        {
+            var doc = CreateDocumentWithRectangle();
+            var machine = new MachineProfile
+            {
+                Name = "Air Assist Diode",
+                MaxSValue = 1000,
+                HomeBeforeStart = false,
+                JobStartGCode = "G21\nM8",
+                JobEndGCode = "M9\nM2"
+            };
+            var store = new JsonStore(tempDir);
+            var settings = store.LoadSettings();
+            var dialogs = new RecordingDialogService { PreBurnResult = false };
+
+            using var vm = new MachineControlViewModel(
+                () => doc,
+                () => machine,
+                settings,
+                store,
+                dialogs);
+
+            await vm.ToggleConnectCommand.ExecuteAsync(null);
+            await vm.StartJobCommand.ExecuteAsync(null);
+
+            var summary = Assert.Single(dialogs.PreBurnCalls);
+            Assert.Equal("G21\nM8", summary.CustomJobStartGCode);
+            Assert.Equal("M9\nM2", summary.CustomJobEndGCode);
+            Assert.Contains(summary.Warnings, w => w.Contains("Custom Job Start/End G-code", StringComparison.OrdinalIgnoreCase));
+
+            var dialogVm = new PreBurnConfirmationViewModel(summary);
+            Assert.True(dialogVm.HasCustomGCode);
+            Assert.True(dialogVm.HasCustomJobStartGCode);
+            Assert.True(dialogVm.HasCustomJobEndGCode);
+            Assert.Equal("G21\nM8", dialogVm.CustomJobStartGCodeText);
+            Assert.Equal("M9\nM2", dialogVm.CustomJobEndGCodeText);
+            Assert.True(dialogVm.HasWarnings);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
     }
 
     [Theory]
     [InlineData("PreBurnConfirmationDialog.xaml", "CancelButton", "StartBurnButton")]
     [InlineData("UnsavedChangesDialog.xaml", "CancelButton", "SaveButton")]
     [InlineData("WarningConfirmationDialog.xaml", "NoButton", "YesButton")]
+    [InlineData("CustomGCodeImportDialog.xaml", "CancelButton", "AcceptButton")]
     public void ConfirmationDialogs_UseDarkTheme_CancelIsEsc_AndConfirmIsNeverDefault(
         string fileName,
         string cancelButtonName,

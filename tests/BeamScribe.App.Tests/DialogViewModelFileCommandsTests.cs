@@ -26,6 +26,8 @@ public class DialogViewModelFileCommandsTests
         public int ShowErrorCallCount { get; private set; }
         public string? LastErrorMessage { get; private set; }
         public string? LastErrorTitle { get; private set; }
+        public CustomGCodeImportChoice CustomGCodeImportResult { get; set; } = CustomGCodeImportChoice.AcceptCustomGCode;
+        public List<IReadOnlyList<ImportedProfileCustomGCode>> CustomGCodeImportCalls { get; } = [];
 
         public void ShowInfo(string message, string title) { }
         public void ShowError(string message, string title)
@@ -37,6 +39,11 @@ public class DialogViewModelFileCommandsTests
         public bool ConfirmInfo(string message, string title) => true;
         public bool ConfirmWarning(string message, string title) => true;
         public UnsavedChangesChoice ConfirmUnsavedChanges(string documentName, string actionDescription) => UnsavedChangesChoice.DontSave;
+        public CustomGCodeImportChoice ConfirmImportedCustomGCode(IReadOnlyList<ImportedProfileCustomGCode> profilesWithCustomGCode)
+        {
+            CustomGCodeImportCalls.Add(profilesWithCustomGCode);
+            return CustomGCodeImportResult;
+        }
         public bool ShowPreBurnConfirmation(PreBurnSummary summary) => true;
 
         public string? OpenFile(string filter)
@@ -372,6 +379,70 @@ public class DialogViewModelFileCommandsTests
 
             Assert.Equal(2, dialogs.ShowErrorCallCount);
             Assert.Equal(initialCount, vm.Presets.Count);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void MachineSettings_ImportJsonCommand_NonDefaultCustomGCode_PromptsAndRespectsAcceptResetAndCancel()
+    {
+        string tempDir = CreateTempDirectory();
+        try
+        {
+            var store = new JsonStore(tempDir);
+            string importPath = Path.Combine(tempDir, "custom_gcode_profiles.json");
+            File.WriteAllText(importPath, """
+                [
+                  {
+                    "Name": "Air Assist Laser",
+                    "WorkAreaWidthMm": 400,
+                    "WorkAreaHeightMm": 400,
+                    "JobStartGCode": "G21\n$32=0\nM8",
+                    "JobEndGCode": "M9\nM3 S1000\nM2"
+                  }
+                ]
+                """);
+
+            // Cancel aborts import without adding profile
+            var dialogs = new FakeDialogService
+            {
+                OpenFileResult = importPath,
+                CustomGCodeImportResult = CustomGCodeImportChoice.Cancel
+            };
+            var vm = new MachineSettingsViewModel(store, null, dialogs);
+            int initialCount = vm.Profiles.Count;
+
+            vm.ImportJsonCommand.Execute(null);
+
+            Assert.Single(dialogs.CustomGCodeImportCalls);
+            var promptedProfile = Assert.Single(dialogs.CustomGCodeImportCalls[0]);
+            Assert.Equal("Air Assist Laser", promptedProfile.ProfileName);
+            Assert.Equal("G21\nM8", promptedProfile.JobStartGCode);
+            Assert.Equal("M9\nM2", promptedProfile.JobEndGCode);
+            Assert.Equal(initialCount, vm.Profiles.Count);
+
+            // ResetToDefaults imports profile with safe default JobStartGCode and JobEndGCode
+            dialogs.CustomGCodeImportResult = CustomGCodeImportChoice.ResetToDefaults;
+            vm.ImportJsonCommand.Execute(null);
+
+            Assert.Equal(2, dialogs.CustomGCodeImportCalls.Count);
+            Assert.Equal(initialCount + 1, vm.Profiles.Count);
+            var resetProfile = vm.Profiles[^1];
+            Assert.Equal(MachineProfileLimits.DefaultJobStartGCode, resetProfile.JobStartGCode);
+            Assert.Equal(MachineProfileLimits.DefaultJobEndGCode, resetProfile.JobEndGCode);
+
+            // AcceptCustomGCode imports profile with sanitized benign custom G-code
+            dialogs.CustomGCodeImportResult = CustomGCodeImportChoice.AcceptCustomGCode;
+            vm.ImportJsonCommand.Execute(null);
+
+            Assert.Equal(3, dialogs.CustomGCodeImportCalls.Count);
+            Assert.Equal(initialCount + 2, vm.Profiles.Count);
+            var acceptedProfile = vm.Profiles[^1];
+            Assert.Equal("G21\nM8", acceptedProfile.JobStartGCode);
+            Assert.Equal("M9\nM2", acceptedProfile.JobEndGCode);
         }
         finally
         {

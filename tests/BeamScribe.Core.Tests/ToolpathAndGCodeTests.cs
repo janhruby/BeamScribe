@@ -1203,6 +1203,7 @@ public class ToolpathAndGCodeTests
                 "G0 X0 Y0",
                 "M9",
                 "; park head",
+                "M5",
                 "M2"
             },
             absLines.Skip(1).ToArray());
@@ -1227,6 +1228,7 @@ public class ToolpathAndGCodeTests
                 "G90",
                 "M9",
                 "; park head",
+                "M5",
                 "M2"
             },
             relLines.Skip(1).ToArray());
@@ -1260,6 +1262,8 @@ public class ToolpathAndGCodeTests
             {
                 "; Machine: Bare (200x200 mm)",
                 "; Origin Mode: AbsoluteCoords",
+                "G21",
+                "M5",
                 "M4 S0",
                 "; Absolute positioning",
                 "G90",

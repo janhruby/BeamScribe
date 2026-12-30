@@ -1,0 +1,124 @@
+<Window x:Class="BeamScribe.App.Views.CustomGCodeImportDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Review Imported Custom G-Code"
+        Icon="/Assets/BeamScribe.ico"
+        Width="560"
+        MinWidth="460"
+        SizeToContent="Height"
+        MaxHeight="640"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BgWindowBrush}"
+        AutomationProperties.Name="Review Imported Custom G-Code"
+        AutomationProperties.HelpText="Review non-default Job Start and Job End G-code from imported machine profiles, then accept custom G-code, reset to defaults, or cancel.">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="12"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="14"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0"
+                Background="{StaticResource DangerSurfaceBrush}"
+                BorderBrush="{StaticResource DangerBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="12,10">
+            <StackPanel>
+                <TextBlock Text="Imported Profiles Contain Custom G-Code"
+                           FontSize="14"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource DangerTextBrush}"/>
+                <TextBlock Text="One or more imported machine profiles include non-default Job Start or Job End G-code. Review the exact commands below before accepting them, reset them to safe defaults, or cancel the import."
+                           FontSize="12"
+                           Foreground="#E5E7EB"
+                           TextWrapping="Wrap"
+                           Margin="0,4,0,0"/>
+            </StackPanel>
+        </Border>
+
+        <Border Grid.Row="2"
+                Background="{StaticResource BgPanelBrush}"
+                BorderBrush="{StaticResource BorderBrushDark}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="12">
+            <ScrollViewer MaxHeight="300"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Auto">
+                <ItemsControl x:Name="ProfilesList">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border BorderBrush="{StaticResource BorderBrushDark}"
+                                    BorderThickness="0,0,0,1"
+                                    Padding="0,0,0,8"
+                                    Margin="0,0,0,8">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding ProfileName}"
+                                               FontSize="13"
+                                               FontWeight="SemiBold"
+                                               Margin="0,0,0,6"/>
+                                    <StackPanel Visibility="{Binding HasCustomStart, Converter={StaticResource BoolToVis}}"
+                                                Margin="0,0,0,6">
+                                        <TextBlock Text="Job Start G-Code:"
+                                                   FontSize="11"
+                                                   Foreground="{StaticResource TextMutedBrush}"
+                                                   Margin="0,0,0,2"/>
+                                        <TextBlock Text="{Binding JobStartGCode}"
+                                                   FontFamily="Consolas"
+                                                   FontSize="11"
+                                                   Foreground="#F3F4F6"
+                                                   TextWrapping="NoWrap"/>
+                                    </StackPanel>
+                                    <StackPanel Visibility="{Binding HasCustomEnd, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="Job End G-Code:"
+                                                   FontSize="11"
+                                                   Foreground="{StaticResource TextMutedBrush}"
+                                                   Margin="0,0,0,2"/>
+                                        <TextBlock Text="{Binding JobEndGCode}"
+                                                   FontFamily="Consolas"
+                                                   FontSize="11"
+                                                   Foreground="#F3F4F6"
+                                                   TextWrapping="NoWrap"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </Border>
+
+        <StackPanel Grid.Row="4"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right">
+            <Button x:Name="CancelButton"
+                    Content="Cancel"
+                    IsCancel="True"
+                    Style="{StaticResource CompactButtonStyle}"
+                    MinWidth="88"
+                    Margin="0,0,8,0"
+                    Click="OnCancelClick"
+                    AutomationProperties.Name="Cancel"
+                    AutomationProperties.HelpText="Cancel importing these machine profiles."/>
+            <Button x:Name="ResetToDefaultsButton"
+                    Content="Reset to Defaults"
+                    Style="{StaticResource CompactButtonStyle}"
+                    MinWidth="124"
+                    Margin="0,0,8,0"
+                    Click="OnResetToDefaultsClick"
+                    AutomationProperties.Name="Reset to Defaults"
+                    AutomationProperties.HelpText="Import the profiles but replace custom G-code with safe defaults."/>
+            <Button x:Name="AcceptButton"
+                    Content="Accept Custom G-Code"
+                    Style="{StaticResource AccentButtonStyle}"
+                    MinWidth="148"
+                    Click="OnAcceptClick"
+                    AutomationProperties.Name="Accept Custom G-Code"
+                    AutomationProperties.HelpText="Accept and import the reviewed custom G-code commands."/>
+        </StackPanel>
+    </Grid>
+</Window>

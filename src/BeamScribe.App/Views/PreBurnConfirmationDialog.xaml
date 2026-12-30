@@ -139,6 +139,52 @@
             </Border>
         </Grid>
 
+        <!-- Active Custom G-Code Section -->
+        <Border Grid.Row="6"
+                Visibility="{Binding HasCustomGCode, Converter={StaticResource BoolToVis}}"
+                Background="{StaticResource BgPanelBrush}"
+                BorderBrush="{StaticResource DangerBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="12,10">
+            <StackPanel>
+                <TextBlock Text="Active Custom G-Code"
+                           FontSize="12"
+                           FontWeight="SemiBold"
+                           Foreground="{StaticResource DangerTextBrush}"
+                           Margin="0,0,0,6"/>
+                <ScrollViewer MaxHeight="120"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <StackPanel Visibility="{Binding HasCustomJobStartGCode, Converter={StaticResource BoolToVis}}"
+                                    Margin="0,0,0,6">
+                            <TextBlock Text="Job Start G-Code:"
+                                       FontSize="11"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       Margin="0,0,0,2"/>
+                            <TextBlock Text="{Binding CustomJobStartGCodeText}"
+                                       FontFamily="Consolas"
+                                       FontSize="11"
+                                       Foreground="#F3F4F6"
+                                       TextWrapping="NoWrap"/>
+                        </StackPanel>
+                        <StackPanel Visibility="{Binding HasCustomJobEndGCode, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="Job End G-Code:"
+                                       FontSize="11"
+                                       Foreground="{StaticResource TextMutedBrush}"
+                                       Margin="0,0,0,2"/>
+                            <TextBlock Text="{Binding CustomJobEndGCodeText}"
+                                       FontFamily="Consolas"
+                                       FontSize="11"
+                                       Foreground="#F3F4F6"
+                                       TextWrapping="NoWrap"/>
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </StackPanel>
+        </Border>
+
         <!-- Action Buttons (Safe Cancel focused by default) -->
         <StackPanel Grid.Row="8"
                     Orientation="Horizontal"

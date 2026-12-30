@@ -25,11 +25,11 @@ public static class GCodeEmitter
             $"; Origin Mode: {originMode}"
         };
 
-        AppendCustomGCodeLines(lines, profile.JobStartGCode);
+        AppendJobStartGCodeWithSafetyFraming(lines, profile.JobStartGCode);
 
         if (job.Moves.Count == 0)
         {
-            AppendCustomGCodeLines(lines, profile.JobEndGCode);
+            AppendJobEndGCodeWithSafetyShutoff(lines, profile.JobEndGCode);
             return lines;
         }
 
@@ -79,7 +79,7 @@ public static class GCodeEmitter
             writer.ReturnToOrigin();
         }
         writer.WriteModeFooter();
-        AppendCustomGCodeLines(lines, profile.JobEndGCode);
+        AppendJobEndGCodeWithSafetyShutoff(lines, profile.JobEndGCode);
         return lines;
     }
 
@@ -510,11 +510,70 @@ public static class GCodeEmitter
         }
     }
 
-    private static void AppendCustomGCodeLines(List<string> lines, string? gcode)
+    private static void AppendJobStartGCodeWithSafetyFraming(List<string> lines, string? gcode)
     {
+        var customLines = ExtractSafeCustomGCodeLines(gcode);
+        lines.AddRange(customLines);
+
+        // Guarantee millimeter mode (G21) and laser-off (M5) after JobStartGCode and before any motion.
+        // Avoid duplicating G21/M5 when the custom start block already ends with G21 followed by M5.
+        var nonCommentStart = customLines
+            .Select(MachineProfileLimits.StripGCodeComments)
+            .Where(s => !string.IsNullOrEmpty(s))
+            .ToList();
+
+        bool endsWithG21ThenM5 = nonCommentStart.Count >= 2 &&
+            IsExactCommand(nonCommentStart[^2], "G21") &&
+            IsExactCommand(nonCommentStart[^1], "M5");
+
+        if (!endsWithG21ThenM5)
+        {
+            lines.Add("G21");
+            lines.Add("M5");
+        }
+    }
+
+    private static void AppendJobEndGCodeWithSafetyShutoff(List<string> lines, string? gcode)
+    {
+        var customLines = ExtractSafeCustomGCodeLines(gcode);
+        bool hasCustomCommandSinceM5 = false;
+
+        for (int i = 0; i < customLines.Count; i++)
+        {
+            string line = customLines[i];
+            string stripped = MachineProfileLimits.StripGCodeComments(line);
+            bool isProgramEnd = IsProgramEndCommand(stripped);
+
+            if (isProgramEnd)
+            {
+                if (hasCustomCommandSinceM5)
+                {
+                    lines.Add("M5");
+                    hasCustomCommandSinceM5 = false;
+                }
+                lines.Add(line);
+                continue;
+            }
+
+            lines.Add(line);
+            if (!string.IsNullOrEmpty(stripped))
+            {
+                hasCustomCommandSinceM5 = !IsExactCommand(stripped, "M5");
+            }
+        }
+
+        if (hasCustomCommandSinceM5)
+        {
+            lines.Add("M5");
+        }
+    }
+
+    private static List<string> ExtractSafeCustomGCodeLines(string? gcode)
+    {
+        var result = new List<string>();
         if (string.IsNullOrWhiteSpace(gcode))
         {
-            return;
+            return result;
         }
 
         using var reader = new StringReader(gcode);
@@ -532,11 +591,29 @@ public static class GCodeEmitter
             }
 
             string cleaned = sb.ToString().Trim();
-            if (!string.IsNullOrEmpty(cleaned))
+            if (!string.IsNullOrEmpty(cleaned) && !MachineProfileLimits.IsProhibitedCustomGCodeLine(cleaned))
             {
-                lines.Add(cleaned);
+                result.Add(cleaned);
             }
         }
+
+        return result;
+    }
+
+    private static bool IsExactCommand(string strippedLine, string expectedCommand) =>
+        string.Equals(strippedLine.Trim(), expectedCommand, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsProgramEndCommand(string strippedLine)
+    {
+        if (string.IsNullOrEmpty(strippedLine))
+        {
+            return false;
+        }
+
+        string compact = new string(strippedLine.Where(c => !char.IsWhiteSpace(c)).ToArray());
+        return string.Equals(compact, "M2", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(compact, "M02", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(compact, "M30", StringComparison.OrdinalIgnoreCase);
     }
 
     private static void EmitAirAssistTransition(List<string> lines, AirAssistMode current, AirAssistMode target)

@@ -47,6 +47,12 @@ public partial class PreBurnConfirmationViewModel : ObservableObject
 
     public IReadOnlyList<string> Warnings => Summary.Warnings;
 
+    public bool HasCustomJobStartGCode => !string.IsNullOrWhiteSpace(Summary.CustomJobStartGCode);
+    public bool HasCustomJobEndGCode => !string.IsNullOrWhiteSpace(Summary.CustomJobEndGCode);
+    public bool HasCustomGCode => HasCustomJobStartGCode || HasCustomJobEndGCode;
+    public string CustomJobStartGCodeText => Summary.CustomJobStartGCode ?? string.Empty;
+    public string CustomJobEndGCodeText => Summary.CustomJobEndGCode ?? string.Empty;
+
     public PreBurnConfirmationViewModel(PreBurnSummary summary)
     {
         Summary = summary ?? throw new ArgumentNullException(nameof(summary));
