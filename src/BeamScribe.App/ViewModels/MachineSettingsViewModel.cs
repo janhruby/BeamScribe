@@ -56,7 +56,6 @@ public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
     [ObservableProperty] public partial OriginMode DefaultOriginMode { get; set; }
     [ObservableProperty] public partial bool HasHoming { get; set; }
     [ObservableProperty] public partial bool HomeBeforeStart { get; set; }
-    [ObservableProperty] public partial bool ReturnToOriginOnFinish { get; set; }
 
     [ObservableProperty]
     [CustomValidation(typeof(MachineProfileEditorViewModel), nameof(ValidateFramePowerPercent))]
@@ -146,7 +145,6 @@ public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
         DefaultOriginMode = model.DefaultOriginMode;
         HasHoming = model.HasHoming;
         HomeBeforeStart = model.HomeBeforeStart;
-        ReturnToOriginOnFinish = model.ReturnToOriginOnFinish;
         FramePowerPercentText = model.FramePowerPercent.ToString(CultureInfo.InvariantCulture);
         FrameSpeedMmPerMinText = model.FrameSpeedMmPerMin.ToString(CultureInfo.InvariantCulture);
         FirePowerPercentText = model.FirePowerPercent.ToString(CultureInfo.InvariantCulture);
@@ -240,7 +238,6 @@ public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
         Model.DefaultOriginMode = DefaultOriginMode;
         Model.HasHoming = HasHoming;
         Model.HomeBeforeStart = HomeBeforeStart;
-        Model.ReturnToOriginOnFinish = ReturnToOriginOnFinish;
         Model.FramePowerPercent = ValidationParsing.ParseDoubleOrDefault(FramePowerPercentText, Model.FramePowerPercent);
         Model.FrameSpeedMmPerMin = ValidationParsing.ParseDoubleOrDefault(FrameSpeedMmPerMinText, Model.FrameSpeedMmPerMin);
         Model.FirePowerPercent = ValidationParsing.ParseDoubleOrDefault(FirePowerPercentText, Model.FirePowerPercent);

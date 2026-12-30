@@ -99,7 +99,7 @@ Use the per-profile **Job Start G-Code** and **Job End G-Code** fields in **Sett
   M5
   G4 P3
   ```
-- **Job End G-Code** (runs after `M5`, automatic `M9`, and return to origin):
+- **Job End G-Code** (runs directly after the last job move, before automatic `M9`, `G90`, `G1 S0`, and `M5`):
   ```gcode
   G4 P15
   M2
@@ -159,7 +159,7 @@ actions:
 If your GRBL controller breaks out coolant pins (for example to a relay or ESPHome binary sensor):
 
 - **Per layer:** Set **Air Assist** in the Cuts / Layers panel (or in **Presets...**) to `Off`, `M8Flood` (`M8`), `M7Mist` (`M7`), or `M7AndM8` (both).
-- **Safe GRBL transitions:** Because `M9` turns off both `M7` and `M8` in GRBL 1.1, BeamScribe turns the laser off before switching modes, emits `M9` when disabling any active channel, and automatically emits `M9` after `M5` at the end of a job.
+- **Safe GRBL transitions:** Because `M9` turns off both `M7` and `M8` in GRBL 1.1, BeamScribe turns the laser off before switching modes, emits `M9` when disabling any active channel, and automatically emits `M9` after **Job End G-Code** (before `G90`, `G1 S0`, and `M5`) at the end of a job.
 - **Manual control:** Use **M7 Mist**, **M8 Air**, and **M9 Off** in the **Move / Jog** tab. Active outputs highlight automatically based on GRBL `A:` accessory status reports, and **STOP** sends `M9` immediately after `M5`.
 - **Default behavior:** Layers default to `Off`, so no `M7`/`M8`/`M9` lines are emitted unless you enable them (leaving manual `M8`/`M9` in **Job Start / End G-Code** unaffected).
 

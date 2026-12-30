@@ -31,7 +31,6 @@ public sealed class MachineProfile
     public bool HasHoming { get; set; } = true;
     public bool HomeBeforeStart { get; set; } = true;
     public OriginMode DefaultOriginMode { get; set; } = OriginMode.AbsoluteCoords;
-    public bool ReturnToOriginOnFinish { get; set; } = true;
     public double FramePowerPercent { get; set; } = 1.5;
     public double FrameSpeedMmPerMin { get; set; } = 3000.0;
     public double FirePowerPercent { get; set; } = 1.5;
@@ -66,7 +65,6 @@ public sealed class MachineProfile
         HasHoming = HasHoming,
         HomeBeforeStart = HomeBeforeStart,
         DefaultOriginMode = DefaultOriginMode,
-        ReturnToOriginOnFinish = ReturnToOriginOnFinish,
         FramePowerPercent = FramePowerPercent,
         FrameSpeedMmPerMin = FrameSpeedMmPerMin,
         FirePowerPercent = FirePowerPercent,

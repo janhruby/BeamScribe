@@ -157,7 +157,6 @@ public sealed class JsonStore
             HasHoming = true,
             HomeBeforeStart = true,
             DefaultOriginMode = OriginMode.AbsoluteCoords,
-            ReturnToOriginOnFinish = true,
             FramePowerPercent = 1.5,
             FrameSpeedMmPerMin = 3000,
             FirePowerPercent = 1.5,

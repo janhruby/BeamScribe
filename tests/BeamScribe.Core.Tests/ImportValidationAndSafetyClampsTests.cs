@@ -463,9 +463,11 @@ public class ImportValidationAndSafetyClampsTests
         Assert.True(idxM8 < idxG21 && idxG21 < idxStartM5 && idxStartM5 < idxLaserEnable);
 
         int idxM9 = lines.IndexOf("M9");
-        int idxFinalM5 = lines.LastIndexOf("M5");
         int idxM2 = lines.IndexOf("M2");
-        Assert.True(idxM9 < idxFinalM5 && idxFinalM5 < idxM2);
+        int idxG1S0 = lines.LastIndexOf("G1 S0");
+        int idxFinalM5 = lines.LastIndexOf("M5");
+        Assert.True(idxM9 < idxM2 && idxM2 < idxG1S0 && idxG1S0 < idxFinalM5);
+        Assert.Equal(lines.Count - 1, idxFinalM5);
     }
 
     private sealed class AckingRecordingGrblTransport : IGrblTransport
