@@ -101,88 +101,74 @@ public partial class MainWindow : Window
     private void OnTransformValidationAnnouncementRequested(object? sender, string message)
         => LiveRegionHelper.Announce(TransformValidationSummaryText);
 
-    private void OnPositionBoxKeyDown(object sender, KeyEventArgs e)
+    private void OnTransformBoxKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key is not (Key.Enter or Key.Escape))
+        {
+            return;
+        }
+
+        Action apply;
+        string propertyName;
+
+        if (ReferenceEquals(sender, NumXBox))
+        {
+            apply = () => ViewModel.TransformBar.ApplyPositionOrSize(false, false);
+            propertyName = nameof(TransformBarViewModel.NumX);
+        }
+        else if (ReferenceEquals(sender, NumYBox))
+        {
+            apply = () => ViewModel.TransformBar.ApplyPositionOrSize(false, false);
+            propertyName = nameof(TransformBarViewModel.NumY);
+        }
+        else if (ReferenceEquals(sender, NumWBox))
+        {
+            apply = () => ViewModel.TransformBar.ApplyPositionOrSize(true, false);
+            propertyName = nameof(TransformBarViewModel.NumW);
+        }
+        else if (ReferenceEquals(sender, NumHBox))
+        {
+            apply = () => ViewModel.TransformBar.ApplyPositionOrSize(false, true);
+            propertyName = nameof(TransformBarViewModel.NumH);
+        }
+        else if (ReferenceEquals(sender, NumRotBox))
+        {
+            apply = ViewModel.TransformBar.ApplyRotation;
+            propertyName = nameof(TransformBarViewModel.NumRot);
+        }
+        else if (ReferenceEquals(sender, NumCornerBox))
+        {
+            apply = ViewModel.TransformBar.ApplyCornerRadius;
+            propertyName = nameof(TransformBarViewModel.NumCornerRadius);
+        }
+        else
+        {
+            return;
+        }
+
         if (e.Key == Key.Enter)
         {
-            ViewModel.TransformBar.ApplyPositionOrSize(false, false);
-            e.Handled = true;
+            apply();
         }
-        else if (e.Key == Key.Escape)
+        else
         {
-            string prop = ReferenceEquals(sender, NumYBox) ? nameof(TransformBarViewModel.NumY) : nameof(TransformBarViewModel.NumX);
-            CancelTransformBoxEdit(sender as TextBox, prop);
-            e.Handled = true;
+            CancelTransformBoxEdit(sender as TextBox, propertyName);
         }
+
+        e.Handled = true;
     }
 
     private void OnPositionBoxLostFocus(object sender, RoutedEventArgs e)
         => ViewModel.TransformBar.ApplyPositionOrSize(false, false);
 
-    private void OnWidthBoxKeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Enter)
-        {
-            ViewModel.TransformBar.ApplyPositionOrSize(true, false);
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Escape)
-        {
-            CancelTransformBoxEdit(sender as TextBox, nameof(TransformBarViewModel.NumW));
-            e.Handled = true;
-        }
-    }
-
     private void OnWidthBoxLostFocus(object sender, RoutedEventArgs e)
         => ViewModel.TransformBar.ApplyPositionOrSize(true, false);
-
-    private void OnHeightBoxKeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Enter)
-        {
-            ViewModel.TransformBar.ApplyPositionOrSize(false, true);
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Escape)
-        {
-            CancelTransformBoxEdit(sender as TextBox, nameof(TransformBarViewModel.NumH));
-            e.Handled = true;
-        }
-    }
 
     private void OnHeightBoxLostFocus(object sender, RoutedEventArgs e)
         => ViewModel.TransformBar.ApplyPositionOrSize(false, true);
 
-    private void OnRotBoxKeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Enter)
-        {
-            ViewModel.TransformBar.ApplyRotation();
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Escape)
-        {
-            CancelTransformBoxEdit(sender as TextBox, nameof(TransformBarViewModel.NumRot));
-            e.Handled = true;
-        }
-    }
-
     private void OnRotBoxLostFocus(object sender, RoutedEventArgs e)
         => ViewModel.TransformBar.ApplyRotation();
-
-    private void OnCornerBoxKeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Enter)
-        {
-            ViewModel.TransformBar.ApplyCornerRadius();
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Escape)
-        {
-            CancelTransformBoxEdit(sender as TextBox, nameof(TransformBarViewModel.NumCornerRadius));
-            e.Handled = true;
-        }
-    }
 
     private void OnCornerBoxLostFocus(object sender, RoutedEventArgs e)
         => ViewModel.TransformBar.ApplyCornerRadius();
