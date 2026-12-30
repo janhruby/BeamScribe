@@ -407,12 +407,12 @@ public class ImportValidationAndSafetyClampsTests
             var job = new ToolpathJob { Bounds = new Rect2D(10, 10, 20, 10) };
             job.Moves.Add(new ToolpathMove(new Point2D(10, 10), new Point2D(30, 20), IsTravel: false, IsOverscan: false, FeedRate: 1200, PowerS: 500, LayerId: Guid.NewGuid()));
 
-            List<string> emitted = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+            List<string> emitted = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
 
             var ackTransport = new AckingRecordingGrblTransport();
             using var ackController = new GrblController(transportFactory: _ => ackTransport);
-            await ackController.ConnectAsync("TEST", 115200);
-            await ackController.StreamJobAsync(emitted);
+            await ackController.ConnectAsync("TEST", 115200, TestContext.Current.CancellationToken);
+            await ackController.StreamJobAsync(emitted, externalCt: TestContext.Current.CancellationToken);
 
             int idxGrblSetting = ackTransport.SentLines.IndexOf("$32=0");
             int idxInchMode = ackTransport.SentLines.IndexOf("G20");
@@ -447,7 +447,7 @@ public class ImportValidationAndSafetyClampsTests
         var job = new ToolpathJob { Bounds = new Rect2D(0, 0, 10, 10) };
         job.Moves.Add(new ToolpathMove(new Point2D(0, 0), new Point2D(10, 10), IsTravel: false, IsOverscan: false, FeedRate: 1000, PowerS: 300, LayerId: Guid.NewGuid()));
 
-        var lines = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+        var lines = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
 
         Assert.DoesNotContain("$32=0", lines);
         Assert.DoesNotContain("G20", lines);
