@@ -623,9 +623,27 @@
                                             <DataTrigger Binding="{Binding Machine.IsConnected}" Value="True">
                                                 <Setter Property="Content" Value="Disconnect"/>
                                                 <Setter Property="Background" Value="{StaticResource SuccessBrush}"/>
+                                                <Setter Property="BorderBrush" Value="#1EA952"/>
+                                                <Setter Property="BorderThickness" Value="1"/>
                                                 <Setter Property="Foreground" Value="White"/>
-                                                <Setter Property="Template" Value="{StaticResource SuccessButtonTemplate}"/>
+                                                <Setter Property="Template" Value="{StaticResource SemanticButtonTemplate}"/>
                                             </DataTrigger>
+                                            <MultiDataTrigger>
+                                                <MultiDataTrigger.Conditions>
+                                                    <Condition Binding="{Binding Machine.IsConnected}" Value="True"/>
+                                                    <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                                </MultiDataTrigger.Conditions>
+                                                <Setter Property="Background" Value="{StaticResource SuccessHoverBrush}"/>
+                                                <Setter Property="BorderBrush" Value="#2BC464"/>
+                                            </MultiDataTrigger>
+                                            <MultiDataTrigger>
+                                                <MultiDataTrigger.Conditions>
+                                                    <Condition Binding="{Binding Machine.IsConnected}" Value="True"/>
+                                                    <Condition Binding="{Binding IsPressed, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                                </MultiDataTrigger.Conditions>
+                                                <Setter Property="Background" Value="{StaticResource SuccessPressedBrush}"/>
+                                                <Setter Property="BorderBrush" Value="#0F662E"/>
+                                            </MultiDataTrigger>
                                         </Style.Triggers>
                                     </Style>
                                 </Button.Style>
@@ -766,9 +784,27 @@
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding Machine.IsMistCoolantActive}" Value="True">
                                                     <Setter Property="Background" Value="{StaticResource SuccessBrush}"/>
+                                                    <Setter Property="BorderBrush" Value="#1EA952"/>
+                                                    <Setter Property="BorderThickness" Value="1"/>
                                                     <Setter Property="Foreground" Value="White"/>
-                                                    <Setter Property="Template" Value="{StaticResource SuccessButtonTemplate}"/>
+                                                    <Setter Property="Template" Value="{StaticResource SemanticButtonTemplate}"/>
                                                 </DataTrigger>
+                                                <MultiDataTrigger>
+                                                    <MultiDataTrigger.Conditions>
+                                                        <Condition Binding="{Binding Machine.IsMistCoolantActive}" Value="True"/>
+                                                        <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                                    </MultiDataTrigger.Conditions>
+                                                    <Setter Property="Background" Value="{StaticResource SuccessHoverBrush}"/>
+                                                    <Setter Property="BorderBrush" Value="#2BC464"/>
+                                                </MultiDataTrigger>
+                                                <MultiDataTrigger>
+                                                    <MultiDataTrigger.Conditions>
+                                                        <Condition Binding="{Binding Machine.IsMistCoolantActive}" Value="True"/>
+                                                        <Condition Binding="{Binding IsPressed, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                                    </MultiDataTrigger.Conditions>
+                                                    <Setter Property="Background" Value="{StaticResource SuccessPressedBrush}"/>
+                                                    <Setter Property="BorderBrush" Value="#0F662E"/>
+                                                </MultiDataTrigger>
                                             </Style.Triggers>
                                         </Style>
                                     </Button.Style>
@@ -780,9 +816,27 @@
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding Machine.IsFloodCoolantActive}" Value="True">
                                                     <Setter Property="Background" Value="{StaticResource SuccessBrush}"/>
+                                                    <Setter Property="BorderBrush" Value="#1EA952"/>
+                                                    <Setter Property="BorderThickness" Value="1"/>
                                                     <Setter Property="Foreground" Value="White"/>
-                                                    <Setter Property="Template" Value="{StaticResource SuccessButtonTemplate}"/>
+                                                    <Setter Property="Template" Value="{StaticResource SemanticButtonTemplate}"/>
                                                 </DataTrigger>
+                                                <MultiDataTrigger>
+                                                    <MultiDataTrigger.Conditions>
+                                                        <Condition Binding="{Binding Machine.IsFloodCoolantActive}" Value="True"/>
+                                                        <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                                    </MultiDataTrigger.Conditions>
+                                                    <Setter Property="Background" Value="{StaticResource SuccessHoverBrush}"/>
+                                                    <Setter Property="BorderBrush" Value="#2BC464"/>
+                                                </MultiDataTrigger>
+                                                <MultiDataTrigger>
+                                                    <MultiDataTrigger.Conditions>
+                                                        <Condition Binding="{Binding Machine.IsFloodCoolantActive}" Value="True"/>
+                                                        <Condition Binding="{Binding IsPressed, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                                    </MultiDataTrigger.Conditions>
+                                                    <Setter Property="Background" Value="{StaticResource SuccessPressedBrush}"/>
+                                                    <Setter Property="BorderBrush" Value="#0F662E"/>
+                                                </MultiDataTrigger>
                                             </Style.Triggers>
                                         </Style>
                                     </Button.Style>
