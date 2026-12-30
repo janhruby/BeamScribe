@@ -23,14 +23,15 @@
 
 - **Design & Vector Editing** — Draw lines, rectangles, rounded rectangles, circles/ellipses, and vector text on a zoomable millimeter canvas. Edit position, size, rotation, and corner radius with 9-point anchoring and aspect-ratio lock. Includes **inflate/deflate closed-geometry offset**, grid arrays, align, flip, group/ungroup, and multi-level undo/redo.
 - **SVG & DXF Import** — Import vector files with automatic color-to-layer mapping. A pre-import validation dialog catches common issues—like scale mismatches, open paths, unoutlined text, and duplicate lines—before changing your project.
-- **Layers & Material Presets** — Organize jobs into color-coded **Line** (cut/score), **Dashed**, and **Fill** (hatch engrave) layers with per-layer speed, power, passes, kerf offset, and overscan. Save and reuse settings in the built-in Material Presets Library.
-- **Toolpath Preview & G-Code** — Cuts inner holes before outer contours, optimizes travel order, previews toolpaths with interactive move scrubbing, and exports `.gcode` / `.nc`.
-- **GRBL 1.1 Machine Control** — Connect over USB serial with live position readouts, framing, jogging, homing, low-power focus fire, emergency stop, and a command console. Includes a built-in **Virtual GRBL Simulator** for testing jobs without hardware connected.
+- **Layers & Material Presets** — Organize jobs into color-coded **Line** (cut/score), **Dashed**, and **Fill** (hatch engrave) layers with per-layer speed, power, passes, kerf offset, overscan, and **native GRBL air assist / coolant (`M7`, `M8`, `M9`)**. Save and reuse settings in the built-in Material Presets Library.
+- **Toolpath Preview & G-Code** — Cuts inner holes before outer contours, optimizes travel order, emits minimal `M7`/`M8`/`M9` transitions (with automatic `M9` shutoff at job end), supports configurable **Job Start / Job End G-Code** per machine profile (including `G4 P<seconds>` dwell delays), previews toolpaths with interactive move scrubbing, and exports `.gcode` / `.nc`.
+- **GRBL 1.1 Machine Control** — Connect over USB serial with live position and accessory (`A:FM`) readouts, framing, jogging, homing, low-power focus fire, manual **`M7 Mist` / `M8 Air` / `M9 Off`** controls, emergency stop (`0x18` + `M5` + `M9`), and a command console. Includes a built-in **Virtual GRBL Simulator** for testing jobs (including `M7`/`M8`/`M9` coolant state) without hardware connected.
+- **Home Assistant & Job Lifecycle Webhooks** — Optionally trigger HTTP `POST` webhooks on `job_start`, `job_end`, `job_error`, and `job_estop` to automate external air-assist compressors, fume extractors, and workshop lighting.
 
 ## Getting Started
 
 ### Download
-Grab the latest Windows installer (`BeamScribe-win-Setup.exe`, ~26 MB) from [GitHub Releases](https://github.com/janhruby/BeamScribe/releases/latest). Installed builds support delta auto-updates via `Help → Check for Updates...` (the optional startup update check is the app's only network call and can be disabled under `Help → Check for Updates on Startup`).
+Grab the latest Windows installer (`BeamScribe-win-Setup.exe`, ~26 MB) from [GitHub Releases](https://github.com/janhruby/BeamScribe/releases/latest). Installed builds support delta auto-updates via `Help → Check for Updates...` (the optional startup update check can be disabled under `Help → Check for Updates on Startup`; optional job lifecycle webhooks are disabled by default and only call the URL you configure).
 
 - **System Requirements:** Windows 10 (build 19041+) or Windows 11 (`x64`). The installer automatically downloads and installs the **.NET 10 Desktop Runtime (x64)** if missing.
 - **Try Without a Laser:** No hardware plugged in? Select **`[Virtual GRBL Simulator]`** in the Port dropdown to import SVG/DXF files, inspect the pre-import validation dialog, scrub toolpaths, and run a simulated job safely.
@@ -48,11 +49,125 @@ dotnet run --project src/BeamScribe.App/BeamScribe.App.csproj -c Release
 
 For contributor build, format, and test commands, see [AGENTS.md](AGENTS.md).
 
+## Home Assistant & Air Assist / Extraction
+
+BeamScribe supports both **network-controlled smart plugs via Home Assistant webhooks** and **native GRBL `M7`/`M8`/`M9` coolant commands**.
+
+### 1. Job Lifecycle Webhooks (Home Assistant)
+
+Configure webhooks per machine profile in **Settings → Machine Profiles → Job Lifecycle Webhooks (Home Assistant)**:
+
+- **Enable job lifecycle webhooks (HTTP POST)** — Disabled by default.
+- **Webhook URL** — Target `http://` or `https://` endpoint, e.g.:
+  - Single automation URL: `http://homeassistant.local:8123/api/webhook/beamscribe_job`
+  - Per-event URL template: `http://homeassistant.local:8123/api/webhook/beamscribe_{event}` (`{event}` is replaced with the event name below).
+- **Webhook Timeout (s)** — `1`–`30` seconds (default `5` s).
+- **Abort job if start webhook fails** — Recommended for air assist. When enabled, a failed or timed-out `job_start` webhook blocks homing and cutting.
+
+Frame traces (**Frame Bounds**) do **not** trigger job webhooks.
+
+| Event | When it fires | Typical action |
+| :--- | :--- | :--- |
+| `job_start` | Before homing (`$H`) and streaming G-code | Turn ON air assist and fume extraction |
+| `job_end` | After the final G-code line completes (including `Job End G-Code`) | Turn OFF air assist immediately; turn OFF extraction after a purge cooldown |
+| `job_error` | When a job fails or is cancelled mid-run | Turn OFF air assist; keep extraction running for a purge delay |
+| `job_estop` | When **STOP** (E-Stop) is pressed during a job | Turn OFF air assist; keep extraction running for an extended purge delay (never blocks GRBL `0x18` + `M5` + `M9`) |
+
+Each `POST` sends a JSON body (`application/json`):
+
+```json
+{
+  "event": "job_start",
+  "timestampUtc": "2026-12-30T07:30:00+00:00",
+  "machineName": "Vevor 400x400 GRBL",
+  "portName": "COM3",
+  "originMode": "AbsoluteCoords",
+  "moveCount": 142,
+  "estimatedDurationSeconds": 95.4,
+  "usesNativeAirAssist": true,
+  "reason": null
+}
+```
+
+#### Spin-Up & Post-Run Purge Delays (Custom Job Start / End G-Code)
+
+Use the per-profile **Job Start G-Code** and **Job End G-Code** fields in **Settings → Machine Profiles** to add GRBL dwell delays (`G4 P<seconds>`) when you want the machine to wait for air pressure or airflow to stabilize:
+
+- **Job Start G-Code** (runs before `M3`/`M4` and `G90`/`G91`):
+  ```gcode
+  G21
+  M5
+  G4 P3
+  ```
+- **Job End G-Code** (runs after `M5`, automatic `M9`, and return to origin):
+  ```gcode
+  G4 P15
+  M2
+  ```
+
+#### Example Home Assistant Automation
+
+Using `mode: restart` ensures a new `job_start` automatically cancels any pending extractor shutoff timer from the previous job:
+
+```yaml
+alias: Laser Air Assist & Extraction
+mode: restart
+triggers:
+  - trigger: webhook
+    webhook_id: beamscribe_job
+    allowed_methods: [POST]
+    local_only: true
+actions:
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: "{{ trigger.json.event == 'job_start' }}"
+        sequence:
+          - action: switch.turn_on
+            target:
+              entity_id:
+                - switch.laser_air_assist
+                - switch.laser_extractor
+      - conditions:
+          - condition: template
+            value_template: "{{ trigger.json.event == 'job_end' }}"
+        sequence:
+          - action: switch.turn_off
+            target:
+              entity_id: switch.laser_air_assist
+          - delay:
+              seconds: 60
+          - action: switch.turn_off
+            target:
+              entity_id: switch.laser_extractor
+      - conditions:
+          - condition: template
+            value_template: "{{ trigger.json.event in ['job_error', 'job_estop'] }}"
+        sequence:
+          - action: switch.turn_off
+            target:
+              entity_id: switch.laser_air_assist
+          - delay:
+              seconds: 120
+          - action: switch.turn_off
+            target:
+              entity_id: switch.laser_extractor
+```
+
+### 2. Native GRBL `M7` / `M8` / `M9` Air Assist
+
+If your GRBL controller breaks out coolant pins (for example to a relay or ESPHome binary sensor):
+
+- **Per layer:** Set **Air Assist** in the Cuts / Layers panel (or in **Presets...**) to `Off`, `M8Flood` (`M8`), `M7Mist` (`M7`), or `M7AndM8` (both).
+- **Safe GRBL transitions:** Because `M9` turns off both `M7` and `M8` in GRBL 1.1, BeamScribe turns the laser off before switching modes, emits `M9` when disabling any active channel, and automatically emits `M9` after `M5` at the end of a job.
+- **Manual control:** Use **M7 Mist**, **M8 Air**, and **M9 Off** in the **Move / Jog** tab. Active outputs highlight automatically based on GRBL `A:` accessory status reports, and **STOP** sends `M9` immediately after `M5`.
+- **Default behavior:** Layers default to `Off`, so no `M7`/`M8`/`M9` lines are emitted unless you enable them (leaving manual `M8`/`M9` in **Job Start / End G-Code** unaffected).
+
 ## Current Scope & Hardware Compatibility
 
 - **Works with:** Standard **GRBL 1.1** USB-serial laser cutters and engravers (e.g., Vevor, Sculpfun, Ortur, Atomstack, TwoTrees, Longer, Creality Falcon, and DIY GRBL diode lasers — including CH340 USB-serial boards).
-- **Built for:** **Vector cutting, dashed scoring, and vector hatch engraving** (`SVG`, `DXF`, built-in shapes, and vector text), 100% offline with zero accounts or telemetry.
-- **Not currently supported:** Raster/photo engraving (PNG/JPG grayscale or dithering — LaserGRBL pairs well alongside BeamScribe on Windows for photo engraving), macOS/Linux/ARM64, Ruida/Trocen/Marlin/Smoothieware/Galvo controllers, Wi-Fi/SD upload, camera alignment, rotary axis, Z-axis/autofocus, or M7/M8 air-assist G-code.
+- **Built for:** **Vector cutting, dashed scoring, and vector hatch engraving** (`SVG`, `DXF`, built-in shapes, and vector text), offline-first with zero accounts or telemetry.
+- **Not currently supported:** Raster/photo engraving (PNG/JPG grayscale or dithering — LaserGRBL pairs well alongside BeamScribe on Windows for photo engraving), macOS/Linux/ARM64, Ruida/Trocen/Marlin/Smoothieware/Galvo controllers, Wi-Fi/SD upload, camera alignment, rotary axis, or Z-axis/autofocus.
 
 ## Keyboard Shortcuts
 

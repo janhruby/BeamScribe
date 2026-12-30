@@ -48,7 +48,7 @@ public class XamlTabOrderTests
 
         var editorGrid = editorBorder.Descendants(WpfNs + "Grid")
             .Single(g => g.Attribute("DataContext")?.Value == "{Binding SelectedProfileEditor}");
-        var profileRowInputs = Enumerable.Range(1, 26)
+        var profileRowInputs = Enumerable.Range(1, 32)
             .Select(row => editorGrid.Elements()
                 .Where(e => e.Attribute("Grid.Row")?.Value == row.ToString()
                             && e.Attribute("Grid.Column")?.Value == "1")
@@ -58,7 +58,7 @@ public class XamlTabOrderTests
             .Cast<XElement>()
             .ToList();
 
-        Assert.True(profileRowInputs.Count >= 24);
+        Assert.True(profileRowInputs.Count >= 28);
 
         var newButton = FindButtonByContent(root, "New");
         var deleteButton = FindButtonByContent(root, "Delete");
@@ -124,7 +124,7 @@ public class XamlTabOrderTests
 
         var editorGrid = editorBorder.Descendants(WpfNs + "Grid")
             .Single(g => g.Attribute("DataContext")?.Value == "{Binding SelectedPresetEditor}");
-        var presetRowInputs = Enumerable.Range(1, 12)
+        var presetRowInputs = Enumerable.Range(1, 13)
             .Select(row => editorGrid.Elements()
                 .Where(e => e.Attribute("Grid.Row")?.Value == row.ToString()
                             && e.Attribute("Grid.Column")?.Value == "1")
@@ -132,7 +132,7 @@ public class XamlTabOrderTests
                 .First())
             .ToList();
 
-        Assert.Equal(12, presetRowInputs.Count);
+        Assert.Equal(13, presetRowInputs.Count);
 
         var newButton = FindButtonByContent(root, "New");
         var duplicateButton = FindButtonByContent(root, "Duplicate");

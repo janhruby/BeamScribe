@@ -63,6 +63,9 @@ public sealed class ToolpathGenerator
             int passes = Math.Max(ToolpathLimits.MinPasses, layer.Passes);
             int powerS = Math.Clamp((int)Math.Round(Math.Clamp(layer.PowerPercent, 0, 100) / 100.0 * maxS), 0, maxS);
             double feed = ToolpathLimits.ClampSpeedMmPerMin(layer.SpeedMmPerMin);
+            job.LayerAirAssistModes[layer.Id] = Enum.IsDefined(layer.AirAssistMode)
+                ? layer.AirAssistMode
+                : AirAssistMode.Off;
 
             if (layer.Mode == LaserOperationMode.Fill)
             {

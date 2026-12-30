@@ -49,6 +49,10 @@ public sealed class MachineProfile
     public bool UseCompactGCode { get; set; } = true;
     public string JobStartGCode { get; set; } = MachineProfileLimits.DefaultJobStartGCode;
     public string JobEndGCode { get; set; } = MachineProfileLimits.DefaultJobEndGCode;
+    public bool EnableJobWebhooks { get; set; }
+    public string JobWebhookUrl { get; set; } = string.Empty;
+    public int JobWebhookTimeoutSeconds { get; set; } = MachineProfileLimits.DefaultWebhookTimeoutSeconds;
+    public bool AbortJobOnStartWebhookFailure { get; set; } = true;
 
     public MachineProfile Clone() => new()
     {
@@ -79,6 +83,10 @@ public sealed class MachineProfile
         CommandAckTimeoutSeconds = CommandAckTimeoutSeconds,
         UseCompactGCode = UseCompactGCode,
         JobStartGCode = JobStartGCode,
-        JobEndGCode = JobEndGCode
+        JobEndGCode = JobEndGCode,
+        EnableJobWebhooks = EnableJobWebhooks,
+        JobWebhookUrl = JobWebhookUrl,
+        JobWebhookTimeoutSeconds = JobWebhookTimeoutSeconds,
+        AbortJobOnStartWebhookFailure = AbortJobOnStartWebhookFailure
     };
 }

@@ -213,6 +213,9 @@ public sealed class GrblController : IDisposable
     public Task UnlockAsync(CancellationToken ct = default) => SendRawCommandAsync("$X", ct);
     public Task SetOriginAsync(CancellationToken ct = default) => SendRawCommandAsync("G10 L20 P1 X0 Y0", ct);
     public Task GoToOriginAsync(CancellationToken ct = default) => SendRawCommandAsync("G90 G0 X0 Y0", ct);
+    public Task SendAirAssistMistOnAsync(CancellationToken ct = default) => SendRawCommandAsync("M7", ct);
+    public Task SendAirAssistFloodOnAsync(CancellationToken ct = default) => SendRawCommandAsync("M8", ct);
+    public Task SendAirAssistOffAsync(CancellationToken ct = default) => SendRawCommandAsync("M9", ct);
 
     public async Task SetFireLaserAsync(bool enable, double powerPercent, MachineProfile profile, CancellationToken ct = default)
     {
@@ -249,7 +252,7 @@ public sealed class GrblController : IDisposable
 
     public async Task EmergencyStopAsync()
     {
-        Log(LogDirection.System, "EMERGENCY STOP (Soft Reset 0x18 + M5).");
+        Log(LogDirection.System, "EMERGENCY STOP (Soft Reset 0x18 + M5 + M9).");
         var jobCts = _jobCts;
         if (jobCts != null)
         {
@@ -286,6 +289,7 @@ public sealed class GrblController : IDisposable
         if (_transport is { IsConnected: true })
         {
             try { await _transport.SendLineAsync("M5").ConfigureAwait(false); } catch { }
+            try { await _transport.SendLineAsync("M9").ConfigureAwait(false); } catch { }
         }
     }
 

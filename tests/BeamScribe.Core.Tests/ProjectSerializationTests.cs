@@ -277,6 +277,58 @@ public class ProjectSerializationTests
     }
 
     [Fact]
+    public void MachineProfile_Webhooks_And_AirAssistMode_RoundTripCloneAndSanitize()
+    {
+        var options = new JsonSerializerOptions
+        {
+            Converters = { new JsonStringEnumConverter() }
+        };
+
+        var profile = new MachineProfile
+        {
+            Name = "Webhook Laser",
+            EnableJobWebhooks = true,
+            JobWebhookUrl = "  http://homeassistant.local:8123/api/webhook/beam_{event}\r\n ",
+            JobWebhookTimeoutSeconds = 999,
+            AbortJobOnStartWebhookFailure = false
+        };
+        var cloned = profile.Clone();
+        Assert.True(cloned.EnableJobWebhooks);
+        Assert.Equal(profile.JobWebhookUrl, cloned.JobWebhookUrl);
+        Assert.Equal(999, cloned.JobWebhookTimeoutSeconds);
+        Assert.False(cloned.AbortJobOnStartWebhookFailure);
+
+        var roundTripped = MachineProfileLimits.Sanitize(
+            JsonSerializer.Deserialize<MachineProfile>(JsonSerializer.Serialize(profile, options), options)!);
+        Assert.True(roundTripped.EnableJobWebhooks);
+        Assert.Equal("http://homeassistant.local:8123/api/webhook/beam_{event}", roundTripped.JobWebhookUrl);
+        Assert.Equal(MachineProfileLimits.MaxWebhookTimeoutSeconds, roundTripped.JobWebhookTimeoutSeconds);
+        Assert.False(roundTripped.AbortJobOnStartWebhookFailure);
+
+        const string legacyProfileJson = """{"Name":"Legacy"}""";
+        var legacy = MachineProfileLimits.Sanitize(JsonSerializer.Deserialize<MachineProfile>(legacyProfileJson, options)!);
+        Assert.False(legacy.EnableJobWebhooks);
+        Assert.Equal(string.Empty, legacy.JobWebhookUrl);
+        Assert.Equal(MachineProfileLimits.DefaultWebhookTimeoutSeconds, legacy.JobWebhookTimeoutSeconds);
+        Assert.True(legacy.AbortJobOnStartWebhookFailure);
+
+        var layer = new LaserLayer { AirAssistMode = AirAssistMode.M7AndM8 };
+        Assert.Equal(AirAssistMode.M7AndM8, layer.Clone().AirAssistMode);
+
+        var preset = CuttingPreset.FromLayer(layer, "Cut", "Wood", 3.0);
+        Assert.Equal(AirAssistMode.M7AndM8, preset.AirAssistMode);
+        Assert.Equal(AirAssistMode.M7AndM8, preset.Clone().AirAssistMode);
+
+        var targetLayer = new LaserLayer();
+        preset.ApplyTo(targetLayer);
+        Assert.Equal(AirAssistMode.M7AndM8, targetLayer.AirAssistMode);
+
+        var badPreset = new CuttingPreset { AirAssistMode = (AirAssistMode)99 };
+        MachineProfileLimits.Sanitize(badPreset);
+        Assert.Equal(AirAssistMode.Off, badPreset.AirAssistMode);
+    }
+
+    [Fact]
     public void AppSettings_CheckForUpdatesOnStartup_DefaultsTrueAndRoundTrips()
     {
         var options = new JsonSerializerOptions

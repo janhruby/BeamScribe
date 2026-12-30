@@ -470,6 +470,7 @@
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
@@ -509,6 +510,16 @@
                             <TextBox x:Name="LayerPassesBox" Grid.Row="1" Grid.Column="3" Text="{Binding Passes, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBoxStyle}" VerticalAlignment="Top"
                                      GotFocus="OnLayerControlGotFocus" LostFocus="OnLayerTextLostFocus"
                                      ToolTip="Number of times the laser repeats the toolpath for this layer (useful for cutting thicker materials)."/>
+
+                            <Label Grid.Row="2" Grid.Column="0" Content="Air Assist:" Target="{Binding ElementName=LayerAirAssistComboBox}" Style="{StaticResource FormFieldLabelStyle}" FontSize="11" Margin="0,6,6,0"
+                                   ToolTip="Native GRBL coolant / air-assist command emitted for this layer: Off, M8Flood (M8), M7Mist (M7), or M7AndM8 (both)."/>
+                            <ComboBox x:Name="LayerAirAssistComboBox" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="3"
+                                      SelectedItem="{Binding AirAssistMode}"
+                                      ItemsSource="{Binding DataContext.Layers.AirAssistModes, RelativeSource={RelativeSource AncestorType=Window}}"
+                                      AutomationProperties.Name="Air Assist"
+                                      Style="{StaticResource CompactComboBoxStyle}"
+                                      GotFocus="OnLayerControlGotFocus" SelectionChanged="OnLayerPropertyEdited" Margin="0,6,0,0"
+                                      ToolTip="Native GRBL coolant / air-assist command emitted for this layer: Off, M8Flood (M8), M7Mist (M7), or M7AndM8 (both)."/>
                         </Grid>
 
                         <Expander Header="Advanced (Hatch / Overscan / Kerf / Dash)" IsExpanded="False" Margin="0,2,0,0" FontSize="12">
@@ -738,6 +749,46 @@
                                 <Button Grid.Column="0" Content="Unlock ($X)" Command="{Binding Machine.UnlockCommand}" Style="{StaticResource StretchButtonStyle}"/>
                                 <ToggleButton Grid.Column="2" Content="Fire Laser" IsChecked="{Binding Machine.IsLaserFiring}" Command="{Binding Machine.ToggleFireLaserCommand}"
                                               Style="{StaticResource CompactToggleButtonStyle}" HorizontalAlignment="Stretch" ToolTip="Low-power laser focus test"/>
+                            </Grid>
+
+                            <Grid Margin="0,6,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="4"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="4"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Button Grid.Column="0" Content="M7 Mist" Command="{Binding Machine.EnableMistCoolantCommand}"
+                                        ToolTip="Turn ON mist coolant / air assist (M7)">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource StretchButtonStyle}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Machine.IsMistCoolantActive}" Value="True">
+                                                    <Setter Property="Background" Value="{StaticResource SuccessBrush}"/>
+                                                    <Setter Property="Foreground" Value="White"/>
+                                                    <Setter Property="Template" Value="{StaticResource SuccessButtonTemplate}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
+                                <Button Grid.Column="2" Content="M8 Air" Command="{Binding Machine.EnableFloodCoolantCommand}"
+                                        ToolTip="Turn ON flood coolant / air assist (M8)">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource StretchButtonStyle}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Machine.IsFloodCoolantActive}" Value="True">
+                                                    <Setter Property="Background" Value="{StaticResource SuccessBrush}"/>
+                                                    <Setter Property="Foreground" Value="White"/>
+                                                    <Setter Property="Template" Value="{StaticResource SuccessButtonTemplate}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
+                                <Button Grid.Column="4" Content="M9 Off" Command="{Binding Machine.DisableCoolantCommand}"
+                                        Style="{StaticResource StretchButtonStyle}" ToolTip="Turn OFF both mist (M7) and flood (M8) coolant outputs (M9)"/>
                             </Grid>
 
                             <Border Background="{StaticResource DangerBrush}" CornerRadius="3" Padding="6,3" Margin="0,8,0,0"

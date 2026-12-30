@@ -8,6 +8,7 @@ using BeamScribe.Core.Grbl;
 using BeamScribe.Core.Models;
 using BeamScribe.Core.Storage;
 using BeamScribe.Core.Toolpath;
+using BeamScribe.Core.Webhooks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -17,6 +18,11 @@ public sealed partial class MachineControlViewModel : ObservableObject, IDisposa
 {
     private const int MaxConsoleLines = 500;
 
+    private sealed class ActiveJobContext
+    {
+        public volatile bool EmergencyStopRequested;
+    }
+
     private readonly GrblController _grbl;
     private readonly Func<LaserDocument, MachineProfile, CancellationToken, ToolpathJob> _generateToolpath;
     private readonly Func<LaserDocument> _getDocument;
@@ -24,11 +30,13 @@ public sealed partial class MachineControlViewModel : ObservableObject, IDisposa
     private readonly AppSettings _settings;
     private readonly JsonStore _store;
     private readonly IDialogService _dialogs;
+    private readonly IJobWebhookClient _webhookClient;
     private readonly List<string> _consoleHistory = new();
     private readonly BatchObservableCollection<string> _consoleLines = new();
     private readonly GrblUiFlushBatcher _uiBatcher;
 
     private CancellationTokenSource? _jobRunCts;
+    private ActiveJobContext? _activeJobContext;
     private int _consoleHistoryIdx = -1;
     private bool _initialPortSelectionApplied;
     private bool _hasLastLaserHeadState;
@@ -43,6 +51,8 @@ public sealed partial class MachineControlViewModel : ObservableObject, IDisposa
     [ObservableProperty] public partial bool IsJobRunning { get; set; }
     [ObservableProperty] public partial bool IsJobPaused { get; set; }
     [ObservableProperty] public partial bool IsLaserFiring { get; set; }
+    [ObservableProperty] public partial bool IsMistCoolantActive { get; set; }
+    [ObservableProperty] public partial bool IsFloodCoolantActive { get; set; }
     [ObservableProperty] public partial double JogStepMm { get; set; }
     [ObservableProperty] public partial double JogSpeedMmPerMin { get; set; }
     [ObservableProperty] public partial double JobProgressPercent { get; set; }
@@ -63,7 +73,7 @@ public sealed partial class MachineControlViewModel : ObservableObject, IDisposa
         AppSettings settings,
         JsonStore store,
         IDialogService dialogs)
-        : this(getDocument, getMachine, settings, store, dialogs, generateToolpath: null, grbl: null)
+        : this(getDocument, getMachine, settings, store, dialogs, generateToolpath: null, grbl: null, webhookClient: null)
     {
     }
 
@@ -74,7 +84,8 @@ public sealed partial class MachineControlViewModel : ObservableObject, IDisposa
         JsonStore store,
         IDialogService dialogs,
         Func<LaserDocument, MachineProfile, CancellationToken, ToolpathJob>? generateToolpath,
-        GrblController? grbl = null)
+        GrblController? grbl = null,
+        IJobWebhookClient? webhookClient = null)
     {
         _grbl = grbl ?? new GrblController();
         _getDocument = getDocument;
@@ -82,6 +93,7 @@ public sealed partial class MachineControlViewModel : ObservableObject, IDisposa
         _settings = settings;
         _store = store;
         _dialogs = dialogs;
+        _webhookClient = webhookClient ?? new HttpJobWebhookClient();
         var defaultGenerator = new ToolpathGenerator();
         _generateToolpath = generateToolpath ?? defaultGenerator.Generate;
 
@@ -190,6 +202,8 @@ public sealed partial class MachineControlViewModel : ObservableObject, IDisposa
             await _grbl.DisconnectAsync();
             IsConnected = false;
             IsLaserFiring = false;
+            IsMistCoolantActive = false;
+            IsFloodCoolantActive = false;
             NotifyLaserHeadState(null, false);
             return;
         }
@@ -286,6 +300,15 @@ public sealed partial class MachineControlViewModel : ObservableObject, IDisposa
 
     [RelayCommand]
     private Task GoToOriginAsync() => IsConnected ? _grbl.GoToOriginAsync() : Task.CompletedTask;
+
+    [RelayCommand]
+    private Task EnableMistCoolantAsync() => IsConnected ? _grbl.SendAirAssistMistOnAsync() : Task.CompletedTask;
+
+    [RelayCommand]
+    private Task EnableFloodCoolantAsync() => IsConnected ? _grbl.SendAirAssistFloodOnAsync() : Task.CompletedTask;
+
+    [RelayCommand]
+    private Task DisableCoolantAsync() => IsConnected ? _grbl.SendAirAssistOffAsync() : Task.CompletedTask;
 
     [RelayCommand]
     private async Task ToggleFireLaserAsync()
@@ -471,15 +494,154 @@ public sealed partial class MachineControlViewModel : ObservableObject, IDisposa
 
                 token.ThrowIfCancellationRequested();
 
-                if (machineSnapshot.HasHoming && machineSnapshot.HomeBeforeStart)
-                {
-                    JobProgressText = "Homing...";
-                    await _grbl.HomeAndWaitAsync(token);
-                }
+                bool usesNativeAirAssist = job.LayerAirAssistModes.Values.Any(m => m != AirAssistMode.Off);
+                string portName = SelectedPort ?? "Unknown";
+                TimeSpan webhookTimeout = TimeSpan.FromSeconds(
+                    MachineProfileLimits.ClampWebhookTimeoutSeconds(machineSnapshot.JobWebhookTimeoutSeconds));
+                bool webhooksEnabled = machineSnapshot.EnableJobWebhooks;
+                string webhookUrl = machineSnapshot.JobWebhookUrl;
+                bool hasWebhookUrl = !string.IsNullOrWhiteSpace(webhookUrl);
 
-                await _grbl.StreamJobAsync(gcode, _uiBatcher, token);
-                _uiBatcher.FlushNow();
-                JobProgressText = "Job complete";
+                var jobContext = new ActiveJobContext();
+                _activeJobContext = jobContext;
+                bool startWebhookAttempted = false;
+                bool jobExecutionStarted = false;
+
+                try
+                {
+                    if (webhooksEnabled)
+                    {
+                        if (!hasWebhookUrl)
+                        {
+                            if (machineSnapshot.AbortJobOnStartWebhookFailure)
+                            {
+                                AppendConsole("[ERROR] Start webhook aborted job: Webhook URL is empty.");
+                                _uiBatcher.FlushNow();
+                                JobProgressText = "Error";
+                                _dialogs.ShowError(
+                                    "Job lifecycle webhooks are enabled, but the Webhook URL is empty. Configure a valid URL in Machine Settings or disable webhooks.",
+                                    "Start Webhook Failed");
+                                return;
+                            }
+
+                            AppendConsole("[WARN] Job lifecycle webhooks are enabled, but the Webhook URL is empty (continuing).");
+                        }
+                        else
+                        {
+                            JobProgressText = "Sending start webhook...";
+                            startWebhookAttempted = true;
+                            var startPayload = BuildWebhookPayload(
+                                JobWebhookEvent.JobStart,
+                                machineSnapshot.Name,
+                                portName,
+                                docSnapshot.OriginMode,
+                                job,
+                                usesNativeAirAssist,
+                                reason: null);
+                            var startResult = await _webhookClient.SendAsync(
+                                webhookUrl,
+                                JobWebhookEvent.JobStart,
+                                startPayload,
+                                webhookTimeout,
+                                token);
+
+                            if (startResult.Succeeded)
+                            {
+                                AppendConsole($"[WEBHOOK] job_start delivered (HTTP {startResult.StatusCode}).");
+                            }
+                            else if (machineSnapshot.AbortJobOnStartWebhookFailure)
+                            {
+                                string msg = startResult.ErrorMessage ?? "Unknown webhook error.";
+                                AppendConsole($"[ERROR] Start webhook failed (job aborted): {msg}");
+                                _uiBatcher.FlushNow();
+                                JobProgressText = "Error";
+                                _dialogs.ShowError(
+                                    $"Start webhook failed, so the job was not started:\n{msg}",
+                                    "Start Webhook Failed");
+                                return;
+                            }
+                            else
+                            {
+                                AppendConsole($"[WARN] Start webhook failed (continuing): {startResult.ErrorMessage}");
+                            }
+                        }
+                    }
+
+                    jobExecutionStarted = true;
+
+                    if (machineSnapshot.HasHoming && machineSnapshot.HomeBeforeStart)
+                    {
+                        JobProgressText = "Homing...";
+                        await _grbl.HomeAndWaitAsync(token);
+                    }
+
+                    await _grbl.StreamJobAsync(gcode, _uiBatcher, token);
+
+                    if (webhooksEnabled && hasWebhookUrl)
+                    {
+                        JobProgressText = "Sending end webhook...";
+                        await SendTerminalWebhookAsync(
+                            webhookUrl,
+                            JobWebhookEvent.JobEnd,
+                            machineSnapshot.Name,
+                            portName,
+                            docSnapshot.OriginMode,
+                            job,
+                            usesNativeAirAssist,
+                            webhookTimeout,
+                            reason: null);
+                    }
+
+                    _uiBatcher.FlushNow();
+                    JobProgressText = "Job complete";
+                }
+                catch (OperationCanceledException)
+                {
+                    if (webhooksEnabled && hasWebhookUrl && (jobExecutionStarted || (startWebhookAttempted && jobContext.EmergencyStopRequested)))
+                    {
+                        var terminalEvent = jobContext.EmergencyStopRequested
+                            ? JobWebhookEvent.JobEStop
+                            : JobWebhookEvent.JobError;
+                        string reason = jobContext.EmergencyStopRequested
+                            ? "Emergency stop triggered"
+                            : "Job cancelled";
+                        await SendTerminalWebhookAsync(
+                            webhookUrl,
+                            terminalEvent,
+                            machineSnapshot.Name,
+                            portName,
+                            docSnapshot.OriginMode,
+                            job,
+                            usesNativeAirAssist,
+                            webhookTimeout,
+                            reason);
+                    }
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    if (webhooksEnabled && hasWebhookUrl && jobExecutionStarted)
+                    {
+                        await SendTerminalWebhookAsync(
+                            webhookUrl,
+                            JobWebhookEvent.JobError,
+                            machineSnapshot.Name,
+                            portName,
+                            docSnapshot.OriginMode,
+                            job,
+                            usesNativeAirAssist,
+                            webhookTimeout,
+                            reason: ex.Message);
+                    }
+                    throw;
+                }
+                finally
+                {
+                    if (ReferenceEquals(_activeJobContext, jobContext))
+                    {
+                        _activeJobContext = null;
+                    }
+                }
             },
             onUnexpectedError: ex =>
             {
@@ -487,6 +649,66 @@ public sealed partial class MachineControlViewModel : ObservableObject, IDisposa
                 JobProgressText = "Error";
                 _dialogs.ShowError($"Job stopped with error: {ex.Message}", "GRBL Error");
             });
+    }
+
+    private static JobWebhookPayload BuildWebhookPayload(
+        JobWebhookEvent webhookEvent,
+        string machineName,
+        string portName,
+        OriginMode originMode,
+        ToolpathJob job,
+        bool usesNativeAirAssist,
+        string? reason) => new(
+        Event: webhookEvent.ToEventName(),
+        TimestampUtc: DateTimeOffset.UtcNow,
+        MachineName: machineName,
+        PortName: portName,
+        OriginMode: originMode.ToString(),
+        MoveCount: job.Moves.Count,
+        EstimatedDurationSeconds: Math.Round(job.EstimatedDuration.TotalSeconds, 1),
+        UsesNativeAirAssist: usesNativeAirAssist,
+        Reason: reason);
+
+    private async Task SendTerminalWebhookAsync(
+        string webhookUrl,
+        JobWebhookEvent webhookEvent,
+        string machineName,
+        string portName,
+        OriginMode originMode,
+        ToolpathJob job,
+        bool usesNativeAirAssist,
+        TimeSpan timeout,
+        string? reason)
+    {
+        try
+        {
+            var payload = BuildWebhookPayload(
+                webhookEvent,
+                machineName,
+                portName,
+                originMode,
+                job,
+                usesNativeAirAssist,
+                reason);
+            var result = await _webhookClient.SendAsync(
+                webhookUrl,
+                webhookEvent,
+                payload,
+                timeout,
+                CancellationToken.None);
+            if (result.Succeeded)
+            {
+                AppendConsole($"[WEBHOOK] {webhookEvent.ToEventName()} delivered (HTTP {result.StatusCode}).");
+            }
+            else
+            {
+                AppendConsole($"[WARN] {webhookEvent.ToEventName()} webhook failed: {result.ErrorMessage}");
+            }
+        }
+        catch (Exception ex)
+        {
+            AppendConsole($"[WARN] {webhookEvent.ToEventName()} webhook failed: {ex.Message}");
+        }
     }
 
     [RelayCommand]
@@ -509,6 +731,11 @@ public sealed partial class MachineControlViewModel : ObservableObject, IDisposa
     [RelayCommand]
     private async Task EmergencyStopAsync()
     {
+        if (_activeJobContext is { } activeJob)
+        {
+            activeJob.EmergencyStopRequested = true;
+        }
+
         var jobRunCts = _jobRunCts;
         if (jobRunCts != null)
         {
@@ -521,6 +748,8 @@ public sealed partial class MachineControlViewModel : ObservableObject, IDisposa
             }
         }
         IsLaserFiring = false;
+        IsMistCoolantActive = false;
+        IsFloodCoolantActive = false;
         IsJobRunning = false;
         IsJobPaused = false;
         JobProgressText = "E-STOP";
@@ -584,6 +813,8 @@ public sealed partial class MachineControlViewModel : ObservableObject, IDisposa
         };
         MachinePosText = string.Format(CultureInfo.InvariantCulture, "MPos: {0:0.00}, {1:0.00}", s.MachinePos.X, s.MachinePos.Y);
         WorkPosText = string.Format(CultureInfo.InvariantCulture, "WPos: {0:0.00}, {1:0.00}", s.WorkPos.X, s.WorkPos.Y);
+        IsMistCoolantActive = s.MistCoolantActive;
+        IsFloodCoolantActive = s.FloodCoolantActive;
 
         Point2D? headPos = s.State == GrblState.Disconnected
             ? null

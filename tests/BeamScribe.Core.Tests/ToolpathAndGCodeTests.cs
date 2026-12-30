@@ -1296,4 +1296,51 @@ public class ToolpathAndGCodeTests
         Assert.Equal("G21", frame[0]);
         Assert.Equal("M5", frame[^1]);
     }
+
+    [Fact]
+    public void GCodeEmitter_AirAssistTransitions_EmitMinimalM7M8M9AndAutoOffAtEnd()
+    {
+        var offLayer = Guid.NewGuid();
+        var m8Layer = Guid.NewGuid();
+        var m7Layer = Guid.NewGuid();
+        var bothLayer = Guid.NewGuid();
+
+        var job = new ToolpathJob { Bounds = new Rect2D(0, 0, 40, 10) };
+        job.LayerAirAssistModes[offLayer] = AirAssistMode.Off;
+        job.LayerAirAssistModes[m8Layer] = AirAssistMode.M8Flood;
+        job.LayerAirAssistModes[m7Layer] = AirAssistMode.M7Mist;
+        job.LayerAirAssistModes[bothLayer] = AirAssistMode.M7AndM8;
+
+        job.Moves.Add(new ToolpathMove(new Point2D(0, 0), new Point2D(10, 0), false, false, 1000, 300, offLayer));
+        job.Moves.Add(new ToolpathMove(new Point2D(10, 0), new Point2D(20, 0), false, false, 1000, 500, m8Layer));
+        job.Moves.Add(new ToolpathMove(new Point2D(20, 0), new Point2D(30, 0), false, false, 1000, 400, m7Layer));
+        job.Moves.Add(new ToolpathMove(new Point2D(30, 0), new Point2D(40, 0), false, false, 1000, 600, bothLayer));
+
+        var profile = new MachineProfile
+        {
+            Name = "AirAssist",
+            WorkAreaWidthMm = 400,
+            WorkAreaHeightMm = 400,
+            UseCompactGCode = true,
+            ReturnToOriginOnFinish = true,
+            LaserCommandMode = LaserCommandMode.M4Dynamic
+        };
+
+        var lines = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+        var coolantLines = lines.Where(l => l is "M7" or "M8" or "M9").ToArray();
+        Assert.Equal(new[] { "M8", "M9", "M7", "M8", "M9" }, coolantLines);
+
+        // M9 must appear after final M5 and before return to origin / M2
+        int m5Idx = lines.LastIndexOf("M5");
+        int lastM9Idx = lines.LastIndexOf("M9");
+        int returnIdx = lines.LastIndexOf("G0 X0 Y0");
+        Assert.True(m5Idx < lastM9Idx && lastM9Idx < returnIdx);
+
+        // Default Off layers emit zero M7/M8/M9 lines
+        var offJob = new ToolpathJob { Bounds = new Rect2D(0, 0, 10, 0) };
+        offJob.LayerAirAssistModes[offLayer] = AirAssistMode.Off;
+        offJob.Moves.Add(new ToolpathMove(new Point2D(0, 0), new Point2D(10, 0), false, false, 1000, 300, offLayer));
+        var offLines = GCodeEmitter.Emit(offJob, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft);
+        Assert.DoesNotContain(offLines, l => l is "M7" or "M8" or "M9");
+    }
 }

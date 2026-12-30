@@ -21,6 +21,7 @@ public sealed class CuttingPreset
     public double KerfOffsetMm { get; set; } = 0.0;
     public double DashLengthMm { get; set; } = 3.0;
     public double DashGapMm { get; set; } = 2.0;
+    public AirAssistMode AirAssistMode { get; set; } = AirAssistMode.Off;
 
     public void ApplyTo(LaserLayer layer)
     {
@@ -36,6 +37,7 @@ public sealed class CuttingPreset
         layer.KerfOffsetMm = ToolpathLimits.ClampKerfOffsetMm(KerfOffsetMm);
         layer.DashLengthMm = ToolpathLimits.ClampDashLengthMm(DashLengthMm);
         layer.DashGapMm = ToolpathLimits.ClampDashGapMm(DashGapMm);
+        layer.AirAssistMode = Enum.IsDefined(AirAssistMode) ? AirAssistMode : AirAssistMode.Off;
     }
 
     public static CuttingPreset FromLayer(LaserLayer layer, string name, string material, double thicknessMm, string notes = "") => new()
@@ -53,7 +55,8 @@ public sealed class CuttingPreset
         OverscanMm = layer.OverscanMm,
         KerfOffsetMm = layer.KerfOffsetMm,
         DashLengthMm = layer.DashLengthMm,
-        DashGapMm = layer.DashGapMm
+        DashGapMm = layer.DashGapMm,
+        AirAssistMode = Enum.IsDefined(layer.AirAssistMode) ? layer.AirAssistMode : AirAssistMode.Off
     };
 
     public CuttingPreset Clone() => new()
@@ -72,6 +75,7 @@ public sealed class CuttingPreset
         OverscanMm = OverscanMm,
         KerfOffsetMm = KerfOffsetMm,
         DashLengthMm = DashLengthMm,
-        DashGapMm = DashGapMm
+        DashGapMm = DashGapMm,
+        AirAssistMode = AirAssistMode
     };
 }

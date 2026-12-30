@@ -52,6 +52,8 @@ public partial class MachineSettingsDialog : Window
             nameof(MachineProfileEditorViewModel.CommandAckTimeoutSecondsText) => CommandAckTimeoutInput,
             nameof(MachineProfileEditorViewModel.JobStartGCode) => JobStartGCodeInput,
             nameof(MachineProfileEditorViewModel.JobEndGCode) => JobEndGCodeInput,
+            nameof(MachineProfileEditorViewModel.JobWebhookUrl) => JobWebhookUrlInput,
+            nameof(MachineProfileEditorViewModel.JobWebhookTimeoutSecondsText) => JobWebhookTimeoutInput,
             _ => null
         };
 
