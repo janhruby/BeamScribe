@@ -110,6 +110,7 @@ public class DarkThemeFocusVisualTests
     [Theory]
     [InlineData("AccentButtonStyle", "{StaticResource CompactButtonStyle}")]
     [InlineData("DangerButtonStyle", "{StaticResource CompactButtonStyle}")]
+    [InlineData("SuccessStateButtonStyle", "{StaticResource CompactButtonStyle}")]
     [InlineData("TitleBarCloseButtonStyle", "{StaticResource TitleBarButtonStyle}")]
     public void DerivedInteractiveStyles_InheritFocusVisualStyleWithoutClearingIt(string styleKey, string expectedBasedOn)
     {
@@ -154,7 +155,7 @@ public class DarkThemeFocusVisualTests
 
         var inlineStyle = connectButton.Element(WpfNs + "Button.Style")?.Element(WpfNs + "Style");
         Assert.NotNull(inlineStyle);
-        Assert.Equal("{StaticResource CompactButtonStyle}", inlineStyle!.Attribute("BasedOn")?.Value);
+        Assert.Equal("{StaticResource SuccessStateButtonStyle}", inlineStyle!.Attribute("BasedOn")?.Value);
         Assert.DoesNotContain(
             inlineStyle.Descendants(WpfNs + "Setter"),
             s => s.Attribute("Property")?.Value == "FocusVisualStyle");
