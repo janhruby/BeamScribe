@@ -33,7 +33,7 @@ public partial class PreBurnConfirmationViewModel : ObservableObject
         CultureInfo.InvariantCulture,
         "{0:N0} moves, est. {1}",
         Summary.MoveCount,
-        FormatDuration(Summary.EstimatedDuration));
+        DurationFormatter.FormatCompact(Summary.EstimatedDuration));
 
     public string HomingText => Summary.WillHomeBeforeStart
         ? "Yes — machine will run $H before burning"
@@ -56,20 +56,5 @@ public partial class PreBurnConfirmationViewModel : ObservableObject
     public PreBurnConfirmationViewModel(PreBurnSummary summary)
     {
         Summary = summary ?? throw new ArgumentNullException(nameof(summary));
-    }
-
-    private static string FormatDuration(TimeSpan duration)
-    {
-        if (duration.TotalHours >= 1)
-        {
-            return string.Format(CultureInfo.InvariantCulture, "{0}h {1}m {2}s", (int)duration.TotalHours, duration.Minutes, duration.Seconds);
-        }
-
-        if (duration.TotalMinutes >= 1)
-        {
-            return string.Format(CultureInfo.InvariantCulture, "{0}m {1}s", duration.Minutes, duration.Seconds);
-        }
-
-        return string.Format(CultureInfo.InvariantCulture, "{0}s", Math.Max(1, (int)Math.Round(duration.TotalSeconds)));
     }
 }

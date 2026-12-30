@@ -9,11 +9,11 @@ namespace BeamScribe.App.Controls;
 internal sealed class CanvasInteractionController
 {
     internal enum DragMode { None, Pan, MoveShapes, ResizeHandle, RotateHandle, Marquee, DrawShape }
-    private enum PendingRightClickTarget { None, Shape, MultiSelectionBounds }
 
     private readonly CanvasViewport _viewport;
     private readonly DocumentHitTester _hitTester;
     private readonly CanvasTransformSession _transformSession = new();
+    private readonly CanvasRightClickTracker _rightClickTracker = new();
 
     private DragMode _dragMode = DragMode.None;
     private Point _lastMousePx;
@@ -26,8 +26,6 @@ internal sealed class CanvasInteractionController
     private Point2D _pendingPressWorld;
     private ShapeItem? _pendingShape;
     private bool _pendingShapeShift;
-    private PendingRightClickTarget _pendingRightClickTarget = PendingRightClickTarget.None;
-    private Guid? _pendingRightClickShapeId;
 
     public DragMode CurrentDragMode => _dragMode;
     public bool SpacePanDown { get => _spacePanDown; set => _spacePanDown = value; }
@@ -83,7 +81,7 @@ internal sealed class CanvasInteractionController
         if (!selBounds.IsEmpty)
         {
             var rotHandlePx = CanvasRenderer.GetRotateHandleScreenPos(_viewport, selBounds);
-            if (Distance(px, rotHandlePx) <= 9.0)
+            if (CanvasPointerHelper.Distance(px, rotHandlePx) <= 9.0)
             {
                 BeginMutationDrag("Rotate", selBounds, document, selection);
                 _dragMode = DragMode.RotateHandle;
@@ -91,14 +89,14 @@ internal sealed class CanvasInteractionController
                 return CanvasCursorKind.SizeAll;
             }
 
-            int handleIdx = HitTestResizeHandle(px, selBounds);
+            int handleIdx = CanvasPointerHelper.HitTestResizeHandle(_viewport, px, selBounds);
             if (handleIdx >= 0)
             {
                 BeginMutationDrag("Resize", selBounds, document, selection);
                 _dragMode = DragMode.ResizeHandle;
                 _transformSession.ActiveHandleIndex = handleIdx;
                 _transformSession.StartWorld = world;
-                return GetResizeHandleCursor(handleIdx);
+                return CanvasPointerHelper.GetResizeHandleCursor(handleIdx);
             }
         }
 
@@ -140,7 +138,7 @@ internal sealed class CanvasInteractionController
             if (_pendingShape != null &&
                 !_pendingShapeShift &&
                 !_pendingShape.IsLocked &&
-                ExceedsDragThreshold(_pendingPressPx, px))
+                CanvasPointerHelper.ExceedsDragThreshold(_pendingPressPx, px))
             {
                 var shape = _pendingShape;
                 var startWorld = _pendingPressWorld;
@@ -226,7 +224,7 @@ internal sealed class CanvasInteractionController
             ClearPendingTextState();
             shouldReleaseCapture = true;
 
-            if (activeTool == CanvasTool.Text && isInsideCanvas && !ExceedsDragThreshold(pressPx, upPx))
+            if (activeTool == CanvasTool.Text && isInsideCanvas && !CanvasPointerHelper.ExceedsDragThreshold(pressPx, upPx))
             {
                 textToolRequested?.Invoke(_viewport.SnapIfEnabled(upWorld));
             }
@@ -297,57 +295,21 @@ internal sealed class CanvasInteractionController
 
     public bool HandleRightMouseDown(Point2D world, LaserDocument document, SelectionState selection)
     {
-        ClearPendingRightClickState();
-        if (_dragMode != DragMode.None) return false;
-
-        var hit = HitTestShape(document, world);
-        if (hit != null)
-        {
-            _pendingRightClickTarget = PendingRightClickTarget.Shape;
-            _pendingRightClickShapeId = hit.Id;
-            return true;
-        }
-
-        var selBounds = selection.GetSelectionBounds(document);
-        if (selection.SelectedIds.Count > 1 && !selBounds.IsEmpty && selBounds.Contains(world))
-        {
-            _pendingRightClickTarget = PendingRightClickTarget.MultiSelectionBounds;
-            return true;
-        }
-
-        return false;
+        _rightClickTracker.Clear();
+        return _dragMode == DragMode.None &&
+            _rightClickTracker.HandleRightMouseDown(world, document, selection, w => HitTestShape(document, w));
     }
 
     public bool HandleRightMouseUp(Point2D world, bool isInsideCanvas, LaserDocument document, SelectionState selection, out bool selectionChanged)
     {
-        selectionChanged = false;
-        var pendingTarget = _pendingRightClickTarget;
-        var pendingShapeId = _pendingRightClickShapeId;
-        ClearPendingRightClickState();
-
-        if (_dragMode != DragMode.None || !isInsideCanvas || pendingTarget == PendingRightClickTarget.None)
+        if (_dragMode != DragMode.None)
         {
+            _rightClickTracker.Clear();
+            selectionChanged = false;
             return false;
         }
 
-        if (!MatchesPendingRightClickTarget(document, selection, world, pendingTarget, pendingShapeId))
-        {
-            return false;
-        }
-
-        var hit = HitTestShape(document, world);
-        if (hit != null)
-        {
-            if (!selection.SelectedIds.Contains(hit.Id))
-            {
-                selection.SelectSingle(hit.Id);
-                selectionChanged = true;
-            }
-            return true;
-        }
-
-        var selBounds = selection.GetSelectionBounds(document);
-        return selection.SelectedIds.Count > 1 && !selBounds.IsEmpty && selBounds.Contains(world);
+        return _rightClickTracker.HandleRightMouseUp(world, isInsideCanvas, document, selection, w => HitTestShape(document, w), out selectionChanged);
     }
 
     public InteractiveTransformPreview? CancelActiveDrag(bool notifyTransformBar, out bool shouldInvalidate)
@@ -368,41 +330,17 @@ internal sealed class CanvasInteractionController
         return _transformSession.Cancel(notifyTransformBar, wasMutationDrag);
     }
 
-    public CanvasCursorKind ResolveHoverCursor(Point px, Point2D world, CanvasTool activeTool, LaserDocument document, SelectionState selection)
-    {
-        if (_spacePanDown || activeTool == CanvasTool.Pan) return CanvasCursorKind.SizeAll;
-        if (activeTool is CanvasTool.Line or CanvasTool.Rectangle or CanvasTool.RoundedRectangle or CanvasTool.Ellipse or CanvasTool.Text)
-            return CanvasCursorKind.Cross;
-
-        var selectionSummary = selection.GetSelectionSummary(document);
-        var selBounds = selectionSummary.Bounds;
-        if (!selBounds.IsEmpty)
-        {
-            var rotHandlePx = CanvasRenderer.GetRotateHandleScreenPos(_viewport, selBounds);
-            if (Distance(px, rotHandlePx) <= 9.0) return CanvasCursorKind.SizeAll;
-
-            int handleIdx = HitTestResizeHandle(px, selBounds);
-            if (handleIdx >= 0) return GetResizeHandleCursor(handleIdx);
-        }
-
-        var hit = HitTestShape(document, world);
-        if (hit is { IsLocked: false }) return CanvasCursorKind.SizeAll;
-        if (selectionSummary.HasUnlockedShape && !selBounds.IsEmpty && selBounds.Contains(world)) return CanvasCursorKind.SizeAll;
-        return CanvasCursorKind.Arrow;
-    }
+    public CanvasCursorKind ResolveHoverCursor(Point px, Point2D world, CanvasTool activeTool, LaserDocument document, SelectionState selection) =>
+        CanvasPointerHelper.ResolveHoverCursor(_viewport, _hitTester, _spacePanDown, px, world, activeTool, document, selection);
 
     public CanvasCursorKind ResolveIdleToolCursor(CanvasTool activeTool) =>
-        _spacePanDown || activeTool == CanvasTool.Pan
-            ? CanvasCursorKind.SizeAll
-            : activeTool is CanvasTool.Line or CanvasTool.Rectangle or CanvasTool.RoundedRectangle or CanvasTool.Ellipse or CanvasTool.Text
-                ? CanvasCursorKind.Cross
-                : CanvasCursorKind.Arrow;
+        CanvasPointerHelper.ResolveIdleToolCursor(_spacePanDown, activeTool);
 
     public bool HasPendingClickState() =>
-        _pendingTextClick || _pendingShape != null || _pendingRightClickTarget != PendingRightClickTarget.None;
+        _pendingTextClick || _pendingShape != null || _rightClickTracker.HasPending;
 
     public ShapeItem? HitTestShape(LaserDocument document, Point2D world) =>
-        _hitTester.HitTestShape(document, world, Math.Max(1.5, 6.0 / _viewport.Zoom));
+        CanvasPointerHelper.HitTestShape(_viewport, _hitTester, document, world);
 
     public List<Guid> CollectMarqueeHits(LaserDocument document, Rect2D box)
     {
@@ -492,24 +430,6 @@ internal sealed class CanvasInteractionController
         }
     }
 
-    private bool MatchesPendingRightClickTarget(LaserDocument document, SelectionState selection, Point2D world, PendingRightClickTarget pendingTarget, Guid? pendingShapeId)
-    {
-        if (pendingTarget == PendingRightClickTarget.Shape)
-        {
-            var hit = HitTestShape(document, world);
-            return hit != null && hit.Id == pendingShapeId;
-        }
-
-        if (pendingTarget == PendingRightClickTarget.MultiSelectionBounds)
-        {
-            if (HitTestShape(document, world) != null) return false;
-            var selBounds = selection.GetSelectionBounds(document);
-            return selection.SelectedIds.Count > 1 && !selBounds.IsEmpty && selBounds.Contains(world);
-        }
-
-        return false;
-    }
-
     private void ClearPendingTextState() => _pendingTextClick = false;
 
     private void ClearPendingShapeState()
@@ -518,47 +438,10 @@ internal sealed class CanvasInteractionController
         _pendingShapeShift = false;
     }
 
-    private void ClearPendingRightClickState()
-    {
-        _pendingRightClickTarget = PendingRightClickTarget.None;
-        _pendingRightClickShapeId = null;
-    }
-
     private void ClearPendingClickStates()
     {
         ClearPendingTextState();
         ClearPendingShapeState();
-        ClearPendingRightClickState();
-    }
-
-    private int HitTestResizeHandle(Point px, Rect2D bounds)
-    {
-        Span<Point> handles = stackalloc Point[8];
-        CanvasRenderer.WriteResizeHandleScreenPositions(_viewport, bounds, handles);
-        for (int i = 0; i < handles.Length; i++)
-        {
-            if (Distance(px, handles[i]) <= 8.0) return i;
-        }
-        return -1;
-    }
-
-    private static CanvasCursorKind GetResizeHandleCursor(int handleIndex) => handleIndex switch
-    {
-        0 or 7 => CanvasCursorKind.SizeNESW,
-        2 or 5 => CanvasCursorKind.SizeNWSE,
-        1 or 6 => CanvasCursorKind.SizeNS,
-        3 or 4 => CanvasCursorKind.SizeWE,
-        _ => CanvasCursorKind.Arrow
-    };
-
-    private static bool ExceedsDragThreshold(Point startPx, Point currentPx) =>
-        Math.Abs(currentPx.X - startPx.X) >= SystemParameters.MinimumHorizontalDragDistance ||
-        Math.Abs(currentPx.Y - startPx.Y) >= SystemParameters.MinimumVerticalDragDistance;
-
-    private static double Distance(Point a, Point b)
-    {
-        double dx = a.X - b.X;
-        double dy = a.Y - b.Y;
-        return Math.Sqrt(dx * dx + dy * dy);
+        _rightClickTracker.Clear();
     }
 }

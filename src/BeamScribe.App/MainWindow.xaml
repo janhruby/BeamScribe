@@ -888,7 +888,7 @@
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" Orientation="Horizontal" Margin="0,0,16,0">
-                    <Ellipse Width="10" Height="10" Fill="{Binding Machine.GrblStateBrush}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                    <Ellipse Width="10" Height="10" Fill="{Binding Machine.CurrentGrblState, Converter={StaticResource GrblStateToBrush}}" Margin="0,0,6,0" VerticalAlignment="Center"/>
                     <TextBlock Text="{Binding Machine.GrblStateText}" FontWeight="SemiBold" FontSize="12"/>
                 </StackPanel>
 

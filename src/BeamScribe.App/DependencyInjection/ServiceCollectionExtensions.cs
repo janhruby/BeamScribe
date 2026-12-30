@@ -1,7 +1,10 @@
 using BeamScribe.App.Services;
+using BeamScribe.App.ViewModels;
+using BeamScribe.App.Workflows;
 using BeamScribe.Core.Editing;
 using BeamScribe.Core.Grbl;
 using BeamScribe.Core.Import;
+using BeamScribe.Core.Models;
 using BeamScribe.Core.Storage;
 using BeamScribe.Core.Toolpath;
 using BeamScribe.Core.Webhooks;
@@ -41,6 +44,54 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IUserPromptService>(sp => sp.GetRequiredService<IDialogService>());
         services.AddSingleton<IFileDialogService>(sp => sp.GetRequiredService<IDialogService>());
         services.AddSingleton<IFeatureDialogService>(sp => sp.GetRequiredService<IDialogService>());
+
+        // Workspace session
+        services.AddSingleton<IWorkspaceSession>(sp =>
+        {
+            var store = sp.GetRequiredService<IJsonStore>();
+            var settings = store.LoadSettings();
+            var profiles = store.LoadMachineProfiles();
+            var activeMachine = profiles.FirstOrDefault(p => p.Id == settings.SelectedMachineProfileId)
+                                ?? profiles.First();
+            var document = LaserDocument.CreateDefault();
+            document.OriginMode = activeMachine.DefaultOriginMode;
+            return new WorkspaceSession(document, activeMachine, settings);
+        });
+
+        // Workflows
+        services.AddSingleton<IProjectFileWorkflow, ProjectFileWorkflow>();
+        services.AddSingleton<IShapeEditWorkflow, ShapeEditWorkflow>();
+        services.AddSingleton<IToolpathWorkflow, ToolpathWorkflow>();
+        services.AddSingleton<IAppUpdateCoordinator, AppUpdateCoordinator>();
+        services.AddSingleton<IJobWebhookCoordinator, JobWebhookCoordinator>();
+        services.AddSingleton<IJobExecutionService, JobExecutionService>();
+
+        // ViewModels
+        services.AddSingleton(sp =>
+        {
+            var session = sp.GetRequiredService<IWorkspaceSession>();
+            return new TransformBarViewModel(
+                () => session.Document,
+                session.Selection,
+                session.UndoRedo,
+                () => session.NotifyDocumentMutated(scheduleOverlayRebuild: true));
+        });
+        services.AddSingleton(sp =>
+        {
+            var session = sp.GetRequiredService<IWorkspaceSession>();
+            return new LayersViewModel(
+                () => session.Document,
+                session.Selection,
+                session.UndoRedo,
+                sp.GetRequiredService<IFeatureDialogService>(),
+                () => session.NotifyDocumentMutated(scheduleOverlayRebuild: true),
+                session.MarkDirty);
+        });
+        services.AddSingleton<MachineControlViewModel>();
+        services.AddSingleton<MainViewModel>();
+
+        // Main window
+        services.AddSingleton<MainWindow>();
 
         return services;
     }

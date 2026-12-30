@@ -1,9 +1,7 @@
 using System.Collections.ObjectModel;
-using System.ComponentModel;
 using BeamScribe.App.Services;
 using BeamScribe.Core.Editing;
 using BeamScribe.Core.Models;
-using BeamScribe.Core.Storage;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -14,14 +12,9 @@ public sealed partial class LayersViewModel : ObservableObject, IDisposable
     private readonly Func<LaserDocument> _getDocument;
     private readonly SelectionState _selection;
     private readonly UndoRedoManager _undoRedo;
-    private readonly JsonStore _store;
-    private readonly IDialogService _dialogs;
+    private readonly IFeatureDialogService _featureDialogs;
     private readonly Action _onLayersOrCanvasChanged;
-    private readonly Action? _onDocumentDirty;
-    private readonly List<LaserLayer> _trackedLayers = new();
-    private int _suppressionDepth;
-    private Guid? _activeCoalescedEditLayerId;
-    private string? _activeCoalescedEditPropertyName;
+    private readonly LayerEditUndoTracker _undoTracker;
 
     public ObservableCollection<LaserLayer> Layers { get; } = new();
 
@@ -29,10 +22,7 @@ public sealed partial class LayersViewModel : ObservableObject, IDisposable
 
     public Array OperationModes => Enum.GetValues<LaserOperationMode>();
     public Array AirAssistModes => Enum.GetValues<AirAssistMode>();
-    public string[] LayerPalette { get; } =
-    {
-        "#DC2626", "#2563EB", "#059669", "#C25E00", "#7C3AED", "#DB2777", "#0891B2", "#111827"
-    };
+    public IReadOnlyList<string> LayerPalette => LayerOperations.LayerPalette;
 
     public event Action<LaserLayer?>? ActiveLayerChanged;
 
@@ -40,160 +30,47 @@ public sealed partial class LayersViewModel : ObservableObject, IDisposable
         Func<LaserDocument> getDocument,
         SelectionState selection,
         UndoRedoManager undoRedo,
-        JsonStore store,
-        IDialogService dialogs,
+        IFeatureDialogService featureDialogs,
         Action onLayersOrCanvasChanged,
         Action? onDocumentDirty = null)
     {
         _getDocument = getDocument;
         _selection = selection;
         _undoRedo = undoRedo;
-        _store = store;
-        _dialogs = dialogs;
+        _featureDialogs = featureDialogs;
         _onLayersOrCanvasChanged = onLayersOrCanvasChanged;
-        _onDocumentDirty = onDocumentDirty;
+        _undoTracker = new LayerEditUndoTracker(getDocument, undoRedo, onLayersOrCanvasChanged, onDocumentDirty);
     }
-
-    private bool IsTrackingSuppressed => _suppressionDepth > 0;
 
     partial void OnSelectedLayerChanged(LaserLayer? value)
     {
-        ResetActiveEditTracking();
+        _undoTracker.ResetActiveEditTracking();
         ActiveLayerChanged?.Invoke(value);
     }
 
     public void SyncFromDocument()
     {
-        _suppressionDepth++;
+        _undoTracker.BeginSuppress();
         try
         {
-            ResetActiveEditTracking();
-            DetachTrackedLayers();
+            _undoTracker.ResetActiveEditTracking();
+            _undoTracker.DetachAll();
 
             var doc = _getDocument();
             var prevId = SelectedLayer?.Id;
             Layers.Clear();
             foreach (var l in doc.Layers.OrderBy(l => l.Order))
             {
-                AttachLayer(l);
+                _undoTracker.Attach(l);
                 Layers.Add(l);
             }
             SelectedLayer = Layers.FirstOrDefault(l => l.Id == prevId) ?? Layers.FirstOrDefault();
         }
         finally
         {
-            _suppressionDepth--;
+            _undoTracker.EndSuppress();
         }
     }
-
-    private void AttachLayer(LaserLayer layer)
-    {
-        layer.PropertyChanging += OnLayerPropertyChanging;
-        layer.PropertyChanged += OnLayerPropertyChanged;
-        _trackedLayers.Add(layer);
-    }
-
-    private void DetachTrackedLayers()
-    {
-        foreach (var layer in _trackedLayers)
-        {
-            layer.PropertyChanging -= OnLayerPropertyChanging;
-            layer.PropertyChanged -= OnLayerPropertyChanged;
-        }
-        _trackedLayers.Clear();
-    }
-
-    private void ResetActiveEditTracking()
-    {
-        _activeCoalescedEditLayerId = null;
-        _activeCoalescedEditPropertyName = null;
-    }
-
-    private void OnLayerPropertyChanging(object? sender, PropertyChangingEventArgs e)
-    {
-        if (IsTrackingSuppressed || sender is not LaserLayer layer)
-        {
-            return;
-        }
-
-        string? propertyName = e.PropertyName;
-        if (propertyName is nameof(LaserLayer.IsVisible) or nameof(LaserLayer.IsOutputEnabled))
-        {
-            ResetActiveEditTracking();
-            return;
-        }
-
-        if (!IsUndoTrackedEditableProperty(propertyName))
-        {
-            return;
-        }
-
-        if (propertyName == nameof(LaserLayer.Name))
-        {
-            if (_activeCoalescedEditLayerId == layer.Id &&
-                _activeCoalescedEditPropertyName == nameof(LaserLayer.Name))
-            {
-                return;
-            }
-
-            _undoRedo.PushCheckpoint($"Edit Layer {layer.Name}", _getDocument());
-            _activeCoalescedEditLayerId = layer.Id;
-            _activeCoalescedEditPropertyName = nameof(LaserLayer.Name);
-            return;
-        }
-
-        ResetActiveEditTracking();
-        _undoRedo.PushCheckpoint($"Edit Layer {layer.Name}", _getDocument());
-    }
-
-    private void OnLayerPropertyChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (IsTrackingSuppressed || sender is not LaserLayer)
-        {
-            return;
-        }
-
-        string? propertyName = e.PropertyName;
-        if (AffectsCanvasOrToolpath(propertyName))
-        {
-            _onLayersOrCanvasChanged();
-        }
-        else if (propertyName == nameof(LaserLayer.Name))
-        {
-            _onDocumentDirty?.Invoke();
-        }
-    }
-
-    private static bool IsUndoTrackedEditableProperty(string? propertyName) => propertyName is
-        nameof(LaserLayer.Name) or
-        nameof(LaserLayer.ColorHex) or
-        nameof(LaserLayer.Mode) or
-        nameof(LaserLayer.SpeedMmPerMin) or
-        nameof(LaserLayer.PowerPercent) or
-        nameof(LaserLayer.Passes) or
-        nameof(LaserLayer.HatchIntervalMm) or
-        nameof(LaserLayer.HatchAngleDeg) or
-        nameof(LaserLayer.OverscanMm) or
-        nameof(LaserLayer.KerfOffsetMm) or
-        nameof(LaserLayer.DashLengthMm) or
-        nameof(LaserLayer.DashGapMm) or
-        nameof(LaserLayer.AirAssistMode);
-
-    private static bool AffectsCanvasOrToolpath(string? propertyName) => propertyName is
-        nameof(LaserLayer.ColorHex) or
-        nameof(LaserLayer.Mode) or
-        nameof(LaserLayer.IsVisible) or
-        nameof(LaserLayer.IsOutputEnabled) or
-        nameof(LaserLayer.SpeedMmPerMin) or
-        nameof(LaserLayer.PowerPercent) or
-        nameof(LaserLayer.Passes) or
-        nameof(LaserLayer.HatchIntervalMm) or
-        nameof(LaserLayer.HatchAngleDeg) or
-        nameof(LaserLayer.OverscanMm) or
-        nameof(LaserLayer.KerfOffsetMm) or
-        nameof(LaserLayer.DashLengthMm) or
-        nameof(LaserLayer.DashGapMm) or
-        nameof(LaserLayer.AirAssistMode);
 
     [RelayCommand]
     private void AddLayer()
@@ -262,14 +139,13 @@ public sealed partial class LayersViewModel : ObservableObject, IDisposable
         bool batchSuppressed = false;
         try
         {
-            _dialogs.ShowPresetsDialog(
-                _store,
+            _featureDialogs.ShowPresetsDialog(
                 target,
                 onApplied: () =>
                 {
                     if (batchSuppressed)
                     {
-                        _suppressionDepth--;
+                        _undoTracker.EndSuppress();
                         batchSuppressed = false;
                     }
 
@@ -280,11 +156,11 @@ public sealed partial class LayersViewModel : ObservableObject, IDisposable
                 {
                     if (!batchSuppressed)
                     {
-                        _suppressionDepth++;
+                        _undoTracker.BeginSuppress();
                         batchSuppressed = true;
                     }
 
-                    ResetActiveEditTracking();
+                    _undoTracker.ResetActiveEditTracking();
                     if (target != null)
                     {
                         _undoRedo.PushCheckpoint($"Apply Preset to {target.Name}", doc);
@@ -295,14 +171,10 @@ public sealed partial class LayersViewModel : ObservableObject, IDisposable
         {
             if (batchSuppressed)
             {
-                _suppressionDepth--;
+                _undoTracker.EndSuppress();
             }
         }
     }
 
-    public void Dispose()
-    {
-        ResetActiveEditTracking();
-        DetachTrackedLayers();
-    }
+    public void Dispose() => _undoTracker.Dispose();
 }

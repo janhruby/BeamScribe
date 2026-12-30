@@ -42,8 +42,8 @@ public class GCodePreviewTests
         public TextDialogResult? ShowTextDialog() => null;
         public GridArrayDialogResult? ShowGridArrayDialog() => null;
         public OffsetDialogResult? ShowOffsetDialog() => null;
-        public void ShowPresetsDialog(JsonStore store, LaserLayer? targetLayer, Action onApplied, Action? onBeforeApply = null) { }
-        public MachineProfile? ShowMachineSettingsDialog(JsonStore store, Guid? activeProfileId) => null;
+        public void ShowPresetsDialog(LaserLayer? targetLayer, Action onApplied, Action? onBeforeApply = null) { }
+        public MachineProfile? ShowMachineSettingsDialog(Guid? activeProfileId) => null;
         public void ShowGCodePreview(ToolpathJob job, MachineProfile machine, IEnumerable<LaserLayer> layers, IReadOnlyList<string> gcode) { }
         public bool ShowImportValidationDialog(string fileName, ImportResult result) => true;
         public void ShowAboutDialog(AboutDialogInfo info, Action? onCheckForUpdates = null) { }

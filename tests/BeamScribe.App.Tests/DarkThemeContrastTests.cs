@@ -235,7 +235,6 @@ public class DarkThemeContrastTests
             new SelectionState(),
             new UndoRedoManager(),
             null!,
-            null!,
             static () => { });
 
         Assert.Equal(8, DocumentEditor.LayerPalette.Count);

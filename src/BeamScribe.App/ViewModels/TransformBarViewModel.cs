@@ -7,13 +7,6 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace BeamScribe.App.ViewModels;
 
-public readonly record struct InteractiveTransformPreview(
-    Rect2D Bounds,
-    int SelectedCount,
-    string? SingleShapeName,
-    double? SingleRotationDegrees,
-    double? SingleCornerRadius);
-
 public partial class TransformBarViewModel : ValidatedViewModelBase
 {
     private static readonly string[] FieldOrder =
@@ -38,33 +31,32 @@ public partial class TransformBarViewModel : ValidatedViewModelBase
     [ObservableProperty] public partial bool LockAspectRatio { get; set; }
 
     [ObservableProperty]
-    [CustomValidation(typeof(TransformBarViewModel), nameof(ValidateX))]
+    [CustomValidation(typeof(TransformBarValidationRules), nameof(TransformBarValidationRules.ValidateX))]
     public partial string NumX { get; set; }
 
     [ObservableProperty]
-    [CustomValidation(typeof(TransformBarViewModel), nameof(ValidateY))]
+    [CustomValidation(typeof(TransformBarValidationRules), nameof(TransformBarValidationRules.ValidateY))]
     public partial string NumY { get; set; }
 
     [ObservableProperty]
-    [CustomValidation(typeof(TransformBarViewModel), nameof(ValidateW))]
+    [CustomValidation(typeof(TransformBarValidationRules), nameof(TransformBarValidationRules.ValidateW))]
     public partial string NumW { get; set; }
 
     [ObservableProperty]
-    [CustomValidation(typeof(TransformBarViewModel), nameof(ValidateH))]
+    [CustomValidation(typeof(TransformBarValidationRules), nameof(TransformBarValidationRules.ValidateH))]
     public partial string NumH { get; set; }
 
     [ObservableProperty]
-    [CustomValidation(typeof(TransformBarViewModel), nameof(ValidateRot))]
+    [CustomValidation(typeof(TransformBarValidationRules), nameof(TransformBarValidationRules.ValidateRot))]
     public partial string NumRot { get; set; }
 
     [ObservableProperty]
-    [CustomValidation(typeof(TransformBarViewModel), nameof(ValidateCornerRadius))]
+    [CustomValidation(typeof(TransformBarValidationRules), nameof(TransformBarValidationRules.ValidateCornerRadius))]
     public partial string NumCornerRadius { get; set; }
 
     [ObservableProperty] public partial string SelectionStatusText { get; set; }
 
     protected override IReadOnlyList<string> ValidationFieldOrder => FieldOrder;
-
     protected override bool SuppressRevalidation => _suppressSync;
 
     public event EventHandler<string>? ValidationAnnouncementRequested;
@@ -94,7 +86,6 @@ public partial class TransformBarViewModel : ValidatedViewModelBase
     }
 
     partial void OnTransformAnchorChanged(AnchorPoint value) => SyncFromSelection();
-
     partial void OnNumXChanged(string value) => RevalidateIfInvalid(value, nameof(NumX));
     partial void OnNumYChanged(string value) => RevalidateIfInvalid(value, nameof(NumY));
     partial void OnNumWChanged(string value) => RevalidateIfInvalid(value, nameof(NumW));
@@ -109,12 +100,7 @@ public partial class TransformBarViewModel : ValidatedViewModelBase
         if (selected.Count == 0)
         {
             ApplyTransformSnapshot(
-                new InteractiveTransformPreview(
-                    Rect2D.Empty,
-                    SelectedCount: 0,
-                    SingleShapeName: null,
-                    SingleRotationDegrees: null,
-                    SingleCornerRadius: null),
+                new InteractiveTransformPreview(Rect2D.Empty, 0, null, null, null),
                 treatEmptyBoundsAsEmptySelection: false);
             return;
         }
@@ -123,16 +109,11 @@ public partial class TransformBarViewModel : ValidatedViewModelBase
         var snapshot = selected.Count == 1
             ? new InteractiveTransformPreview(
                 bounds,
-                SelectedCount: 1,
-                SingleShapeName: selected[0].Name,
-                SingleRotationDegrees: selected[0].Transform.GetRotationDegrees(),
-                SingleCornerRadius: selected[0] is RectangleShape rect ? rect.CornerRadius : null)
-            : new InteractiveTransformPreview(
-                bounds,
-                SelectedCount: selected.Count,
-                SingleShapeName: null,
-                SingleRotationDegrees: null,
-                SingleCornerRadius: null);
+                1,
+                selected[0].Name,
+                selected[0].Transform.GetRotationDegrees(),
+                selected[0] is RectangleShape rect ? rect.CornerRadius : null)
+            : new InteractiveTransformPreview(bounds, selected.Count, null, null, null);
 
         ApplyTransformSnapshot(snapshot, treatEmptyBoundsAsEmptySelection: false);
     }
@@ -143,11 +124,7 @@ public partial class TransformBarViewModel : ValidatedViewModelBase
     private void ApplyTransformSnapshot(InteractiveTransformPreview snapshot, bool treatEmptyBoundsAsEmptySelection)
     {
         HasSelection = snapshot.SelectedCount > 0;
-
-        if (HasErrors)
-        {
-            ClearErrors();
-        }
+        if (HasErrors) ClearErrors();
 
         if (snapshot.SelectedCount == 0 || (treatEmptyBoundsAsEmptySelection && snapshot.Bounds.IsEmpty))
         {
@@ -169,16 +146,10 @@ public partial class TransformBarViewModel : ValidatedViewModelBase
             if (snapshot.SelectedCount == 1)
             {
                 NumRot = (snapshot.SingleRotationDegrees ?? 0.0).ToString("0.0", CultureInfo.InvariantCulture);
-                if (snapshot.SingleCornerRadius.HasValue)
-                {
-                    CanEditCornerRadius = true;
-                    NumCornerRadius = snapshot.SingleCornerRadius.Value.ToString("0.00", CultureInfo.InvariantCulture);
-                }
-                else
-                {
-                    CanEditCornerRadius = false;
-                    NumCornerRadius = "0.00";
-                }
+                CanEditCornerRadius = snapshot.SingleCornerRadius.HasValue;
+                NumCornerRadius = snapshot.SingleCornerRadius.HasValue
+                    ? snapshot.SingleCornerRadius.Value.ToString("0.00", CultureInfo.InvariantCulture)
+                    : "0.00";
                 SelectionStatusText = string.Format(CultureInfo.InvariantCulture, "{0} ({1:0.0} × {2:0.0} mm)", snapshot.SingleShapeName ?? string.Empty, bounds.Width, bounds.Height);
             }
             else
@@ -217,18 +188,10 @@ public partial class TransformBarViewModel : ValidatedViewModelBase
                 var anchorPt = bounds.GetAnchorPoint(TransformAnchor);
                 switch (propertyName)
                 {
-                    case nameof(NumX):
-                        NumX = anchorPt.X.ToString("0.00", CultureInfo.InvariantCulture);
-                        break;
-                    case nameof(NumY):
-                        NumY = anchorPt.Y.ToString("0.00", CultureInfo.InvariantCulture);
-                        break;
-                    case nameof(NumW):
-                        NumW = bounds.Width.ToString("0.00", CultureInfo.InvariantCulture);
-                        break;
-                    case nameof(NumH):
-                        NumH = bounds.Height.ToString("0.00", CultureInfo.InvariantCulture);
-                        break;
+                    case nameof(NumX): NumX = anchorPt.X.ToString("0.00", CultureInfo.InvariantCulture); break;
+                    case nameof(NumY): NumY = anchorPt.Y.ToString("0.00", CultureInfo.InvariantCulture); break;
+                    case nameof(NumW): NumW = bounds.Width.ToString("0.00", CultureInfo.InvariantCulture); break;
+                    case nameof(NumH): NumH = bounds.Height.ToString("0.00", CultureInfo.InvariantCulture); break;
                     case nameof(NumRot):
                         NumRot = selected.Count == 1
                             ? selected[0].Transform.GetRotationDegrees().ToString("0.0", CultureInfo.InvariantCulture)
@@ -261,10 +224,8 @@ public partial class TransformBarViewModel : ValidatedViewModelBase
         ValidateProperty(NumW, nameof(NumW));
         ValidateProperty(NumH, nameof(NumH));
 
-        if (HasPropertyError(nameof(NumX)) ||
-            HasPropertyError(nameof(NumY)) ||
-            HasPropertyError(nameof(NumW)) ||
-            HasPropertyError(nameof(NumH)) ||
+        if (HasPropertyError(nameof(NumX)) || HasPropertyError(nameof(NumY)) ||
+            HasPropertyError(nameof(NumW)) || HasPropertyError(nameof(NumH)) ||
             !ValidationParsing.TryParseFiniteDouble(NumX, out double targetX) ||
             !ValidationParsing.TryParseFiniteDouble(NumY, out double targetY) ||
             !ValidationParsing.TryParseFiniteDouble(NumW, out double targetW) ||
@@ -290,9 +251,7 @@ public partial class TransformBarViewModel : ValidatedViewModelBase
 
     public void ApplyRotation()
     {
-        if (_suppressSync) return;
-        if (_selection.SelectedIds.Count == 0) return;
-
+        if (_suppressSync || _selection.SelectedIds.Count == 0) return;
         ValidateProperty(NumRot, nameof(NumRot));
         if (HasPropertyError(nameof(NumRot)) || !ValidationParsing.TryParseFiniteDouble(NumRot, out double targetDeg))
         {
@@ -308,9 +267,7 @@ public partial class TransformBarViewModel : ValidatedViewModelBase
 
     public void ApplyCornerRadius()
     {
-        if (_suppressSync) return;
-        if (!CanEditCornerRadius || _selection.SelectedIds.Count == 0) return;
-
+        if (_suppressSync || !CanEditCornerRadius || _selection.SelectedIds.Count == 0) return;
         ValidateProperty(NumCornerRadius, nameof(NumCornerRadius));
         if (HasPropertyError(nameof(NumCornerRadius)) || !ValidationParsing.TryParseFiniteDouble(NumCornerRadius, out double radius))
         {
@@ -323,36 +280,6 @@ public partial class TransformBarViewModel : ValidatedViewModelBase
             _onMutated();
         }
     }
-
-    public static ValidationResult? ValidateX(string? value, ValidationContext context) =>
-        ValidationParsing.TryParseFiniteDouble(value, out _)
-            ? ValidationResult.Success
-            : new ValidationResult("X must be a valid number (mm).");
-
-    public static ValidationResult? ValidateY(string? value, ValidationContext context) =>
-        ValidationParsing.TryParseFiniteDouble(value, out _)
-            ? ValidationResult.Success
-            : new ValidationResult("Y must be a valid number (mm).");
-
-    public static ValidationResult? ValidateW(string? value, ValidationContext context) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double w) && w >= 0.1
-            ? ValidationResult.Success
-            : new ValidationResult("W must be a number of at least 0.1 mm.");
-
-    public static ValidationResult? ValidateH(string? value, ValidationContext context) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double h) && h >= 0.1
-            ? ValidationResult.Success
-            : new ValidationResult("H must be a number of at least 0.1 mm.");
-
-    public static ValidationResult? ValidateRot(string? value, ValidationContext context) =>
-        ValidationParsing.TryParseFiniteDouble(value, out _)
-            ? ValidationResult.Success
-            : new ValidationResult("Rot must be a valid angle in degrees.");
-
-    public static ValidationResult? ValidateCornerRadius(string? value, ValidationContext context) =>
-        ValidationParsing.TryParseFiniteDouble(value, out double r) && r >= 0
-            ? ValidationResult.Success
-            : new ValidationResult("R (corner radius) must be a number of at least 0 mm.");
 
     protected override string BuildValidationSummary()
     {
@@ -367,14 +294,10 @@ public partial class TransformBarViewModel : ValidatedViewModelBase
                 }
             }
         }
-
         return string.Join(" ", messages);
     }
 
-    protected override void NotifyValidationPropertiesChanged()
-    {
-        OnPropertyChanged(nameof(HasValidationErrors));
-    }
+    protected override void NotifyValidationPropertiesChanged() => OnPropertyChanged(nameof(HasValidationErrors));
 
     private void RestoreFieldToDefault(string propertyName)
     {

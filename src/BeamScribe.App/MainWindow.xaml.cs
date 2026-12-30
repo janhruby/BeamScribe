@@ -18,10 +18,11 @@ public partial class MainWindow : Window
 
     public MainViewModel ViewModel { get; }
 
-    public MainWindow()
+    public MainWindow(MainViewModel viewModel)
     {
+        ArgumentNullException.ThrowIfNull(viewModel);
         InitializeComponent();
-        ViewModel = new MainViewModel();
+        ViewModel = viewModel;
         DataContext = ViewModel;
 
         ViewModel.AttachCanvas(CanvasControl);

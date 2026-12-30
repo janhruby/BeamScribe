@@ -86,7 +86,15 @@ public partial class LaserCanvasControl : UserControl, ICanvasController
         InvalidateCanvas();
     }
 
-    public void InvalidateCanvas() => SkCanvas.InvalidateVisual();
+    public void InvalidateCanvas()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(SkCanvas.InvalidateVisual);
+            return;
+        }
+        SkCanvas.InvalidateVisual();
+    }
 
     public void ZoomToFit()
     {
@@ -95,15 +103,16 @@ public partial class LaserCanvasControl : UserControl, ICanvasController
         InvalidateCanvas();
     }
 
-    public void SetToolpathOverlay(ToolpathJob? job, long version)
+    public void SetToolpathOverlay(ToolpathJob? job, long version = 0)
     {
         ToolpathOverlay = job;
         InvalidateCanvas();
     }
 
-    public void SetLaserHeadPosition(double xMm, double yMm)
+    public void SetLaserHeadState(Point2D? positionMm, bool isFiring)
     {
-        LaserHeadPosMm = new Point2D(xMm, yMm);
+        LaserHeadPosMm = positionMm;
+        LaserIsFiring = isFiring;
         InvalidateCanvas();
     }
 
