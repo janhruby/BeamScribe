@@ -3,7 +3,7 @@ using BeamScribe.Core.Models;
 
 namespace BeamScribe.App.ViewModels;
 
-internal static class MachineProfileValidationRules
+public static class MachineProfileValidationRules
 {
     public static ValidationResult? ValidateName(string? value, ValidationContext _) =>
         !string.IsNullOrWhiteSpace(value)

@@ -19,6 +19,7 @@ using BeamScribe.App.Tests.TestFakes;
 
 namespace BeamScribe.App.Tests;
 
+[Collection(WpfStaTestCollection.Name)]
 public class OffsetFeatureTests
 {
     private static readonly XNamespace WpfNs = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";

@@ -25,6 +25,7 @@ using BeamScribe.App.Tests.TestFakes;
 
 namespace BeamScribe.App.Tests;
 
+[Collection(WpfStaTestCollection.Name)]
 public class AsyncWorkflowAndDragDeferralTests
 {
     private sealed class RecordingDialogService : IDialogService

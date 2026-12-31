@@ -2,7 +2,7 @@ using System.ComponentModel.DataAnnotations;
 
 namespace BeamScribe.App.ViewModels;
 
-internal static class TransformBarValidationRules
+public static class TransformBarValidationRules
 {
     public static ValidationResult? ValidateX(string? value, ValidationContext context) =>
         ValidationParsing.TryParseFiniteDouble(value, out _)
