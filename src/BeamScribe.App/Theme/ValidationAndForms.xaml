@@ -1,5 +1,8 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ResourceDictionary.MergedDictionaries>
+        <ResourceDictionary Source="Colors.xaml"/>
+    </ResourceDictionary.MergedDictionaries>
 
     <!-- Shared Accessible Validation Error Template & Feedback Styles (WCAG 2.2 SC 3.3.1 / G83 / G85) -->
     <ControlTemplate x:Key="AccessibleInputErrorTemplate">

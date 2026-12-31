@@ -52,7 +52,7 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="*" MinHeight="220"/>
                 <RowDefinition Height="Auto"/>
-                <RowDefinition Height="250"/>
+                <RowDefinition Height="260"/>
             </Grid.RowDefinitions>
 
             <shell:LayersPanelControl Grid.Row="0"/>
