@@ -1,5 +1,5 @@
-using Clipper2Lib;
 using BeamScribe.Core.Geometry;
+using Clipper2Lib;
 
 namespace BeamScribe.Core.Toolpath;
 
@@ -40,105 +40,90 @@ public static class PathOptimizer
         int openScan = 0;
         foreach (var p in openPolylines)
         {
-            if ((openScan++ & 1023) == 0)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-            }
-
-            if (p.Points.Count >= 2)
-            {
-                remainingOpen.Add(p);
-            }
+            if ((openScan++ & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
+            if (p.Points.Count >= 2) remainingOpen.Add(p);
         }
 
-        int openCount = remainingOpen.Count;
-        if (openCount > 0)
+        if (remainingOpen.Count > 0)
         {
-            if (openCount <= threshold)
-            {
-                var used = new bool[openCount];
-                for (int remaining = openCount; remaining > 0; remaining--)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    int bestIdx = -1;
-                    bool reverse = false;
-                    double bestDistSq = double.PositiveInfinity;
-
-                    for (int i = 0; i < openCount; i++)
-                    {
-                        if ((i & 1023) == 0)
-                        {
-                            cancellationToken.ThrowIfCancellationRequested();
-                        }
-
-                        if (used[i]) continue;
-                        var pts = remainingOpen[i].Points;
-                        double dStart = head.DistanceSquaredTo(pts[0]);
-                        if (dStart < bestDistSq)
-                        {
-                            bestDistSq = dStart;
-                            bestIdx = i;
-                            reverse = false;
-                        }
-
-                        double dEnd = head.DistanceSquaredTo(pts[^1]);
-                        if (dEnd < bestDistSq)
-                        {
-                            bestDistSq = dEnd;
-                            bestIdx = i;
-                            reverse = true;
-                        }
-                    }
-
-                    used[bestIdx] = true;
-                    var chosen = remainingOpen[bestIdx];
-                    if (reverse)
-                    {
-                        chosen = chosen.Reverse();
-                    }
-                    ordered.Add(chosen);
-                    head = chosen.Points[^1];
-                }
-            }
-            else
-            {
-                var repPoints = new Point2D[openCount];
-                for (int i = 0; i < openCount; i++)
-                {
-                    if ((i & 1023) == 0)
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                    }
-
-                    var pts = remainingOpen[i].Points;
-                    repPoints[i] = new Point2D(
-                        (pts[0].X + pts[^1].X) * 0.5,
-                        (pts[0].Y + pts[^1].Y) * 0.5);
-                }
-
-                var sortedKeys = BuildSpatialOrderKeys(repPoints, cancellationToken);
-                for (int k = 0; k < openCount; k++)
-                {
-                    if ((k & 1023) == 0)
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                    }
-
-                    int idx = (int)(uint)sortedKeys[k];
-                    var chosen = remainingOpen[idx];
-                    var pts = chosen.Points;
-                    if (head.DistanceSquaredTo(pts[^1]) < head.DistanceSquaredTo(pts[0]))
-                    {
-                        chosen = chosen.Reverse();
-                        pts = chosen.Points;
-                    }
-                    ordered.Add(chosen);
-                    head = pts[^1];
-                }
-            }
+            OrderOpenPolylines(remainingOpen, head, ordered, threshold, cancellationToken);
         }
 
         return ordered;
+    }
+
+    private static void OrderOpenPolylines(
+        List<Polyline2D> remainingOpen,
+        Point2D head,
+        List<Polyline2D> ordered,
+        int threshold,
+        CancellationToken cancellationToken)
+    {
+        int openCount = remainingOpen.Count;
+        if (openCount <= threshold)
+        {
+            var used = new bool[openCount];
+            for (int remaining = openCount; remaining > 0; remaining--)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int bestIdx = -1;
+                bool reverse = false;
+                double bestDistSq = double.PositiveInfinity;
+
+                for (int i = 0; i < openCount; i++)
+                {
+                    if ((i & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
+                    if (used[i]) continue;
+
+                    var pts = remainingOpen[i].Points;
+                    double dStart = head.DistanceSquaredTo(pts[0]);
+                    if (dStart < bestDistSq)
+                    {
+                        bestDistSq = dStart;
+                        bestIdx = i;
+                        reverse = false;
+                    }
+
+                    double dEnd = head.DistanceSquaredTo(pts[^1]);
+                    if (dEnd < bestDistSq)
+                    {
+                        bestDistSq = dEnd;
+                        bestIdx = i;
+                        reverse = true;
+                    }
+                }
+
+                used[bestIdx] = true;
+                var chosen = reverse ? remainingOpen[bestIdx].Reverse() : remainingOpen[bestIdx];
+                ordered.Add(chosen);
+                head = chosen.Points[^1];
+            }
+            return;
+        }
+
+        var repPoints = new Point2D[openCount];
+        for (int i = 0; i < openCount; i++)
+        {
+            if ((i & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
+            var pts = remainingOpen[i].Points;
+            repPoints[i] = new Point2D((pts[0].X + pts[^1].X) * 0.5, (pts[0].Y + pts[^1].Y) * 0.5);
+        }
+
+        var sortedKeys = MortonSpatialSorter.BuildSpatialOrderKeys(repPoints, cancellationToken);
+        for (int k = 0; k < openCount; k++)
+        {
+            if ((k & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
+            int idx = (int)(uint)sortedKeys[k];
+            var chosen = remainingOpen[idx];
+            var pts = chosen.Points;
+            if (head.DistanceSquaredTo(pts[^1]) < head.DistanceSquaredTo(pts[0]))
+            {
+                chosen = chosen.Reverse();
+                pts = chosen.Points;
+            }
+            ordered.Add(chosen);
+            head = pts[^1];
+        }
     }
 
     private static Point2D EmitTreeChildrenNearestFirst(
@@ -151,7 +136,6 @@ public static class PathOptimizer
         cancellationToken.ThrowIfCancellationRequested();
         int count = parentNode.Count;
         if (count == 0) return head;
-
         if (count == 1)
         {
             return EmitTreeNodePostOrder(parentNode[0], head, output, exactNearestNeighborThreshold, cancellationToken);
@@ -160,11 +144,7 @@ public static class PathOptimizer
         var repPoints = new Point2D[count];
         for (int i = 0; i < count; i++)
         {
-            if ((i & 1023) == 0)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-            }
-
+            if ((i & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
             repPoints[i] = GetRepresentativePoint(parentNode[i]);
         }
 
@@ -180,11 +160,7 @@ public static class PathOptimizer
 
                 for (int i = 0; i < count; i++)
                 {
-                    if ((i & 1023) == 0)
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                    }
-
+                    if ((i & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
                     if (used[i]) continue;
                     double d = head.DistanceSquaredTo(repPoints[i]);
                     if (d < bestDistSq)
@@ -200,7 +176,7 @@ public static class PathOptimizer
         }
         else
         {
-            var sortedKeys = BuildSpatialOrderKeys(repPoints, cancellationToken);
+            var sortedKeys = MortonSpatialSorter.BuildSpatialOrderKeys(repPoints, cancellationToken);
             for (int k = 0; k < count; k++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -237,75 +213,6 @@ public static class PathOptimizer
         return head;
     }
 
-    private static ulong[] BuildSpatialOrderKeys(Point2D[] points, CancellationToken cancellationToken)
-    {
-        int count = points.Length;
-        double minX = double.PositiveInfinity;
-        double maxX = double.NegativeInfinity;
-        double minY = double.PositiveInfinity;
-        double maxY = double.NegativeInfinity;
-
-        for (int i = 0; i < count; i++)
-        {
-            if ((i & 1023) == 0)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-            }
-
-            var p = points[i];
-            if (double.IsFinite(p.X))
-            {
-                if (p.X < minX) minX = p.X;
-                if (p.X > maxX) maxX = p.X;
-            }
-            if (double.IsFinite(p.Y))
-            {
-                if (p.Y < minY) minY = p.Y;
-                if (p.Y > maxY) maxY = p.Y;
-            }
-        }
-
-        double spanX = maxX - minX;
-        double spanY = maxY - minY;
-        bool validSpanX = double.IsFinite(spanX) && spanX > 1e-9;
-        bool validSpanY = double.IsFinite(spanY) && spanY > 1e-9;
-
-        var keys = new ulong[count];
-        for (int i = 0; i < count; i++)
-        {
-            if ((i & 1023) == 0)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-            }
-
-            var p = points[i];
-            uint gx = validSpanX && double.IsFinite(p.X)
-                ? (uint)Math.Clamp((p.X - minX) / spanX * 65535.0, 0.0, 65535.0)
-                : 0u;
-            uint gy = validSpanY && double.IsFinite(p.Y)
-                ? (uint)Math.Clamp((p.Y - minY) / spanY * 65535.0, 0.0, 65535.0)
-                : 0u;
-
-            uint morton = SpreadBits16(gx) | (SpreadBits16(gy) << 1);
-            keys[i] = ((ulong)morton << 32) | (uint)i;
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-        Array.Sort(keys);
-        cancellationToken.ThrowIfCancellationRequested();
-        return keys;
-    }
-
-    private static uint SpreadBits16(uint v)
-    {
-        v &= 0xFFFFu;
-        v = (v | (v << 8)) & 0x00FF00FFu;
-        v = (v | (v << 4)) & 0x0F0F0F0Fu;
-        v = (v | (v << 2)) & 0x33333333u;
-        v = (v | (v << 1)) & 0x55555555u;
-        return v;
-    }
-
     private static Point2D GetRepresentativePoint(PolyPath64 node)
     {
         if (node.Polygon is { Count: > 0 })
@@ -313,11 +220,7 @@ public static class PathOptimizer
             var p = node.Polygon[0];
             return new Point2D(p.X / Clipper2Helper.Scale, p.Y / Clipper2Helper.Scale);
         }
-        if (node.Count > 0)
-        {
-            return GetRepresentativePoint(node[0]);
-        }
-        return Point2D.Zero;
+        return node.Count > 0 ? GetRepresentativePoint(node[0]) : Point2D.Zero;
     }
 
     private static Polyline2D CreateRotatedClosedPolyline(Path64 polygon, Point2D head, CancellationToken cancellationToken)
@@ -330,11 +233,7 @@ public static class PathOptimizer
 
         for (int i = 1; i < count; i++)
         {
-            if ((i & 1023) == 0)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-            }
-
+            if ((i & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
             var pt = new Point2D(polygon[i].X * invScale, polygon[i].Y * invScale);
             double d = head.DistanceSquaredTo(pt);
             if (d < bestDistSq)
@@ -347,8 +246,7 @@ public static class PathOptimizer
         var rotated = new Point2D[count];
         for (int i = 0; i < count; i++)
         {
-            int srcIdx = (bestIdx + i) % count;
-            var p = polygon[srcIdx];
+            var p = polygon[(bestIdx + i) % count];
             rotated[i] = new Point2D(p.X * invScale, p.Y * invScale);
         }
 

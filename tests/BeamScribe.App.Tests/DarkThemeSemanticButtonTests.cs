@@ -109,44 +109,57 @@ public class DarkThemeSemanticButtonTests
     [InlineData("{Binding Machine.ToggleConnectCommand}", "{Binding Machine.IsConnected}")]
     [InlineData("{Binding Machine.EnableMistCoolantCommand}", "{Binding Machine.IsMistCoolantActive}")]
     [InlineData("{Binding Machine.EnableFloodCoolantCommand}", "{Binding Machine.IsFloodCoolantActive}")]
-    public void MainWindow_SuccessButtons_UseSemanticButtonTemplateAndMultiDataTriggers(
+    public void MainWindow_SuccessButtons_UseSuccessStateButtonStyleAndButtonAssist(
         string commandBinding,
         string activeBinding)
     {
-        var mainWindow = LoadMainWindow();
-        var button = mainWindow.Descendants(WpfNs + "Button")
-            .Single(b => b.Attribute("Command")?.Value == commandBinding);
+        var darkTheme = LoadDarkTheme();
+        var sharedStyle = darkTheme.Root!.Elements(WpfNs + "Style")
+            .Single(s => s.Attribute(XamlNs + "Key")?.Value == "SuccessStateButtonStyle");
+        Assert.Equal("{StaticResource CompactButtonStyle}", sharedStyle.Attribute("BasedOn")?.Value);
 
-        var style = button.Element(WpfNs + "Button.Style")?.Element(WpfNs + "Style");
-        Assert.NotNull(style);
+        var sharedTriggersElement = sharedStyle.Element(WpfNs + "Style.Triggers");
+        Assert.NotNull(sharedTriggersElement);
 
-        var triggersElement = style!.Element(WpfNs + "Style.Triggers");
-        Assert.NotNull(triggersElement);
-
-        var activeTrigger = triggersElement!.Elements(WpfNs + "DataTrigger")
-            .Single(t => t.Attribute("Binding")?.Value == activeBinding && t.Attribute("Value")?.Value == "True");
+        const string assistBinding = "{Binding (controls:ButtonAssist.IsSuccessActive), RelativeSource={RelativeSource Self}}";
+        var activeTrigger = sharedTriggersElement!.Elements(WpfNs + "DataTrigger")
+            .Single(t => t.Attribute("Binding")?.Value == assistBinding && t.Attribute("Value")?.Value == "True");
         AssertSetterValue(activeTrigger, "Background", "{StaticResource SuccessBrush}");
         AssertSetterValue(activeTrigger, "BorderBrush", "#1EA952");
         AssertSetterValue(activeTrigger, "BorderThickness", "1");
         AssertSetterValue(activeTrigger, "Foreground", "White");
         AssertSetterValue(activeTrigger, "Template", "{StaticResource SemanticButtonTemplate}");
 
-        var multiTriggers = triggersElement.Elements(WpfNs + "MultiDataTrigger").ToList();
+        var multiTriggers = sharedTriggersElement.Elements(WpfNs + "MultiDataTrigger").ToList();
         Assert.Equal(2, multiTriggers.Count);
 
         AssertMultiDataTrigger(
             multiTriggers[0],
-            activeBinding,
+            assistBinding,
             "{Binding IsMouseOver, RelativeSource={RelativeSource Self}}",
             "{StaticResource SuccessHoverBrush}",
             "#2BC464");
 
         AssertMultiDataTrigger(
             multiTriggers[1],
-            activeBinding,
+            assistBinding,
             "{Binding IsPressed, RelativeSource={RelativeSource Self}}",
             "{StaticResource SuccessPressedBrush}",
             "#0F662E");
+
+        XNamespace controlsNs = "clr-namespace:BeamScribe.App.Controls";
+        var machinePanel = XDocument.Load(FindRepoFile("src", "BeamScribe.App", "Views", "Shell", "MachinePanelControl.xaml"));
+        var button = machinePanel.Descendants(WpfNs + "Button")
+            .Single(b => b.Attribute("Command")?.Value == commandBinding);
+
+        Assert.Equal(activeBinding, button.Attribute(controlsNs + "ButtonAssist.IsSuccessActive")?.Value);
+
+        string? styleAttr = button.Attribute("Style")?.Value;
+        var inlineStyle = button.Element(WpfNs + "Button.Style")?.Element(WpfNs + "Style");
+        Assert.True(
+            styleAttr == "{StaticResource SuccessStateButtonStyle}" ||
+            inlineStyle?.Attribute("BasedOn")?.Value == "{StaticResource SuccessStateButtonStyle}",
+            $"Button '{commandBinding}' must apply or inherit SuccessStateButtonStyle.");
     }
 
     private static void AssertMultiDataTrigger(
@@ -177,9 +190,9 @@ public class DarkThemeSemanticButtonTests
         Assert.Equal(expectedValue, setter!.Attribute("Value")?.Value);
     }
 
-    private static XDocument LoadDarkTheme() => XDocument.Load(FindRepoFile("src", "BeamScribe.App", "Theme", "DarkTheme.xaml"));
+    private static XDocument LoadDarkTheme() => XamlTestHelper.LoadMergedDarkTheme();
 
-    private static XDocument LoadMainWindow() => XDocument.Load(FindRepoFile("src", "BeamScribe.App", "MainWindow.xaml"));
+    private static XDocument LoadMainWindow() => XamlTestHelper.LoadShellAndMainWindowXaml();
 
     private static string FindRepoFile(params string[] relativeSegments)
     {

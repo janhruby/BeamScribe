@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using BeamScribe.Core.Geometry;
 using BeamScribe.Core.Models;
 
@@ -5,109 +6,6 @@ namespace BeamScribe.Core.Toolpath;
 
 public static class HatchFillGenerator
 {
-    private readonly record struct SweepEdge(
-        double YMin,
-        double YMax,
-        double XAtYMin,
-        double InvSlope);
-
-    internal readonly record struct HatchSegment(
-        Point2D WorldLeadStart,
-        Point2D WorldBurnStart,
-        Point2D WorldBurnEnd,
-        Point2D WorldLeadEnd);
-
-    internal sealed class PreparedHatchPlan
-    {
-        public static PreparedHatchPlan Empty { get; } = new(
-            Array.Empty<HatchSegment>(),
-            Guid.Empty,
-            1.0,
-            0,
-            false,
-            1.0);
-
-        private readonly IReadOnlyList<HatchSegment> _segments;
-        private readonly Guid _layerId;
-        private readonly double _feed;
-        private readonly int _powerS;
-        private readonly bool _hasOverscan;
-        private readonly double _travelSpeedEstimateMmPerMin;
-
-        public PreparedHatchPlan(
-            IReadOnlyList<HatchSegment> segments,
-            Guid layerId,
-            double feed,
-            int powerS,
-            bool hasOverscan,
-            double travelSpeedEstimateMmPerMin)
-        {
-            _segments = segments;
-            _layerId = layerId;
-            _feed = feed;
-            _powerS = powerS;
-            _hasOverscan = hasOverscan;
-            _travelSpeedEstimateMmPerMin = travelSpeedEstimateMmPerMin;
-        }
-
-        public bool IsEmpty => _segments.Count == 0;
-
-        public List<ToolpathMove> EmitMoves(
-            ref Point2D headPos,
-            ToolpathLimits limits,
-            int moveBudget,
-            CancellationToken cancellationToken = default)
-        {
-            int movesPerSegment = _hasOverscan ? 4 : 2;
-            int initialCapacity = _segments.Count == 0
-                ? 0
-                : (int)Math.Min(Math.Max(0, moveBudget), (long)_segments.Count * movesPerSegment);
-            var moves = new List<ToolpathMove>(initialCapacity);
-            EmitMovesInto(moves, ref headPos, limits, moveBudget, cancellationToken);
-            return moves;
-        }
-
-        public void EmitMovesInto(
-            List<ToolpathMove> moves,
-            ref Point2D headPos,
-            ToolpathLimits limits,
-            int moveBudget,
-            CancellationToken cancellationToken = default)
-        {
-            ArgumentNullException.ThrowIfNull(moves);
-            ArgumentNullException.ThrowIfNull(limits);
-            cancellationToken.ThrowIfCancellationRequested();
-            limits.ValidatePoint(headPos);
-
-            if (_segments.Count == 0) return;
-
-            for (int i = 0; i < _segments.Count; i++)
-            {
-                if ((i & 63) == 0) cancellationToken.ThrowIfCancellationRequested();
-
-                var seg = _segments[i];
-                if (headPos.DistanceTo(seg.WorldLeadStart) > 1e-4)
-                {
-                    AddMove(moves, new ToolpathMove(headPos, seg.WorldLeadStart, IsTravel: true, IsOverscan: false, _travelSpeedEstimateMmPerMin, 0, _layerId), limits, moveBudget);
-                }
-
-                if (_hasOverscan)
-                {
-                    AddMove(moves, new ToolpathMove(seg.WorldLeadStart, seg.WorldBurnStart, IsTravel: false, IsOverscan: true, _feed, 0, _layerId), limits, moveBudget);
-                }
-
-                AddMove(moves, new ToolpathMove(seg.WorldBurnStart, seg.WorldBurnEnd, IsTravel: false, IsOverscan: false, _feed, _powerS, _layerId), limits, moveBudget);
-
-                if (_hasOverscan)
-                {
-                    AddMove(moves, new ToolpathMove(seg.WorldBurnEnd, seg.WorldLeadEnd, IsTravel: false, IsOverscan: true, _feed, 0, _layerId), limits, moveBudget);
-                }
-
-                headPos = seg.WorldLeadEnd;
-            }
-        }
-    }
-
     public static List<ToolpathMove> GenerateHatchMoves(
         IEnumerable<Polyline2D> closedPolylines,
         LaserLayer layer,
@@ -141,6 +39,8 @@ public static class HatchFillGenerator
         return plan.EmitMoves(ref headPos, activeLimits, moveBudget, cancellationToken);
     }
 
+    // Keep non-inlined: ToolpathLimitsTests asserts PrepareHatchPlan appears on limit-exceeded stack traces.
+    [MethodImpl(MethodImplOptions.NoInlining)]
     internal static PreparedHatchPlan PrepareHatchPlan(
         IEnumerable<Polyline2D> closedPolylines,
         LaserLayer layer,
@@ -181,28 +81,14 @@ public static class HatchFillGenerator
         var toLocal = Matrix2D.CreateRotationDegrees(-angleDeg);
         var toWorld = Matrix2D.CreateRotationDegrees(angleDeg);
 
-        double minXBound = double.PositiveInfinity;
-        double minYBound = double.PositiveInfinity;
-        double maxXBound = double.NegativeInfinity;
-        double maxYBound = double.NegativeInfinity;
-        int totalVertices = 0;
-
-        foreach (var path in normalized)
+        if (!ScanlineSweepBuilder.TryComputeLocalBounds(
+                normalized, toLocal,
+                out double minXBound, out double minYBound,
+                out double maxXBound, out double maxYBound,
+                out int totalVertices))
         {
-            if (path.Count < 3) continue;
-            totalVertices += path.Count;
-            for (int i = 0; i < path.Count; i++)
-            {
-                var pt = path[i];
-                var local = toLocal.TransformPoint(new Point2D(pt.X / Clipper2Helper.Scale, pt.Y / Clipper2Helper.Scale));
-                if (local.X < minXBound) minXBound = local.X;
-                if (local.Y < minYBound) minYBound = local.Y;
-                if (local.X > maxXBound) maxXBound = local.X;
-                if (local.Y > maxYBound) maxYBound = local.Y;
-            }
+            return PreparedHatchPlan.Empty;
         }
-
-        if (totalVertices == 0) return PreparedHatchPlan.Empty;
 
         double interval = Math.Max(ToolpathLimits.MinHatchIntervalMm, layer.HatchIntervalMm);
         double minX = minXBound - 1.0;
@@ -222,166 +108,33 @@ public static class HatchFillGenerator
         int scanlineCount = (int)rawScanlineCount;
 
         cancellationToken.ThrowIfCancellationRequested();
-        var edges = new List<SweepEdge>(totalVertices);
-        foreach (var path in normalized)
-        {
-            int count = path.Count;
-            if (count < 3) continue;
 
-            var lastPt = path[count - 1];
-            var prev = toLocal.TransformPoint(new Point2D(lastPt.X / Clipper2Helper.Scale, lastPt.Y / Clipper2Helper.Scale));
-            for (int j = 0; j < count; j++)
-            {
-                var pt = path[j];
-                var curr = toLocal.TransformPoint(new Point2D(pt.X / Clipper2Helper.Scale, pt.Y / Clipper2Helper.Scale));
-                if (prev.Y != curr.Y)
-                {
-                    if (prev.Y < curr.Y)
-                    {
-                        edges.Add(new SweepEdge(prev.Y, curr.Y, prev.X, (curr.X - prev.X) / (curr.Y - prev.Y)));
-                    }
-                    else
-                    {
-                        edges.Add(new SweepEdge(curr.Y, prev.Y, curr.X, (prev.X - curr.X) / (prev.Y - curr.Y)));
-                    }
-                }
-                prev = curr;
-            }
-        }
+        double overscan = Math.Max(ToolpathLimits.MinOverscanMm, layer.OverscanMm);
+        bool hasOverscan = overscan > 1e-4;
+        var preparedSegments = ScanlineSweepBuilder.Sweep(
+            normalized,
+            toLocal,
+            toWorld,
+            totalVertices,
+            startY,
+            endY,
+            interval,
+            scanlineCount,
+            overscan,
+            hasOverscan,
+            activeLimits,
+            effectiveExistingMoves,
+            effectiveMoveBudget,
+            effectivePasses,
+            cancellationToken);
 
-        if (edges.Count == 0) return PreparedHatchPlan.Empty;
-
-        edges.Sort((a, b) => a.YMin.CompareTo(b.YMin));
+        if (preparedSegments.Count == 0) return PreparedHatchPlan.Empty;
 
         int maxS = MachineProfileLimits.ClampMaxSValue(profile.MaxSValue);
         int powerS = Math.Clamp((int)Math.Round(Math.Clamp(layer.PowerPercent, 0, 100) / 100.0 * maxS), 0, maxS);
         double feed = ToolpathLimits.ClampSpeedMmPerMin(layer.SpeedMmPerMin);
         double travelSpeed = MachineProfileLimits.ClampTravelSpeedMmPerMin(profile.TravelSpeedEstimateMmPerMin);
-        double overscan = Math.Max(ToolpathLimits.MinOverscanMm, layer.OverscanMm);
-        bool hasOverscan = overscan > 1e-4;
-        int minMovesPerSegment = hasOverscan ? 3 : 1;
-        long minMovesPerSegmentAllPasses = (long)minMovesPerSegment * effectivePasses;
-        long remainingMoves = Math.Max(0L, (long)effectiveMoveBudget - effectiveExistingMoves);
-        long maxSegmentsWithinBudget = remainingMoves / minMovesPerSegmentAllPasses;
-        int initialSegmentCapacity = (int)Math.Min(scanlineCount, maxSegmentsWithinBudget);
 
-        var preparedSegments = new List<HatchSegment>(initialSegmentCapacity);
-        var activeEdges = new List<SweepEdge>();
-        var intersections = new List<double>();
-        int nextEdgeIndex = 0;
-        bool leftToRight = true;
-        long lastQuantizedY = long.MinValue;
-
-        for (int i = 0; i < scanlineCount; i++)
-        {
-            if ((i & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
-
-            double y = startY + i * interval;
-            if (y > endY)
-            {
-                break;
-            }
-
-            long iy = (long)Math.Round(y * Clipper2Helper.Scale);
-            if (iy == lastQuantizedY)
-            {
-                continue;
-            }
-            lastQuantizedY = iy;
-            double yLocal = iy / Clipper2Helper.Scale;
-
-            while (nextEdgeIndex < edges.Count && edges[nextEdgeIndex].YMin <= yLocal)
-            {
-                var candidate = edges[nextEdgeIndex++];
-                if (candidate.YMax > yLocal)
-                {
-                    activeEdges.Add(candidate);
-                }
-            }
-
-            intersections.Clear();
-            int writeIndex = 0;
-            for (int a = 0; a < activeEdges.Count; a++)
-            {
-                var edge = activeEdges[a];
-                if (edge.YMax <= yLocal)
-                {
-                    continue;
-                }
-
-                activeEdges[writeIndex++] = edge;
-                intersections.Add(edge.XAtYMin + (yLocal - edge.YMin) * edge.InvSlope);
-            }
-
-            if (writeIndex < activeEdges.Count)
-            {
-                activeEdges.RemoveRange(writeIndex, activeEdges.Count - writeIndex);
-            }
-
-            int pairLimit = intersections.Count & ~1;
-            if (pairLimit < 2)
-            {
-                continue;
-            }
-
-            intersections.Sort();
-
-            bool emittedOnRow = false;
-            int startIndex = leftToRight ? 0 : pairLimit - 2;
-            int step = leftToRight ? 2 : -2;
-            double signedOverscan = leftToRight ? overscan : -overscan;
-
-            for (int k = startIndex; k >= 0 && k < pairLimit; k += step)
-            {
-                double segLeft = intersections[k];
-                double segRight = intersections[k + 1];
-                if (segRight - segLeft < 1e-4)
-                {
-                    continue;
-                }
-
-                double burnStartX = leftToRight ? segLeft : segRight;
-                double burnEndX = leftToRight ? segRight : segLeft;
-                var localBurnStart = new Point2D(burnStartX, yLocal);
-                var localBurnEnd = new Point2D(burnEndX, yLocal);
-                var localLeadStart = hasOverscan
-                    ? new Point2D(burnStartX - signedOverscan, yLocal)
-                    : localBurnStart;
-                var localLeadEnd = hasOverscan
-                    ? new Point2D(burnEndX + signedOverscan, yLocal)
-                    : localBurnEnd;
-
-                activeLimits.ValidateMoveCount(
-                    effectiveExistingMoves + (long)(preparedSegments.Count + 1) * minMovesPerSegmentAllPasses,
-                    effectiveMoveBudget);
-                preparedSegments.Add(new HatchSegment(
-                    toWorld.TransformPoint(localLeadStart),
-                    toWorld.TransformPoint(localBurnStart),
-                    toWorld.TransformPoint(localBurnEnd),
-                    toWorld.TransformPoint(localLeadEnd)));
-                emittedOnRow = true;
-            }
-
-            if (emittedOnRow)
-            {
-                leftToRight = !leftToRight;
-            }
-        }
-
-        if (preparedSegments.Count == 0) return PreparedHatchPlan.Empty;
-
-        return new PreparedHatchPlan(
-            preparedSegments,
-            layer.Id,
-            feed,
-            powerS,
-            hasOverscan,
-            travelSpeed);
-    }
-
-    private static void AddMove(List<ToolpathMove> moves, ToolpathMove move, ToolpathLimits limits, int moveBudget)
-    {
-        limits.ValidateMoveCount(moves.Count + 1L, moveBudget);
-        moves.Add(move);
+        return new PreparedHatchPlan(preparedSegments, layer.Id, feed, powerS, hasOverscan, travelSpeed);
     }
 }

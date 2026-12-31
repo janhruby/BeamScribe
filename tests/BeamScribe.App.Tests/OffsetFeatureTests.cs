@@ -15,8 +15,11 @@ using BeamScribe.Core.Models;
 using BeamScribe.Core.Storage;
 using BeamScribe.Core.Toolpath;
 
+using BeamScribe.App.Tests.TestFakes;
+
 namespace BeamScribe.App.Tests;
 
+[Collection(WpfStaTestCollection.Name)]
 public class OffsetFeatureTests
 {
     private static readonly XNamespace WpfNs = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
@@ -44,8 +47,8 @@ public class OffsetFeatureTests
             ShowOffsetCalls++;
             return NextOffsetResult;
         }
-        public void ShowPresetsDialog(JsonStore store, LaserLayer? targetLayer, Action onApplied, Action? onBeforeApply = null) { }
-        public MachineProfile? ShowMachineSettingsDialog(JsonStore store, Guid? activeProfileId) => null;
+        public void ShowPresetsDialog(LaserLayer? targetLayer, Action onApplied, Action? onBeforeApply = null) { }
+        public MachineProfile? ShowMachineSettingsDialog(Guid? activeProfileId) => null;
         public void ShowGCodePreview(ToolpathJob job, MachineProfile machine, IEnumerable<LaserLayer> layers, IReadOnlyList<string> gcode) { }
         public bool ShowImportValidationDialog(string fileName, ImportResult result) => true;
         public void ShowAboutDialog(AboutDialogInfo info, Action? onCheckForUpdates = null) { }
@@ -68,7 +71,7 @@ public class OffsetFeatureTests
         Directory.CreateDirectory(tempDir);
         var dialogs = new StubDialogService();
         var store = new JsonStore(tempDir);
-        var vm = new MainViewModel(dialogs, store, new StubUpdateService());
+        var vm = MainViewModelTestHarness.CreateMainViewModel(dialogs, store, new StubUpdateService());
         return (vm, dialogs, tempDir);
     }
 
@@ -287,7 +290,7 @@ public class OffsetFeatureTests
     [Fact]
     public void MainWindow_LeftToolstripAndEditMenu_ExposeOffsetCommand()
     {
-        var doc = XDocument.Load(FindRepoFile("src", "BeamScribe.App", "MainWindow.xaml"));
+        var doc = XamlTestHelper.LoadShellAndMainWindowXaml();
         var root = doc.Root!;
 
         var offsetButton = root.Descendants(WpfNs + "Button")

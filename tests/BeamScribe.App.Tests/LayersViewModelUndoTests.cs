@@ -15,7 +15,7 @@ public class LayersViewModelUndoTests
 {
     private sealed class NoOpDialogService : IDialogService
     {
-        public Action<JsonStore, LaserLayer?, Action, Action?>? OnShowPresetsDialog { get; set; }
+        public Action<LaserLayer?, Action, Action?>? OnShowPresetsDialog { get; set; }
 
         public void ShowInfo(string message, string title) { }
         public void ShowError(string message, string title) { }
@@ -29,9 +29,9 @@ public class LayersViewModelUndoTests
         public TextDialogResult? ShowTextDialog() => null;
         public GridArrayDialogResult? ShowGridArrayDialog() => null;
         public OffsetDialogResult? ShowOffsetDialog() => null;
-        public void ShowPresetsDialog(JsonStore store, LaserLayer? targetLayer, Action onApplied, Action? onBeforeApply = null)
-            => OnShowPresetsDialog?.Invoke(store, targetLayer, onApplied, onBeforeApply);
-        public MachineProfile? ShowMachineSettingsDialog(JsonStore store, Guid? activeProfileId) => null;
+        public void ShowPresetsDialog(LaserLayer? targetLayer, Action onApplied, Action? onBeforeApply = null)
+            => OnShowPresetsDialog?.Invoke(targetLayer, onApplied, onBeforeApply);
+        public MachineProfile? ShowMachineSettingsDialog(Guid? activeProfileId) => null;
         public void ShowGCodePreview(ToolpathJob job, MachineProfile machine, IEnumerable<LaserLayer> layers, IReadOnlyList<string> gcode) { }
         public bool ShowImportValidationDialog(string fileName, ImportResult result) => true;
         public void ShowAboutDialog(AboutDialogInfo info, Action? onCheckForUpdates = null) { }
@@ -63,7 +63,6 @@ public class LayersViewModelUndoTests
                 () => doc,
                 selection,
                 undo,
-                store,
                 new NoOpDialogService(),
                 () => refreshCalls++);
 
@@ -120,7 +119,6 @@ public class LayersViewModelUndoTests
                 () => doc,
                 new SelectionState(),
                 undo,
-                new JsonStore(tempDir),
                 new NoOpDialogService(),
                 () => refreshCalls++,
                 () => dirtyCalls++);
@@ -180,7 +178,6 @@ public class LayersViewModelUndoTests
                 () => doc,
                 new SelectionState(),
                 undo,
-                new JsonStore(tempDir),
                 new NoOpDialogService(),
                 () => refreshCalls++,
                 () => dirtyCalls++);
@@ -279,7 +276,6 @@ public class LayersViewModelUndoTests
                 () => doc,
                 new SelectionState(),
                 undo,
-                new JsonStore(tempDir),
                 new NoOpDialogService(),
                 () => refreshCalls++);
 
@@ -317,7 +313,7 @@ public class LayersViewModelUndoTests
             int refreshCalls = 0;
             var dialogs = new NoOpDialogService
             {
-                OnShowPresetsDialog = (_, target, onApplied, onBeforeApply) =>
+                OnShowPresetsDialog = (target, onApplied, onBeforeApply) =>
                 {
                     var preset = new CuttingPreset
                     {
@@ -345,7 +341,6 @@ public class LayersViewModelUndoTests
                 () => doc,
                 new SelectionState(),
                 undo,
-                new JsonStore(tempDir),
                 dialogs,
                 () => refreshCalls++);
 
@@ -393,7 +388,6 @@ public class LayersViewModelUndoTests
                 () => doc,
                 new SelectionState(),
                 undo,
-                new JsonStore(tempDir),
                 new NoOpDialogService(),
                 () => refreshCalls++,
                 () => dirtyCalls++);

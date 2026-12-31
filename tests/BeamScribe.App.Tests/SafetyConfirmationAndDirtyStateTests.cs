@@ -13,6 +13,8 @@ using BeamScribe.Core.Models;
 using BeamScribe.Core.Storage;
 using BeamScribe.Core.Toolpath;
 
+using BeamScribe.App.Tests.TestFakes;
+
 namespace BeamScribe.App.Tests;
 
 public class SafetyConfirmationAndDirtyStateTests
@@ -76,8 +78,8 @@ public class SafetyConfirmationAndDirtyStateTests
         public TextDialogResult? ShowTextDialog() => null;
         public GridArrayDialogResult? ShowGridArrayDialog() => null;
         public OffsetDialogResult? ShowOffsetDialog() => null;
-        public void ShowPresetsDialog(JsonStore store, LaserLayer? targetLayer, Action onApplied, Action? onBeforeApply = null) { }
-        public MachineProfile? ShowMachineSettingsDialog(JsonStore store, Guid? activeProfileId) => null;
+        public void ShowPresetsDialog(LaserLayer? targetLayer, Action onApplied, Action? onBeforeApply = null) { }
+        public MachineProfile? ShowMachineSettingsDialog(Guid? activeProfileId) => null;
         public void ShowGCodePreview(ToolpathJob job, MachineProfile machine, IEnumerable<LaserLayer> layers, IReadOnlyList<string> gcode) { }
         public bool ShowImportValidationDialog(string fileName, ImportResult result) => true;
         public void ShowAboutDialog(AboutDialogInfo info, Action? onCheckForUpdates = null) { }
@@ -127,7 +129,7 @@ public class SafetyConfirmationAndDirtyStateTests
             var dialogs = new RecordingDialogService();
             string savePath = Path.Combine(tempDir, "design.bsproj");
 
-            using var vm = new MainViewModel(dialogs, store, new StubUpdateService());
+            using var vm = MainViewModelTestHarness.CreateMainViewModel(dialogs, store, new StubUpdateService());
 
             Assert.False(vm.IsDirty);
             Assert.Equal("BeamScribe - Untitled", vm.WindowTitle);
@@ -200,7 +202,7 @@ public class SafetyConfirmationAndDirtyStateTests
             var store = new JsonStore(tempDir);
             var dialogs = new RecordingDialogService { UnsavedChangesResult = UnsavedChangesChoice.Cancel };
 
-            using var vm = new MainViewModel(dialogs, store, new StubUpdateService());
+            using var vm = MainViewModelTestHarness.CreateMainViewModel(dialogs, store, new StubUpdateService());
             var originalDoc = vm.Document;
             vm.UndoRedo.PushCheckpoint("Add Rect", vm.Document);
             vm.Document.Shapes.Add(new RectangleShape
@@ -239,7 +241,7 @@ public class SafetyConfirmationAndDirtyStateTests
             string existingPath = Path.Combine(tempDir, "other.bsproj");
             await File.WriteAllTextAsync(existingPath, CreateDocumentWithRectangle().SerializeToJson(), TestContext.Current.CancellationToken);
 
-            using var vm = new MainViewModel(dialogs, store, new StubUpdateService());
+            using var vm = MainViewModelTestHarness.CreateMainViewModel(dialogs, store, new StubUpdateService());
             var originalDoc = vm.Document;
             vm.UndoRedo.PushCheckpoint("Edit", vm.Document);
             dialogs.OpenFileResult = existingPath;
@@ -278,7 +280,7 @@ public class SafetyConfirmationAndDirtyStateTests
         {
             var store = new JsonStore(tempDir);
             var dialogs = new RecordingDialogService();
-            using var vm = new MainViewModel(dialogs, store, new StubUpdateService());
+            using var vm = MainViewModelTestHarness.CreateMainViewModel(dialogs, store, new StubUpdateService());
 
             // Clean document closes immediately with no prompt
             Assert.True(await vm.ConfirmCloseAsync());
@@ -409,7 +411,7 @@ public class SafetyConfirmationAndDirtyStateTests
             var settings = store.LoadSettings();
             var dialogs = new RecordingDialogService { PreBurnResult = false };
 
-            using var vm = new MachineControlViewModel(
+            using var vm = MainViewModelTestHarness.CreateMachineControlViewModel(
                 () => doc,
                 () => machine,
                 settings,
@@ -464,7 +466,7 @@ public class SafetyConfirmationAndDirtyStateTests
             var settings = store.LoadSettings();
             var dialogs = new RecordingDialogService { ConfirmWarningResult = false };
 
-            using var vm = new MachineControlViewModel(
+            using var vm = MainViewModelTestHarness.CreateMachineControlViewModel(
                 () => doc,
                 () => machine,
                 settings,
@@ -568,7 +570,7 @@ public class SafetyConfirmationAndDirtyStateTests
             var settings = store.LoadSettings();
             var dialogs = new RecordingDialogService { PreBurnResult = false };
 
-            using var vm = new MachineControlViewModel(
+            using var vm = MainViewModelTestHarness.CreateMachineControlViewModel(
                 () => doc,
                 () => machine,
                 settings,
@@ -643,7 +645,7 @@ public class SafetyConfirmationAndDirtyStateTests
     [Fact]
     public void MainWindow_LayerControls_DoNotWireCodeBehindLayerMutationHandlers()
     {
-        var doc = XDocument.Load(FindRepoFile("src", "BeamScribe.App", "MainWindow.xaml"));
+        var doc = XamlTestHelper.LoadShellAndMainWindowXaml();
         var removedHandlers = new HashSet<string>(StringComparer.Ordinal)
         {
             "OnLayerControlGotFocus",
@@ -668,7 +670,7 @@ public class SafetyConfirmationAndDirtyStateTests
         {
             var store = new JsonStore(tempDir);
             var dialogs = new RecordingDialogService();
-            using var vm = new MainViewModel(dialogs, store, new StubUpdateService());
+            using var vm = MainViewModelTestHarness.CreateMainViewModel(dialogs, store, new StubUpdateService());
 
             for (int i = 1; i < 30; i++)
             {

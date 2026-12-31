@@ -47,7 +47,7 @@ Requires Windows 10 (19041+) / Windows 11 (`x64`) and the [.NET 10 SDK](https://
 dotnet run --project src/BeamScribe.App/BeamScribe.App.csproj -c Release
 ```
 
-For contributor build, format, and test commands, see [AGENTS.md](AGENTS.md).
+For contributor architecture, coding standards, build, format, and test commands, see [AGENTS.md](AGENTS.md).
 
 ## Home Assistant & Air Assist / Extraction
 

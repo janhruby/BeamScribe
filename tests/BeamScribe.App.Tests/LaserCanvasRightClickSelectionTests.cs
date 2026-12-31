@@ -9,6 +9,7 @@ using BeamScribe.Core.Models;
 
 namespace BeamScribe.App.Tests;
 
+[Collection(WpfStaTestCollection.Name)]
 public class LaserCanvasRightClickSelectionTests
 {
     [Fact]

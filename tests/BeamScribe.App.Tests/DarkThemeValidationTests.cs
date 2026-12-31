@@ -17,7 +17,7 @@ public class DarkThemeValidationTests
     [Fact]
     public void CompactTextBoxStyle_UsesAccessibleErrorTemplateAndExposesErrorMetadata()
     {
-        var doc = LoadXaml("src", "BeamScribe.App", "Theme", "DarkTheme.xaml");
+        var doc = XamlTestHelper.LoadMergedDarkTheme();
         var root = doc.Root!;
 
         var errorTemplate = root.Elements(WpfNs + "ControlTemplate")
@@ -70,7 +70,7 @@ public class DarkThemeValidationTests
     [Fact]
     public void DangerTextColor_MeetsWcagAaTextContrastOnDarkSurfaces()
     {
-        var doc = LoadXaml("src", "BeamScribe.App", "Theme", "DarkTheme.xaml");
+        var doc = XamlTestHelper.LoadMergedDarkTheme();
         var colors = doc.Root!.Elements(WpfNs + "Color")
             .ToDictionary(e => e.Attribute(XamlNs + "Key")!.Value, e => e.Value.Trim());
 
@@ -81,7 +81,7 @@ public class DarkThemeValidationTests
     }
 
     [Theory]
-    [InlineData("src/BeamScribe.App/MainWindow.xaml", "TransformValidationSummaryText")]
+    [InlineData("src/BeamScribe.App/Views/Shell/StatusBarControl.xaml", "TransformValidationSummaryText")]
     [InlineData("src/BeamScribe.App/Controls/ValidationSummaryBanner.xaml", "ErrorSummaryText")]
     public void Views_ExposeAssertiveLiveRegionForValidationSummaries(string relativePath, string expectedElementName)
     {

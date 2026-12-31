@@ -10,6 +10,8 @@ using BeamScribe.Core.Models;
 using BeamScribe.Core.Storage;
 using BeamScribe.Core.Toolpath;
 
+using BeamScribe.App.Tests.TestFakes;
+
 namespace BeamScribe.App.Tests;
 
 public class MainViewModelUpdateTests
@@ -40,8 +42,8 @@ public class MainViewModelUpdateTests
         public TextDialogResult? ShowTextDialog() => null;
         public GridArrayDialogResult? ShowGridArrayDialog() => null;
         public OffsetDialogResult? ShowOffsetDialog() => null;
-        public void ShowPresetsDialog(JsonStore store, LaserLayer? targetLayer, Action onApplied, Action? onBeforeApply = null) { }
-        public MachineProfile? ShowMachineSettingsDialog(JsonStore store, Guid? activeProfileId) => null;
+        public void ShowPresetsDialog(LaserLayer? targetLayer, Action onApplied, Action? onBeforeApply = null) { }
+        public MachineProfile? ShowMachineSettingsDialog(Guid? activeProfileId) => null;
         public void ShowGCodePreview(ToolpathJob job, MachineProfile machine, IEnumerable<LaserLayer> layers, IReadOnlyList<string> gcode) { }
         public bool ShowImportValidationDialog(string fileName, ImportResult result) => true;
         public void ShowAboutDialog(AboutDialogInfo info, Action? onCheckForUpdates = null) { }
@@ -94,7 +96,7 @@ public class MainViewModelUpdateTests
             };
             var openedUris = new List<Uri>();
 
-            using var vm = new MainViewModel(
+            using var vm = MainViewModelTestHarness.CreateMainViewModel(
                 dialogs,
                 new JsonStore(tempDir),
                 updateService,
@@ -140,7 +142,7 @@ public class MainViewModelUpdateTests
                 CheckResult = new AppUpdateCheckResult(AppUpdateStatus.UpdateAvailable, TargetVersion: "2.1.0")
             };
 
-            using var vm = new MainViewModel(
+            using var vm = MainViewModelTestHarness.CreateMainViewModel(
                 dialogs,
                 new JsonStore(tempDir),
                 updateService,
@@ -179,7 +181,7 @@ public class MainViewModelUpdateTests
                 CheckResult = new AppUpdateCheckResult(AppUpdateStatus.UpdateAvailable, TargetVersion: "2.1.0")
             };
 
-            using var vm = new MainViewModel(
+            using var vm = MainViewModelTestHarness.CreateMainViewModel(
                 dialogs,
                 new JsonStore(tempDir),
                 updateService,
@@ -225,7 +227,7 @@ public class MainViewModelUpdateTests
             };
             var openedUris = new List<Uri>();
 
-            using var vm = new MainViewModel(
+            using var vm = MainViewModelTestHarness.CreateMainViewModel(
                 dialogs,
                 new JsonStore(tempDir),
                 updateService,
@@ -268,7 +270,7 @@ public class MainViewModelUpdateTests
             };
             var openedUris = new List<Uri>();
 
-            using var vm = new MainViewModel(
+            using var vm = MainViewModelTestHarness.CreateMainViewModel(
                 dialogs,
                 new JsonStore(tempDir),
                 updateService,
@@ -307,7 +309,7 @@ public class MainViewModelUpdateTests
                 CheckResult = new AppUpdateCheckResult(AppUpdateStatus.UpdateAvailable, TargetVersion: "2.3.0")
             };
 
-            using var vm = new MainViewModel(
+            using var vm = MainViewModelTestHarness.CreateMainViewModel(
                 dialogs,
                 new JsonStore(tempDir),
                 updateService,
@@ -352,7 +354,7 @@ public class MainViewModelUpdateTests
                 CheckResult = new AppUpdateCheckResult(AppUpdateStatus.UpdateAvailable, TargetVersion: "2.3.0")
             };
 
-            using var vm = new MainViewModel(
+            using var vm = MainViewModelTestHarness.CreateMainViewModel(
                 dialogs,
                 new JsonStore(tempDir),
                 updateService,
@@ -400,7 +402,7 @@ public class MainViewModelUpdateTests
             };
             var openedUris = new List<Uri>();
 
-            using var vm = new MainViewModel(
+            using var vm = MainViewModelTestHarness.CreateMainViewModel(
                 dialogs,
                 new JsonStore(tempDir),
                 updateService,

@@ -60,7 +60,7 @@ public class XamlLabelInNameTests
         string expectedLabelContent,
         string expectedAccessibleName)
     {
-        var doc = LoadXaml("src", "BeamScribe.App", "MainWindow.xaml");
+        var doc = XamlTestHelper.LoadShellAndMainWindowXaml();
         var root = doc.Root!;
 
         var textBox = root.Descendants(WpfNs + "TextBox")
@@ -269,18 +269,8 @@ public class XamlLabelInNameTests
         return Regex.IsMatch(accessibleName, prefix + escaped + suffix, RegexOptions.IgnoreCase);
     }
 
-    private static List<string> GetAllViewXamlPaths()
-    {
-        string repoRoot = FindRepoRoot();
-        var paths = new List<string>
-        {
-            Path.Combine(repoRoot, "src", "BeamScribe.App", "MainWindow.xaml"),
-        };
-
-        string viewsDir = Path.Combine(repoRoot, "src", "BeamScribe.App", "Views");
-        paths.AddRange(Directory.GetFiles(viewsDir, "*.xaml", SearchOption.TopDirectoryOnly).OrderBy(p => p, StringComparer.OrdinalIgnoreCase));
-        return paths;
-    }
+    private static List<string> GetAllViewXamlPaths() =>
+        XamlTestHelper.GetAllViewXamlPaths().ToList();
 
     private static XDocument LoadXaml(params string[] relativeSegments) =>
         XDocument.Load(FindRepoFile(relativeSegments));

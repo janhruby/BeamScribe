@@ -52,23 +52,6 @@ public sealed record PreBurnSummary(
     string? CustomJobStartGCode = null,
     string? CustomJobEndGCode = null);
 
-public interface IDialogService
+public interface IDialogService : IUserPromptService, IFileDialogService, IFeatureDialogService
 {
-    void ShowInfo(string message, string title);
-    void ShowError(string message, string title);
-    bool ConfirmInfo(string message, string title);
-    bool ConfirmWarning(string message, string title);
-    UnsavedChangesChoice ConfirmUnsavedChanges(string documentName, string actionDescription);
-    CustomGCodeImportChoice ConfirmImportedCustomGCode(IReadOnlyList<ImportedProfileCustomGCode> profilesWithCustomGCode);
-    bool ShowPreBurnConfirmation(PreBurnSummary summary);
-    string? OpenFile(string filter);
-    string? SaveFile(string filter, string defaultExt, string fileName);
-    TextDialogResult? ShowTextDialog();
-    GridArrayDialogResult? ShowGridArrayDialog();
-    OffsetDialogResult? ShowOffsetDialog();
-    void ShowPresetsDialog(JsonStore store, LaserLayer? targetLayer, Action onApplied, Action? onBeforeApply = null);
-    MachineProfile? ShowMachineSettingsDialog(JsonStore store, Guid? activeProfileId);
-    void ShowGCodePreview(ToolpathJob job, MachineProfile machine, IEnumerable<LaserLayer> layers, IReadOnlyList<string> gcode);
-    bool ShowImportValidationDialog(string fileName, ImportResult result);
-    void ShowAboutDialog(AboutDialogInfo info, Action? onCheckForUpdates = null);
 }

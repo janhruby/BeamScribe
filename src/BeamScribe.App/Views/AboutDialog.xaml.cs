@@ -1,130 +1,67 @@
-using System.Diagnostics;
-using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Navigation;
 using System.Windows.Threading;
-using BeamScribe.App.Services;
+using BeamScribe.App.ViewModels;
 
 namespace BeamScribe.App.Views;
 
 public partial class AboutDialog : Window
 {
-    private readonly string _diagnosticInfo;
+    private readonly AboutDialogViewModel _vm;
     private DispatcherTimer? _copyResetTimer;
 
-    public bool CheckForUpdatesRequested { get; private set; }
+    public bool CheckForUpdatesRequested => _vm.CheckForUpdatesRequested;
 
-    public AboutDialog(AboutDialogInfo info, bool canCheckForUpdates)
+    public AboutDialog(AboutDialogViewModel vm)
     {
+        ArgumentNullException.ThrowIfNull(vm);
         InitializeComponent();
+        _vm = vm;
+        DataContext = vm;
 
-        VersionBadgeText.Text = $"v{info.Version}";
+        InstallStatusDot.Fill = vm.IsVelopackInstalled
+            ? (Brush)FindResource("SuccessBrush")
+            : (Brush)FindResource("TextMutedBrush");
 
-        if (info.IsVelopackInstalled)
+        if (vm.RepoUri is not null)
         {
-            InstallStatusDot.Fill = (Brush)FindResource("SuccessBrush");
-            InstallStatusText.Text = "Installed via Velopack (auto-updates enabled)";
+            RepoLink.NavigateUri = vm.RepoUri;
         }
-        else
+        if (vm.LicenseUri is not null)
         {
-            InstallStatusDot.Fill = (Brush)FindResource("TextMutedBrush");
-            InstallStatusText.Text = "Development / unpacked build";
-        }
-
-        string runtimeDesc = $"{RuntimeInformation.FrameworkDescription} ({RuntimeInformation.ProcessArchitecture})";
-        string osDesc = RuntimeInformation.OSDescription;
-
-        RuntimeText.Text = runtimeDesc;
-        OsText.Text = osDesc;
-
-        if (Uri.TryCreate(info.RepositoryUrl, UriKind.Absolute, out var repoUri))
-        {
-            RepoLink.NavigateUri = repoUri;
-        }
-        RepoLinkText.Text = info.RepositoryUrl;
-
-        string licenseUrl = $"{info.RepositoryUrl.TrimEnd('/')}/blob/main/LICENSE";
-        if (Uri.TryCreate(licenseUrl, UriKind.Absolute, out var licenseUri))
-        {
-            LicenseLink.NavigateUri = licenseUri;
+            LicenseLink.NavigateUri = vm.LicenseUri;
         }
 
-        CheckUpdatesButton.Visibility = canCheckForUpdates ? Visibility.Visible : Visibility.Collapsed;
+        _vm.CopySucceeded += OnCopySucceeded;
+        _vm.CloseRequested += Close;
+        Closed += (_, _) =>
+        {
+            _copyResetTimer?.Stop();
+            _vm.CopySucceeded -= OnCopySucceeded;
+            _vm.CloseRequested -= Close;
+        };
+    }
 
-        _diagnosticInfo =
-            $"BeamScribe v{info.Version}\n" +
-            $"Install: {InstallStatusText.Text}\n" +
-            $"Runtime: {runtimeDesc}\n" +
-            $"OS: {osDesc}\n" +
-            $"Repository: {info.RepositoryUrl}";
-
-        Closed += (_, _) => _copyResetTimer?.Stop();
+    private void OnCopySucceeded()
+    {
+        _copyResetTimer?.Stop();
+        _copyResetTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(1.5)
+        };
+        _copyResetTimer.Tick += (_, _) =>
+        {
+            _copyResetTimer?.Stop();
+            _vm.ResetCopyButtonText();
+        };
+        _copyResetTimer.Start();
     }
 
     private void OnHyperlinkRequestNavigate(object sender, RequestNavigateEventArgs e)
     {
-        if (e.Uri is not { IsAbsoluteUri: true } ||
-            (e.Uri.Scheme != Uri.UriSchemeHttps && e.Uri.Scheme != Uri.UriSchemeHttp))
-        {
-            e.Handled = true;
-            return;
-        }
-
-        try
-        {
-            Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri)
-            {
-                UseShellExecute = true
-            });
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(
-                this,
-                $"Could not open link:\n{ex.Message}",
-                "Open Link",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
-        }
-
+        _vm.OpenLink(e.Uri);
         e.Handled = true;
-    }
-
-    private void OnCopyInfoClick(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            Clipboard.SetText(_diagnosticInfo);
-            CopyInfoButton.Content = "Copied!";
-
-            _copyResetTimer?.Stop();
-            _copyResetTimer = new DispatcherTimer
-            {
-                Interval = TimeSpan.FromSeconds(1.5)
-            };
-            _copyResetTimer.Tick += (_, _) =>
-            {
-                _copyResetTimer?.Stop();
-                CopyInfoButton.Content = "Copy Info";
-            };
-            _copyResetTimer.Start();
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(
-                this,
-                $"Could not copy info to clipboard:\n{ex.Message}",
-                "Copy Info",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
-        }
-    }
-
-    private void OnCheckUpdatesClick(object sender, RoutedEventArgs e)
-    {
-        CheckForUpdatesRequested = true;
-        Close();
     }
 
     private void OnCloseClick(object sender, RoutedEventArgs e) => Close();

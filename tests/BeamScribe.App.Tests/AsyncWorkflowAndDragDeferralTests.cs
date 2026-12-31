@@ -21,8 +21,11 @@ using BeamScribe.Core.Models;
 using BeamScribe.Core.Storage;
 using BeamScribe.Core.Toolpath;
 
+using BeamScribe.App.Tests.TestFakes;
+
 namespace BeamScribe.App.Tests;
 
+[Collection(WpfStaTestCollection.Name)]
 public class AsyncWorkflowAndDragDeferralTests
 {
     private sealed class RecordingDialogService : IDialogService
@@ -94,8 +97,8 @@ public class AsyncWorkflowAndDragDeferralTests
             OffsetDialogCalls++;
             return OffsetResultToReturn;
         }
-        public void ShowPresetsDialog(JsonStore store, LaserLayer? targetLayer, Action onApplied, Action? onBeforeApply = null) { }
-        public MachineProfile? ShowMachineSettingsDialog(JsonStore store, Guid? activeProfileId) => null;
+        public void ShowPresetsDialog(LaserLayer? targetLayer, Action onApplied, Action? onBeforeApply = null) { }
+        public MachineProfile? ShowMachineSettingsDialog(Guid? activeProfileId) => null;
         public void ShowGCodePreview(ToolpathJob job, MachineProfile machine, IEnumerable<LaserLayer> layers, IReadOnlyList<string> gcode)
         {
             PreviewCalls++;
@@ -137,7 +140,7 @@ public class AsyncWorkflowAndDragDeferralTests
                 int generateCalls = 0;
                 var realGenerator = new ToolpathGenerator();
 
-                using var vm = new MainViewModel(
+                using var vm = MainViewModelTestHarness.CreateMainViewModel(
                     dialogs,
                     store,
                     new StubUpdateService(),
@@ -215,7 +218,7 @@ public class AsyncWorkflowAndDragDeferralTests
             try
             {
                 var store = new JsonStore(tempDir);
-                using var vm = new MainViewModel(new RecordingDialogService(), store, new StubUpdateService());
+                using var vm = MainViewModelTestHarness.CreateMainViewModel(new RecordingDialogService(), store, new StubUpdateService());
                 vm.SnapToGrid = false;
 
                 var ellipse1 = new EllipseShape
@@ -367,7 +370,7 @@ public class AsyncWorkflowAndDragDeferralTests
             try
             {
                 var store = new JsonStore(tempDir);
-                using var vm = new MainViewModel(new RecordingDialogService(), store, new StubUpdateService());
+                using var vm = MainViewModelTestHarness.CreateMainViewModel(new RecordingDialogService(), store, new StubUpdateService());
                 vm.SnapToGrid = false;
 
                 var rect = new RectangleShape
@@ -444,7 +447,7 @@ public class AsyncWorkflowAndDragDeferralTests
                 int generateCount = 0;
                 var realGenerator = new ToolpathGenerator();
 
-                using var vm = new MainViewModel(
+                using var vm = MainViewModelTestHarness.CreateMainViewModel(
                     dialogs,
                     store,
                     new StubUpdateService(),
@@ -549,7 +552,7 @@ public class AsyncWorkflowAndDragDeferralTests
                 var dialogs = new RecordingDialogService();
                 const string limitMessage = "Move budget exceeded (test limit)";
 
-                using var vm = new MainViewModel(
+                using var vm = MainViewModelTestHarness.CreateMainViewModel(
                     dialogs,
                     store,
                     new StubUpdateService(),
@@ -605,7 +608,7 @@ public class AsyncWorkflowAndDragDeferralTests
                 var store = new JsonStore(tempDir);
                 var dialogs = new RecordingDialogService();
 
-                using var vm = new MainViewModel(
+                using var vm = MainViewModelTestHarness.CreateMainViewModel(
                     dialogs,
                     store,
                     new StubUpdateService(),
@@ -661,7 +664,7 @@ public class AsyncWorkflowAndDragDeferralTests
                     OnShowGCodePreview = () => throw new InvalidOperationException("Preview dialog failed")
                 };
 
-                using var vm = new MainViewModel(
+                using var vm = MainViewModelTestHarness.CreateMainViewModel(
                     dialogs,
                     store,
                     new StubUpdateService(),
@@ -735,7 +738,7 @@ public class AsyncWorkflowAndDragDeferralTests
                 int generationThreadId = -1;
                 bool generationWasThreadPoolThread = false;
 
-                using var vm = new MachineControlViewModel(
+                using var vm = MainViewModelTestHarness.CreateMachineControlViewModel(
                     () => doc,
                     () => machine,
                     settings,
@@ -814,7 +817,7 @@ public class AsyncWorkflowAndDragDeferralTests
                 int generationThreadId = -1;
                 bool generationWasThreadPoolThread = false;
 
-                using var vm = new MachineControlViewModel(
+                using var vm = MainViewModelTestHarness.CreateMachineControlViewModel(
                     () => doc,
                     () => machine,
                     settings,
@@ -907,7 +910,7 @@ public class AsyncWorkflowAndDragDeferralTests
                     }
                 };
 
-                using var vm = new MachineControlViewModel(
+                using var vm = MainViewModelTestHarness.CreateMachineControlViewModel(
                     () => doc,
                     () => machine,
                     settings,
@@ -1030,7 +1033,7 @@ public class AsyncWorkflowAndDragDeferralTests
                 var dialogs = new RecordingDialogService();
                 const string limitMessage = "Toolpath exceeded maximum move count.";
 
-                using var vm = new MachineControlViewModel(
+                using var vm = MainViewModelTestHarness.CreateMachineControlViewModel(
                     () => doc,
                     () => machine,
                     settings,
@@ -1073,7 +1076,7 @@ public class AsyncWorkflowAndDragDeferralTests
                 var dialogs = new RecordingDialogService();
                 const string limitMessage = "Toolpath exceeded maximum move count.";
 
-                using var vm = new MachineControlViewModel(
+                using var vm = MainViewModelTestHarness.CreateMachineControlViewModel(
                     () => doc,
                     () => machine,
                     settings,
@@ -1134,7 +1137,7 @@ public class AsyncWorkflowAndDragDeferralTests
                 bool workerWasThreadPoolThread = false;
                 int deserializeCount = 0;
 
-                using var vm = new MainViewModel(
+                using var vm = MainViewModelTestHarness.CreateMainViewModel(
                     dialogs,
                     store,
                     new StubUpdateService(),
@@ -1234,7 +1237,7 @@ public class AsyncWorkflowAndDragDeferralTests
                 bool workerWasThreadPoolThread = false;
                 bool failWrite = false;
 
-                using var vm = new MainViewModel(
+                using var vm = MainViewModelTestHarness.CreateMainViewModel(
                     dialogs,
                     store,
                     new StubUpdateService(),
@@ -1388,7 +1391,7 @@ public class AsyncWorkflowAndDragDeferralTests
                 LaserLayer? stagedLayerRef = null;
                 string? stagedLayerNameAfterLiveMutation = null;
 
-                using var vm = new MainViewModel(
+                using var vm = MainViewModelTestHarness.CreateMainViewModel(
                     dialogs,
                     store,
                     new StubUpdateService(),
@@ -1597,7 +1600,7 @@ public class AsyncWorkflowAndDragDeferralTests
                 var realSvg = new SvgImporter();
                 try
                 {
-                    using var vm = new MainViewModel(
+                    using var vm = MainViewModelTestHarness.CreateMainViewModel(
                         dialogs,
                         store,
                         new StubUpdateService(),
@@ -1712,7 +1715,7 @@ public class AsyncWorkflowAndDragDeferralTests
                 ShapeItem? workerShapeRef = null;
                 string? workerShapeNameAfterLiveMutation = null;
 
-                using var vm = new MainViewModel(
+                using var vm = MainViewModelTestHarness.CreateMainViewModel(
                     dialogs,
                     store,
                     new StubUpdateService(),
@@ -1848,7 +1851,7 @@ public class AsyncWorkflowAndDragDeferralTests
                 ShapeItem? workerShapeRef = null;
                 string? workerShapeNameAfterLiveMutation = null;
 
-                using var vm = new MainViewModel(
+                using var vm = MainViewModelTestHarness.CreateMainViewModel(
                     dialogs,
                     store,
                     new StubUpdateService(),
@@ -1970,7 +1973,7 @@ public class AsyncWorkflowAndDragDeferralTests
         {
             var store = new JsonStore(tempDir);
             var dialogs = new RecordingDialogService();
-            using var vm = new MainViewModel(dialogs, store, new StubUpdateService());
+            using var vm = MainViewModelTestHarness.CreateMainViewModel(dialogs, store, new StubUpdateService());
 
             var rect = new RectangleShape
             {

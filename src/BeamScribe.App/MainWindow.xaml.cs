@@ -2,11 +2,10 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
 using BeamScribe.App.Controls;
 using BeamScribe.App.Services;
 using BeamScribe.App.ViewModels;
-using BeamScribe.Core.Models;
+using BeamScribe.App.Views.Shell;
 
 namespace BeamScribe.App;
 
@@ -18,16 +17,23 @@ public partial class MainWindow : Window
 
     public MainViewModel ViewModel { get; }
 
-    public MainWindow()
+    public MainWindow(MainViewModel viewModel)
     {
+        ArgumentNullException.ThrowIfNull(viewModel);
         InitializeComponent();
-        ViewModel = new MainViewModel();
+        ViewModel = viewModel;
         DataContext = ViewModel;
+
+        TitleBar.MinimizeRequested += (_, _) => WindowState = WindowState.Minimized;
+        TitleBar.MaximizeRestoreRequested += (_, _) =>
+            WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+        TitleBar.CloseRequested += (_, _) => Close();
 
         ViewModel.AttachCanvas(CanvasControl);
         CanvasControl.ShapeContextMenuRequested += OnCanvasShapeContextMenuRequested;
-        _consoleAutoScroller = new ListBoxAutoScroller(ConsoleList, ViewModel.Machine.ConsoleLines);
-        ViewModel.TransformBar.ValidationAnnouncementRequested += OnTransformValidationAnnouncementRequested;
+        _consoleAutoScroller = MachinePanel.CreateConsoleAutoScroller(ViewModel.Machine);
+        ViewModel.TransformBar.ValidationAnnouncementRequested += (_, _) => StatusBar.AnnounceValidationError();
+
         Loaded += OnWindowLoaded;
         StateChanged += OnWindowStateChanged;
         Closing += OnWindowClosing;
@@ -51,18 +57,8 @@ public partial class MainWindow : Window
     {
         bool maximized = WindowState == WindowState.Maximized;
         RootDock.Margin = maximized ? new Thickness(7) : new Thickness(0);
-        MaxRestoreButton.Content = maximized ? "\uE923" : "\uE922";
-        MaxRestoreButton.ToolTip = maximized ? "Restore" : "Maximize";
+        TitleBar.UpdateWindowState(WindowState);
     }
-
-    private void OnMinimizeClick(object sender, RoutedEventArgs e)
-        => WindowState = WindowState.Minimized;
-
-    private void OnMaximizeRestoreClick(object sender, RoutedEventArgs e)
-        => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
-
-    private void OnCloseClick(object sender, RoutedEventArgs e)
-        => Close();
 
     private async void OnWindowClosing(object? sender, CancelEventArgs e)
     {
@@ -96,108 +92,6 @@ public partial class MainWindow : Window
     {
         _consoleAutoScroller.Dispose();
         ViewModel.Dispose();
-    }
-
-    private void OnTransformValidationAnnouncementRequested(object? sender, string message)
-        => LiveRegionHelper.Announce(TransformValidationSummaryText);
-
-    private void OnTransformBoxKeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key is not (Key.Enter or Key.Escape))
-        {
-            return;
-        }
-
-        Action apply;
-        string propertyName;
-
-        if (ReferenceEquals(sender, NumXBox))
-        {
-            apply = () => ViewModel.TransformBar.ApplyPositionOrSize(false, false);
-            propertyName = nameof(TransformBarViewModel.NumX);
-        }
-        else if (ReferenceEquals(sender, NumYBox))
-        {
-            apply = () => ViewModel.TransformBar.ApplyPositionOrSize(false, false);
-            propertyName = nameof(TransformBarViewModel.NumY);
-        }
-        else if (ReferenceEquals(sender, NumWBox))
-        {
-            apply = () => ViewModel.TransformBar.ApplyPositionOrSize(true, false);
-            propertyName = nameof(TransformBarViewModel.NumW);
-        }
-        else if (ReferenceEquals(sender, NumHBox))
-        {
-            apply = () => ViewModel.TransformBar.ApplyPositionOrSize(false, true);
-            propertyName = nameof(TransformBarViewModel.NumH);
-        }
-        else if (ReferenceEquals(sender, NumRotBox))
-        {
-            apply = ViewModel.TransformBar.ApplyRotation;
-            propertyName = nameof(TransformBarViewModel.NumRot);
-        }
-        else if (ReferenceEquals(sender, NumCornerBox))
-        {
-            apply = ViewModel.TransformBar.ApplyCornerRadius;
-            propertyName = nameof(TransformBarViewModel.NumCornerRadius);
-        }
-        else
-        {
-            return;
-        }
-
-        if (e.Key == Key.Enter)
-        {
-            apply();
-        }
-        else
-        {
-            CancelTransformBoxEdit(sender as TextBox, propertyName);
-        }
-
-        e.Handled = true;
-    }
-
-    private void OnPositionBoxLostFocus(object sender, RoutedEventArgs e)
-        => ViewModel.TransformBar.ApplyPositionOrSize(false, false);
-
-    private void OnWidthBoxLostFocus(object sender, RoutedEventArgs e)
-        => ViewModel.TransformBar.ApplyPositionOrSize(true, false);
-
-    private void OnHeightBoxLostFocus(object sender, RoutedEventArgs e)
-        => ViewModel.TransformBar.ApplyPositionOrSize(false, true);
-
-    private void OnRotBoxLostFocus(object sender, RoutedEventArgs e)
-        => ViewModel.TransformBar.ApplyRotation();
-
-    private void OnCornerBoxLostFocus(object sender, RoutedEventArgs e)
-        => ViewModel.TransformBar.ApplyCornerRadius();
-
-    private void CancelTransformBoxEdit(TextBox? textBox, string propertyName)
-    {
-        ViewModel.TransformBar.CancelEdit(propertyName);
-        textBox?.SelectAll();
-    }
-
-    private void OnConsoleInputKeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Enter)
-        {
-            ViewModel.Machine.SendConsoleCommandCommand.Execute(null);
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Up)
-        {
-            ViewModel.Machine.ConsoleHistoryUp();
-            ConsoleInputBox.CaretIndex = ConsoleInputBox.Text.Length;
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Down)
-        {
-            ViewModel.Machine.ConsoleHistoryDown();
-            ConsoleInputBox.CaretIndex = ConsoleInputBox.Text.Length;
-            e.Handled = true;
-        }
     }
 
     private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
@@ -255,106 +149,6 @@ public partial class MainWindow : Window
         menu.IsOpen = true;
     }
 
-    internal static ContextMenu BuildShapeContextMenu(MainViewModel viewModel, LaserCanvasControl canvas)
-    {
-        var selected = viewModel.Selection.GetSelectedShapes(viewModel.Document);
-        var menu = new ContextMenu { PlacementTarget = canvas };
-
-        if (selected.Count >= 2)
-        {
-            var alignMenu = new MenuItem { Header = "Align" };
-            alignMenu.Items.Add(new MenuItem { Header = "Align Left", Command = viewModel.AlignLeftCommand });
-            alignMenu.Items.Add(new MenuItem { Header = "Align Center X", Command = viewModel.AlignCenterXCommand });
-            alignMenu.Items.Add(new MenuItem { Header = "Align Right", Command = viewModel.AlignRightCommand });
-            alignMenu.Items.Add(new Separator());
-            alignMenu.Items.Add(new MenuItem { Header = "Align Top", Command = viewModel.AlignTopCommand });
-            alignMenu.Items.Add(new MenuItem { Header = "Align Center Y", Command = viewModel.AlignCenterYCommand });
-            alignMenu.Items.Add(new MenuItem { Header = "Align Bottom", Command = viewModel.AlignBottomCommand });
-            menu.Items.Add(alignMenu);
-            menu.Items.Add(new Separator());
-        }
-
-        menu.Items.Add(new MenuItem
-        {
-            Header = "Group",
-            InputGestureText = "Ctrl+G",
-            Command = viewModel.GroupSelectedCommand,
-            IsEnabled = selected.Count >= 2
-        });
-        menu.Items.Add(new MenuItem
-        {
-            Header = "Ungroup",
-            InputGestureText = "Ctrl+Shift+G",
-            Command = viewModel.UngroupSelectedCommand,
-            IsEnabled = selected.OfType<GroupShape>().Any()
-        });
-        menu.Items.Add(new Separator());
-        menu.Items.Add(new MenuItem
-        {
-            Header = "Offset...",
-            Command = viewModel.OffsetSelectedCommand
-        });
-        menu.Items.Add(new Separator());
-
-        var distinctLayerIds = selected
-            .SelectMany(s => s.EnumerateLeafShapes())
-            .Select(s => s.LayerId)
-            .Distinct()
-            .ToList();
-
-        var layerMenu = new MenuItem { Header = "Assign to Layer" };
-        foreach (var layer in viewModel.Layers.Layers)
-        {
-            var headerPanel = new StackPanel { Orientation = Orientation.Horizontal };
-            headerPanel.Children.Add(new Border
-            {
-                Width = 12,
-                Height = 12,
-                CornerRadius = new CornerRadius(2),
-                Background = ParseLayerBrush(layer.ColorHex),
-                Margin = new Thickness(0, 0, 8, 0),
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            headerPanel.Children.Add(new TextBlock
-            {
-                Text = layer.Name,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-
-            var layerId = layer.Id;
-            var layerItem = new MenuItem
-            {
-                Header = headerPanel,
-                IsChecked = distinctLayerIds.Count == 1 && distinctLayerIds[0] == layerId
-            };
-            layerItem.Click += (_, _) => viewModel.Layers.AssignSelectedToLayer(layerId);
-            layerMenu.Items.Add(layerItem);
-        }
-
-        layerMenu.Items.Add(new Separator());
-        var newLayerItem = new MenuItem { Header = "+ New Layer & Assign" };
-        newLayerItem.Click += (_, _) => viewModel.Layers.AddLayerAndAssignSelected();
-        layerMenu.Items.Add(newLayerItem);
-
-        menu.Items.Add(layerMenu);
-        return menu;
-    }
-
-    private static SolidColorBrush ParseLayerBrush(string hex)
-    {
-        try
-        {
-            if (ColorConverter.ConvertFromString(hex) is Color color)
-            {
-                return new SolidColorBrush(color);
-            }
-        }
-        catch
-        {
-            // Fall back to default accent blue if layer color string is invalid
-        }
-        return new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB));
-    }
-
-    private void OnExitClick(object sender, RoutedEventArgs e) => Close();
+    internal static ContextMenu BuildShapeContextMenu(MainViewModel viewModel, LaserCanvasControl canvas) =>
+        ShapeContextMenuBuilder.Build(viewModel, canvas);
 }

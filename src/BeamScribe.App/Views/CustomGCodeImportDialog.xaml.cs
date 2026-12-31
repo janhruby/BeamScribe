@@ -1,33 +1,24 @@
 using System.Windows;
 using BeamScribe.App.Services;
-using BeamScribe.Core.Models;
+using BeamScribe.App.ViewModels;
 
 namespace BeamScribe.App.Views;
 
 public partial class CustomGCodeImportDialog : Window
 {
-    private sealed record ProfileItem(
-        string ProfileName,
-        string JobStartGCode,
-        string JobEndGCode,
-        bool HasCustomStart,
-        bool HasCustomEnd);
+    private readonly CustomGCodeImportViewModel _vm;
 
-    public CustomGCodeImportChoice Choice { get; private set; } = CustomGCodeImportChoice.Cancel;
+    public CustomGCodeImportChoice Choice => _vm.Choice;
 
-    public CustomGCodeImportDialog(IReadOnlyList<ImportedProfileCustomGCode> profilesWithCustomGCode)
+    public CustomGCodeImportDialog(CustomGCodeImportViewModel vm)
     {
-        ArgumentNullException.ThrowIfNull(profilesWithCustomGCode);
+        ArgumentNullException.ThrowIfNull(vm);
         InitializeComponent();
-        ProfilesList.ItemsSource = profilesWithCustomGCode
-            .Select(p => new ProfileItem(
-                p.ProfileName,
-                p.JobStartGCode,
-                p.JobEndGCode,
-                MachineProfileLimits.IsNonDefaultJobStartGCode(p.JobStartGCode),
-                MachineProfileLimits.IsNonDefaultJobEndGCode(p.JobEndGCode)))
-            .ToList();
+        _vm = vm;
+        DataContext = vm;
+        _vm.CloseRequested += OnCloseRequested;
         Loaded += OnDialogLoaded;
+        Closed += (_, _) => _vm.CloseRequested -= OnCloseRequested;
     }
 
     private void OnDialogLoaded(object sender, RoutedEventArgs e)
@@ -36,21 +27,5 @@ public partial class CustomGCodeImportDialog : Window
         CancelButton.Focus();
     }
 
-    private void OnAcceptClick(object sender, RoutedEventArgs e)
-    {
-        Choice = CustomGCodeImportChoice.AcceptCustomGCode;
-        DialogResult = true;
-    }
-
-    private void OnResetToDefaultsClick(object sender, RoutedEventArgs e)
-    {
-        Choice = CustomGCodeImportChoice.ResetToDefaults;
-        DialogResult = true;
-    }
-
-    private void OnCancelClick(object sender, RoutedEventArgs e)
-    {
-        Choice = CustomGCodeImportChoice.Cancel;
-        DialogResult = false;
-    }
+    private void OnCloseRequested(bool dialogResult) => DialogResult = dialogResult;
 }

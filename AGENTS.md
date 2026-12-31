@@ -76,7 +76,41 @@ dotnet test -m:1 -p:BuildInParallel=false BeamScribe.slnx -c Release --no-build
 - Respect `.gitattributes`: `*.xaml`, `*.csproj`, `*.props`, and `*.slnx` use `CRLF` line endings; `.githooks/*` scripts use `LF` line endings.
 - Do not add `continue-on-error` or suppress formatting/analyzer warnings to bypass CI checks.
 
-## 5. Branch Governance & Required Status Checks
+## 5. Architecture, SOLID, MVVM & Modern C# Standards
+
+### File & Class Size Discipline
+
+- **One file = one top-level type:** Place each public/internal class, record, struct, interface, or enum in its own `.cs` file matching the type name (trivial private nested helpers or tiny file-scoped helpers only when tightly owned by that single type).
+- **Size limits:** Target **under 300 lines** per `.cs` file/class; **500 lines is a hard maximum** reserved only for genuinely cohesive coordinators or low-level render/protocol state machines. Before growing a class past 300 lines, decompose by responsibility into collaborators, workflows, or services.
+- **Modular XAML:** Keep windows thin by composing focused `UserControl`s under [`src/BeamScribe.App/Views/Shell/`](src/BeamScribe.App/Views/Shell) (or feature folders) and thematic resource dictionaries under `src/BeamScribe.App/Theme/` aggregated by [`Theme/DarkTheme.xaml`](src/BeamScribe.App/Theme/DarkTheme.xaml) (maintaining `StaticResource` declaration order and declaring `BoolToVis` only once in [`App.xaml`](src/BeamScribe.App/App.xaml)).
+
+### SOLID Principles & Project Boundaries
+
+- **Single Responsibility (SRP):** Separate domain models (`Models/`), validation rules (`*ValidationRules`), geometry/toolpath/protocol algorithms ([`Geometry/`](src/BeamScribe.Core/Geometry), [`Editing/`](src/BeamScribe.Core/Editing), [`Import/`](src/BeamScribe.Core/Import), [`Toolpath/`](src/BeamScribe.Core/Toolpath), [`Grbl/`](src/BeamScribe.Core/Grbl)), UI workflows ([`Workflows/`](src/BeamScribe.App/Workflows)), platform/OS adapters ([`Services/`](src/BeamScribe.App/Services)), canvas/preview render caches ([`Controls/Canvas/`](src/BeamScribe.App/Controls/Canvas), [`Controls/Preview/`](src/BeamScribe.App/Controls/Preview)), and ViewModels ([`ViewModels/`](src/BeamScribe.App/ViewModels)).
+- **Open/Closed & Liskov (OCP/LSP):** Extend polymorphic types (such as `ShapeItem` subclasses under [`Models/Shapes/`](src/BeamScribe.Core/Models/Shapes)) without breaking base invariants or JSON polymorphic serialization.
+- **Interface Segregation (ISP):** Prefer narrow, role-specific interfaces over god-interfaces (e.g., `IUserPromptService`, `IFileDialogService`, `IFeatureDialogService`, `IDocumentEditor`, `IUndoRedoManager`, `IDocumentHitTester`, `IGrblController`, `ICanvasController`, `IWorkspaceSession`).
+- **Dependency Inversion (DIP) & DI Composition Root:** Register services, workflows, and ViewModels in [`src/BeamScribe.App/DependencyInjection/ServiceCollectionExtensions.cs`](src/BeamScribe.App/DependencyInjection/ServiceCollectionExtensions.cs) and compose the app in [`src/BeamScribe.App/App.xaml.cs`](src/BeamScribe.App/App.xaml.cs) (do not reintroduce `StartupUri`, service locators, or multi-delegate constructor bags). Inject platform abstractions (`IUiDispatcher`, `IFileSystem`, `IProjectSerializer`, `IVectorImporterService`, `IClipboardService`, `IExternalProcessLauncher`) instead of calling static WPF/OS APIs directly.
+- **Pure `BeamScribe.Core` Boundary:** Keep `src/BeamScribe.Core` strictly UI-framework-free and free of `CommunityToolkit.Mvvm` and `Microsoft.Extensions.DependencyInjection` package references.
+
+### MVVM & WPF Standards
+
+- **No WPF types in ViewModels or Workflows:** Types in `ViewModels/` and `Workflows/` must not reference `System.Windows.*` UI controls, `Brush`, `Application.Current`, or `LaserCanvasControl`. Expose semantic state (enums such as `GrblState`, primitives, commands) and translate to UI visuals in XAML via converters ([`Converters/GrblStateToBrushConverter.cs`](src/BeamScribe.App/Converters/GrblStateToBrushConverter.cs)) or attached properties ([`Controls/ButtonAssist.cs`](src/BeamScribe.App/Controls/ButtonAssist.cs)).
+- **CommunityToolkit.Mvvm (`8.4.2`) Partial Property Pattern:** Use `[ObservableProperty]` on C# 13/14 `public partial T Property { get; set; }` declarations — do not introduce legacy private backing-field `_field` `[ObservableProperty]` syntax. Use `[RelayCommand]`, `[NotifyPropertyChangedFor(...)]`, and `[NotifyCanExecuteChangedFor(...)]`.
+- **Validation (`ObservableValidator`):** Inherit validated editors from `ValidatedViewModelBase`. Any type referenced by `[CustomValidation(typeof(...), ...)]` **must be `public`** (with `public static` validation methods), as enforced at runtime by `System.ComponentModel.DataAnnotations`.
+- **Thin Code-Behind:** Limit `.xaml.cs` files to `InitializeComponent()`, DI constructor wiring, and pure view-layer event/focus/SkiaSharp hooks; keep business logic, state, and persistence out of code-behind.
+
+### Modern C# 14 & Performance Hygiene
+
+- Prefer C# 14 / modern idioms where they improve clarity: `field` contextual keyword for custom property accessors (preserving `PropertyChanging` before mutation when required), file-scoped namespaces, primary constructors where concise, collection expressions (`[]`), `init`/`required` properties, pattern matching (`is not`, switch expressions), and `ReadOnlySpan<char>` / zero-allocation patterns on hot paths (GRBL status parsing, selection queries, canvas rendering).
+- Keep `<Nullable>enable</Nullable>` strictly clean with no analyzer suppressions or warning bypasses.
+
+### Testing Standards
+
+- Unit-test ViewModels and workflows through interfaces using the shared fakes in [`tests/BeamScribe.App.Tests/TestFakes/`](tests/BeamScribe.App.Tests/TestFakes) (`MainViewModelTestHarness`, `ImmediateUiDispatcher`, `FakeDialogService`, `FakeFileSystem`, etc.) rather than live WPF windows or hardware.
+- Annotate any test class in `tests/BeamScribe.App.Tests` that runs on an STA thread or instantiates WPF controls (`LaserCanvasControl`, `ListBox`, `ContextMenu`, etc.) with `[Collection(WpfStaTestCollection.Name)]` (defined in [`tests/BeamScribe.App.Tests/WpfStaTestCollection.cs`](tests/BeamScribe.App.Tests/WpfStaTestCollection.cs)) to serialize `Application.LoadComponent` and prevent `System.IO.Packaging.PackagePart` concurrency races.
+- Load split `Theme/` and `Views/Shell/` XAML via [`XamlTestHelper`](tests/BeamScribe.App.Tests/XamlTestHelper.cs) in static XAML regression tests.
+
+## 6. Branch Governance & Required Status Checks
 
 Merges into `main` are governed by GitHub repository ruleset **`Main`** (`id 30589878`, targeting `~DEFAULT_BRANCH`, `enforcement: "active"`). Before opening or updating a pull request, run the matching local format, build, and test commands in Sections 2 and 3.
 

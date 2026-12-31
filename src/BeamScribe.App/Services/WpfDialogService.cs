@@ -6,12 +6,21 @@ using BeamScribe.Core.Import;
 using BeamScribe.Core.Models;
 using BeamScribe.Core.Storage;
 using BeamScribe.Core.Toolpath;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
 
 namespace BeamScribe.App.Services;
 
 public sealed class WpfDialogService : IDialogService
 {
+    private readonly IServiceProvider _services;
+
+    public WpfDialogService(IServiceProvider services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        _services = services;
+    }
+
     private static Window? Owner => Application.Current?.MainWindow;
 
     private static Window? GetActiveOwnerWindow() =>
@@ -65,7 +74,8 @@ public sealed class WpfDialogService : IDialogService
 
     public CustomGCodeImportChoice ConfirmImportedCustomGCode(IReadOnlyList<ImportedProfileCustomGCode> profilesWithCustomGCode)
     {
-        var dlg = new CustomGCodeImportDialog(profilesWithCustomGCode);
+        var vm = new CustomGCodeImportViewModel(profilesWithCustomGCode);
+        var dlg = new CustomGCodeImportDialog(vm);
         return ShowOwnedDialog(dlg) == true ? dlg.Choice : CustomGCodeImportChoice.Cancel;
     }
 
@@ -95,57 +105,66 @@ public sealed class WpfDialogService : IDialogService
 
     public TextDialogResult? ShowTextDialog()
     {
-        var dlg = new TextDialog { Owner = Owner };
-        if (dlg.ShowDialog() != true) return null;
-        return new TextDialogResult(dlg.ResultText, dlg.ResultFontFamily, dlg.ResultFontSizeMm, dlg.ResultIsBold, dlg.ResultIsItalic);
+        var dlg = new TextDialog();
+        return ShowOwnedDialog(dlg) == true
+            ? new TextDialogResult(dlg.ResultText, dlg.ResultFontFamily, dlg.ResultFontSizeMm, dlg.ResultIsBold, dlg.ResultIsItalic)
+            : null;
     }
 
     public GridArrayDialogResult? ShowGridArrayDialog()
     {
-        var dlg = new GridArrayDialog { Owner = Owner };
-        if (dlg.ShowDialog() != true) return null;
-        return new GridArrayDialogResult(dlg.Rows, dlg.Columns, dlg.XGapMm, dlg.YGapMm);
+        var dlg = new GridArrayDialog();
+        return ShowOwnedDialog(dlg) == true
+            ? new GridArrayDialogResult(dlg.Rows, dlg.Columns, dlg.XGapMm, dlg.YGapMm)
+            : null;
     }
 
     public OffsetDialogResult? ShowOffsetDialog()
     {
-        var dlg = new OffsetDialog { Owner = Owner };
-        if (dlg.ShowDialog() != true) return null;
-        return new OffsetDialogResult(dlg.OffsetMm, dlg.CornerStyle);
+        var dlg = new OffsetDialog();
+        return ShowOwnedDialog(dlg) == true
+            ? new OffsetDialogResult(dlg.OffsetMm, dlg.CornerStyle)
+            : null;
     }
 
-    public void ShowPresetsDialog(JsonStore store, LaserLayer? targetLayer, Action onApplied, Action? onBeforeApply = null)
+    public void ShowPresetsDialog(LaserLayer? targetLayer, Action onApplied, Action? onBeforeApply = null)
     {
-        var vm = new PresetsViewModel(store, targetLayer, onApplied, this, onBeforeApply);
-        var dlg = new PresetsDialog(vm) { Owner = Owner };
-        dlg.ShowDialog();
+        var store = _services.GetRequiredService<IJsonStore>();
+        var vm = new PresetsViewModel(store, targetLayer, onApplied, this, this, onBeforeApply);
+        var dlg = new PresetsDialog(vm);
+        ShowOwnedDialog(dlg);
     }
 
-    public MachineProfile? ShowMachineSettingsDialog(JsonStore store, Guid? activeProfileId)
+    public MachineProfile? ShowMachineSettingsDialog(Guid? activeProfileId)
     {
-        var vm = new MachineSettingsViewModel(store, activeProfileId, this);
-        var dlg = new MachineSettingsDialog(vm) { Owner = Owner };
-        return dlg.ShowDialog() == true ? vm.SelectedProfile : null;
+        var store = _services.GetRequiredService<IJsonStore>();
+        var vm = new MachineSettingsViewModel(store, activeProfileId, this, this);
+        var dlg = new MachineSettingsDialog(vm);
+        return ShowOwnedDialog(dlg) == true ? vm.SelectedProfile : null;
     }
 
     public void ShowGCodePreview(ToolpathJob job, MachineProfile machine, IEnumerable<LaserLayer> layers, IReadOnlyList<string> gcode)
     {
-        var vm = new GCodePreviewViewModel(job, machine, layers, gcode, this);
-        var win = new GCodePreviewWindow(vm) { Owner = Owner };
-        win.ShowDialog();
+        var fileSystem = _services.GetRequiredService<IFileSystem>();
+        var vm = new GCodePreviewViewModel(job, machine, layers, gcode, this, fileSystem);
+        var win = new GCodePreviewWindow(vm);
+        ShowOwnedDialog(win);
     }
 
     public bool ShowImportValidationDialog(string fileName, ImportResult result)
     {
         var vm = new ImportValidationViewModel(fileName, result);
-        var dlg = new ImportValidationDialog(vm) { Owner = Owner };
-        return dlg.ShowDialog() == true;
+        var dlg = new ImportValidationDialog(vm);
+        return ShowOwnedDialog(dlg) == true;
     }
 
     public void ShowAboutDialog(AboutDialogInfo info, Action? onCheckForUpdates = null)
     {
-        var dlg = new AboutDialog(info, onCheckForUpdates != null) { Owner = Owner };
-        dlg.ShowDialog();
+        var clipboard = _services.GetRequiredService<IClipboardService>();
+        var launcher = _services.GetRequiredService<IExternalProcessLauncher>();
+        var vm = new AboutDialogViewModel(info, onCheckForUpdates != null, clipboard, launcher, this);
+        var dlg = new AboutDialog(vm);
+        ShowOwnedDialog(dlg);
         if (dlg.CheckForUpdatesRequested)
         {
             onCheckForUpdates?.Invoke();

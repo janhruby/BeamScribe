@@ -110,6 +110,7 @@ public class DarkThemeFocusVisualTests
     [Theory]
     [InlineData("AccentButtonStyle", "{StaticResource CompactButtonStyle}")]
     [InlineData("DangerButtonStyle", "{StaticResource CompactButtonStyle}")]
+    [InlineData("SuccessStateButtonStyle", "{StaticResource CompactButtonStyle}")]
     [InlineData("TitleBarCloseButtonStyle", "{StaticResource TitleBarButtonStyle}")]
     public void DerivedInteractiveStyles_InheritFocusVisualStyleWithoutClearingIt(string styleKey, string expectedBasedOn)
     {
@@ -154,15 +155,15 @@ public class DarkThemeFocusVisualTests
 
         var inlineStyle = connectButton.Element(WpfNs + "Button.Style")?.Element(WpfNs + "Style");
         Assert.NotNull(inlineStyle);
-        Assert.Equal("{StaticResource CompactButtonStyle}", inlineStyle!.Attribute("BasedOn")?.Value);
+        Assert.Equal("{StaticResource SuccessStateButtonStyle}", inlineStyle!.Attribute("BasedOn")?.Value);
         Assert.DoesNotContain(
             inlineStyle.Descendants(WpfNs + "Setter"),
             s => s.Attribute("Property")?.Value == "FocusVisualStyle");
     }
 
-    private static XDocument LoadDarkTheme() => XDocument.Load(FindRepoFile("src", "BeamScribe.App", "Theme", "DarkTheme.xaml"));
+    private static XDocument LoadDarkTheme() => XamlTestHelper.LoadMergedDarkTheme();
 
-    private static XDocument LoadMainWindow() => XDocument.Load(FindRepoFile("src", "BeamScribe.App", "MainWindow.xaml"));
+    private static XDocument LoadMainWindow() => XamlTestHelper.LoadShellAndMainWindowXaml();
 
     private static XElement FindStyleByKey(XElement root, string key) =>
         root.Elements(WpfNs + "Style")

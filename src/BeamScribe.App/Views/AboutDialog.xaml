@@ -76,7 +76,7 @@
                                 Margin="10,2,0,0"
                                 VerticalAlignment="Center">
                             <TextBlock x:Name="VersionBadgeText"
-                                       Text="v0.1.0"
+                                       Text="{Binding VersionBadgeText}"
                                        Foreground="#93C5FD"
                                        FontSize="11"
                                        FontWeight="SemiBold"/>
@@ -96,6 +96,7 @@
                                  VerticalAlignment="Center"
                                  Fill="{StaticResource TextMutedBrush}"/>
                         <TextBlock x:Name="InstallStatusText"
+                                   Text="{Binding InstallStatusText}"
                                    FontSize="11"
                                    Foreground="{StaticResource TextMutedBrush}"
                                    Margin="6,0,0,0"/>
@@ -139,17 +140,17 @@
                     </TextBlock>
 
                     <TextBlock Grid.Row="2" Grid.Column="0" Text="Runtime" FontSize="12" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,6"/>
-                    <TextBlock Grid.Row="2" Grid.Column="1" x:Name="RuntimeText" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,0,0,6"/>
+                    <TextBlock Grid.Row="2" Grid.Column="1" x:Name="RuntimeText" Text="{Binding RuntimeText}" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,0,0,6"/>
 
                     <TextBlock Grid.Row="3" Grid.Column="0" Text="OS" FontSize="12" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,6"/>
-                    <TextBlock Grid.Row="3" Grid.Column="1" x:Name="OsText" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,0,0,6"/>
+                    <TextBlock Grid.Row="3" Grid.Column="1" x:Name="OsText" Text="{Binding OsText}" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,0,0,6"/>
 
                     <TextBlock Grid.Row="4" Grid.Column="0" Text="Repository" FontSize="12" Foreground="{StaticResource TextMutedBrush}"/>
                     <TextBlock Grid.Row="4" Grid.Column="1" FontSize="12" TextTrimming="CharacterEllipsis">
                         <Hyperlink x:Name="RepoLink"
                                    Foreground="#60A5FA"
                                    RequestNavigate="OnHyperlinkRequestNavigate">
-                            <Run x:Name="RepoLinkText"/>
+                            <Run x:Name="RepoLinkText" Text="{Binding RepositoryUrl, Mode=OneWay}"/>
                         </Hyperlink>
                     </TextBlock>
                 </Grid>
@@ -192,16 +193,17 @@
         <Grid Grid.Row="2" Margin="0,14,0,0">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
                 <Button x:Name="CopyInfoButton"
-                        Content="Copy Info"
+                        Content="{Binding CopyButtonText}"
+                        Command="{Binding CopyInfoCommand}"
                         Style="{StaticResource CompactButtonStyle}"
                         Padding="10,3"
-                        Margin="0,0,8,0"
-                        Click="OnCopyInfoClick"/>
+                        Margin="0,0,8,0"/>
                 <Button x:Name="CheckUpdatesButton"
                         Content="Check for Updates"
+                        Command="{Binding CheckUpdatesCommand}"
+                        Visibility="{Binding CanCheckForUpdates, Converter={StaticResource BoolToVis}}"
                         Style="{StaticResource CompactButtonStyle}"
-                        Padding="10,3"
-                        Click="OnCheckUpdatesClick"/>
+                        Padding="10,3"/>
             </StackPanel>
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">

@@ -191,7 +191,7 @@ public class DarkThemeContrastTests
         double rulerRatio = ComputeCompositedContrastRatio(ToolpathPalette.RulerLineColor, ToolpathPalette.RulerBackgroundColor);
         Assert.True(rulerRatio >= 3.0, $"Ruler line contrast over ruler background was {rulerRatio:F2}:1 (expected >= 3.0:1).");
 
-        string canvasRendererSource = File.ReadAllText(FindRepoFile("src", "BeamScribe.App", "Controls", "CanvasRenderer.cs"));
+        string canvasRendererSource = File.ReadAllText(FindRepoFile("src", "BeamScribe.App", "Controls", "Canvas", "CanvasPaintResources.cs"));
         Assert.Contains("ToolpathPalette.RulerBackgroundColor", canvasRendererSource, StringComparison.Ordinal);
         Assert.Contains("ToolpathPalette.RulerLineColor", canvasRendererSource, StringComparison.Ordinal);
     }
@@ -221,7 +221,7 @@ public class DarkThemeContrastTests
         Assert.True(ComputeContrastRatio(colors["ControlBorderColor"], colors["BgPanelColor"]) >= 3.0);
         Assert.True(ComputeContrastRatio(colors["ControlBorderHoverColor"], colors["BgPanelColor"]) >= 3.0);
 
-        var mainWindow = XDocument.Load(FindRepoFile("src", "BeamScribe.App", "MainWindow.xaml"));
+        var mainWindow = XamlTestHelper.LoadShellAndMainWindowXaml();
         var gridSplitter = mainWindow.Descendants(WpfNs + "GridSplitter").Single();
         Assert.Equal("{StaticResource PanelGridSplitterStyle}", gridSplitter.Attribute("Style")?.Value);
     }
@@ -234,7 +234,6 @@ public class DarkThemeContrastTests
             static () => LaserDocument.CreateDefault(),
             new SelectionState(),
             new UndoRedoManager(),
-            null!,
             null!,
             static () => { });
 
@@ -257,7 +256,7 @@ public class DarkThemeContrastTests
         Assert.True(ComputeContrastRatio(borderHex, colors["BgControlColor"]) >= 3.0);
         Assert.True(ComputeContrastRatio(borderHex, "#111827") >= 3.0);
 
-        var mainWindow = XDocument.Load(FindRepoFile("src", "BeamScribe.App", "MainWindow.xaml"));
+        var mainWindow = XamlTestHelper.LoadShellAndMainWindowXaml();
         var listSwatch = mainWindow.Descendants(WpfNs + "Border")
             .Single(b => b.Attribute("Background")?.Value == "{Binding ColorHex}");
         Assert.Equal("{StaticResource ControlBorderBrush}", listSwatch.Attribute("BorderBrush")?.Value);
@@ -272,8 +271,8 @@ public class DarkThemeContrastTests
     }
 
     [Theory]
-    [InlineData("src/BeamScribe.App/Controls/CanvasRenderer.cs")]
-    [InlineData("src/BeamScribe.App/Views/GCodePreviewWindow.xaml.cs")]
+    [InlineData("src/BeamScribe.App/Controls/Canvas/CanvasPaintResources.cs")]
+    [InlineData("src/BeamScribe.App/Controls/Preview/ToolpathPreviewRenderer.cs")]
     public void ToolpathRenderers_ConsumeSharedToolpathPalette(string relativePath)
     {
         string content = File.ReadAllText(FindRepoFile(relativePath.Split('/')));
@@ -319,7 +318,7 @@ public class DarkThemeContrastTests
     }
 
     private static XDocument LoadDarkTheme() =>
-        XDocument.Load(FindRepoFile("src", "BeamScribe.App", "Theme", "DarkTheme.xaml"));
+        XamlTestHelper.LoadMergedDarkTheme();
 
     private static Dictionary<string, string> LoadDarkThemeColors(XElement? root = null)
     {

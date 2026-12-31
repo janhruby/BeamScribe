@@ -49,7 +49,7 @@
             <ScrollViewer MaxHeight="300"
                           VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Auto">
-                <ItemsControl x:Name="ProfilesList">
+                <ItemsControl x:Name="ProfilesList" ItemsSource="{Binding Profiles}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
                             <Border BorderBrush="{StaticResource BorderBrushDark}"
@@ -101,7 +101,7 @@
                     Style="{StaticResource CompactButtonStyle}"
                     MinWidth="88"
                     Margin="0,0,8,0"
-                    Click="OnCancelClick"
+                    Command="{Binding CancelCommand}"
                     AutomationProperties.Name="Cancel"
                     AutomationProperties.HelpText="Cancel importing these machine profiles."/>
             <Button x:Name="ResetToDefaultsButton"
@@ -109,14 +109,14 @@
                     Style="{StaticResource CompactButtonStyle}"
                     MinWidth="124"
                     Margin="0,0,8,0"
-                    Click="OnResetToDefaultsClick"
+                    Command="{Binding ResetToDefaultsCommand}"
                     AutomationProperties.Name="Reset to Defaults"
                     AutomationProperties.HelpText="Import the profiles but replace custom G-code with safe defaults."/>
             <Button x:Name="AcceptButton"
                     Content="Accept Custom G-Code"
                     Style="{StaticResource AccentButtonStyle}"
                     MinWidth="148"
-                    Click="OnAcceptClick"
+                    Command="{Binding AcceptCommand}"
                     AutomationProperties.Name="Accept Custom G-Code"
                     AutomationProperties.HelpText="Accept and import the reviewed custom G-code commands."/>
         </StackPanel>

@@ -9,6 +9,7 @@ using BeamScribe.Core.Grbl;
 
 namespace BeamScribe.App.Tests;
 
+[Collection(WpfStaTestCollection.Name)]
 public class ConsoleListAutoScrollTests
 {
     [Fact]

@@ -127,11 +127,18 @@ public sealed class GrblStatusParser
     private static bool TryParseVec3(ReadOnlySpan<char> span, out Position3D pos)
     {
         pos = default;
-        var s = span.ToString().Split(',');
-        if (s.Length < 3) return false;
-        if (double.TryParse(s[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double x) &&
-            double.TryParse(s[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double y) &&
-            double.TryParse(s[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double z))
+        int firstComma = span.IndexOf(',');
+        if (firstComma < 0) return false;
+        ReadOnlySpan<char> rest = span[(firstComma + 1)..];
+        int secondComma = rest.IndexOf(',');
+        if (secondComma < 0) return false;
+        ReadOnlySpan<char> tail = rest[(secondComma + 1)..];
+        int thirdComma = tail.IndexOf(',');
+        ReadOnlySpan<char> zSpan = thirdComma >= 0 ? tail[..thirdComma] : tail;
+
+        if (double.TryParse(span[..firstComma], NumberStyles.Float, CultureInfo.InvariantCulture, out double x) &&
+            double.TryParse(rest[..secondComma], NumberStyles.Float, CultureInfo.InvariantCulture, out double y) &&
+            double.TryParse(zSpan, NumberStyles.Float, CultureInfo.InvariantCulture, out double z))
         {
             pos = new Position3D(x, y, z);
             return true;
