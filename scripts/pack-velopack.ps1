@@ -5,6 +5,7 @@ param(
     [string]$PublishDir = "publish\win-x64",
     [string]$DeltaFromRepoUrl = "",
     [string]$GitHubToken = "",
+    [string]$ReleaseNotesPath = "",
     [switch]$SkipTests
 )
 
@@ -114,7 +115,7 @@ try {
         }
     }
 
-    Invoke-DotNet @(
+    $packArgs = @(
         "vpk", "pack",
         "--packId", "BeamScribe",
         "--packTitle", "BeamScribe",
@@ -128,6 +129,15 @@ try {
         "--icon", $iconPath,
         "--outputDir", $resolvedOutputDir
     )
+    if (-not [string]::IsNullOrWhiteSpace($ReleaseNotesPath)) {
+        $resolvedReleaseNotesPath = Resolve-RepoPath $ReleaseNotesPath
+        if (-not (Test-Path -LiteralPath $resolvedReleaseNotesPath -PathType Leaf)) {
+            throw "Release notes file '$resolvedReleaseNotesPath' was not found."
+        }
+        $packArgs += @("--releaseNotes", $resolvedReleaseNotesPath)
+    }
+
+    Invoke-DotNet $packArgs
 
     Write-Host "`nGenerated Velopack release artifacts in '$resolvedOutputDir':" -ForegroundColor Green
     Get-ChildItem -Path $resolvedOutputDir -File | Sort-Object Name | ForEach-Object {
