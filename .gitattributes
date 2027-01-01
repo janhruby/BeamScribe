@@ -9,6 +9,7 @@
 *.json   text
 *.md     text
 .githooks/* text eol=lf
+*.sh     text eol=lf
 
 # Binary assets
 *.png    binary

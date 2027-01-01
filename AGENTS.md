@@ -73,7 +73,7 @@ dotnet test -m:1 -p:BuildInParallel=false BeamScribe.slnx -c Release --no-build
 ## 4. Style & Line-Ending Conventions
 
 - Follow `.editorconfig` (4-space indentation for C# and XAML, 2-space indentation for `.csproj`, `.slnx`, `.json`, and `.yml`).
-- Respect `.gitattributes`: `*.xaml`, `*.csproj`, `*.props`, and `*.slnx` use `CRLF` line endings; `.githooks/*` scripts use `LF` line endings.
+- Respect `.gitattributes`: `*.xaml`, `*.csproj`, `*.props`, and `*.slnx` use `CRLF` line endings; `.githooks/*` and `*.sh` scripts use `LF` line endings.
 - Do not add `continue-on-error` or suppress formatting/analyzer warnings to bypass CI checks.
 
 ## 5. Architecture, SOLID, MVVM & Modern C# Standards
