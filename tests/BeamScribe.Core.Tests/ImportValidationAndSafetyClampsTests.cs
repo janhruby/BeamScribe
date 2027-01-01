@@ -334,11 +334,23 @@ public class ImportValidationAndSafetyClampsTests
     [InlineData("g20")]
     [InlineData("G020")]
     [InlineData("G20.0")]
+    [InlineData("G20.004")]
+    [InlineData("G20.0049")]
+    [InlineData("G020.001")]
+    [InlineData("G+20.004")]
     [InlineData("G90 G20")]
     [InlineData("M3 S1000")]
     [InlineData("M03 S1000")]
+    [InlineData("M3.004")]
+    [InlineData("M03.0049")]
+    [InlineData("M+3.004")]
+    [InlineData("M 3.004")]
+    [InlineData("M(note)3.004")]
+    [InlineData("M3.004 S0")]
     [InlineData("M4 S500")]
     [InlineData("M04 S0")]
+    [InlineData("M4.004")]
+    [InlineData("M04.001")]
     [InlineData("M(inline)3 S1000")]
     [InlineData("G1 S100")]
     [InlineData("M8 M3 S1000")]
@@ -367,6 +379,9 @@ public class ImportValidationAndSafetyClampsTests
     [InlineData("M8")]
     [InlineData("M9")]
     [InlineData("G4 P1")]
+    [InlineData("G28.1")]
+    [InlineData("G38.2")]
+    [InlineData("G59.1")]
     [InlineData("M2")]
     [InlineData("; $32=0 comment")]
     [InlineData("(G20 M3 S1000 in comment)")]
@@ -398,8 +413,8 @@ public class ImportValidationAndSafetyClampsTests
                     "WorkAreaWidthMm": 400,
                     "WorkAreaHeightMm": 400,
                     "MaxSValue": 1000,
-                    "JobStartGCode": "; MARKER_START\n$32=0\n(comment) $20=0\nG20\nM03 S1000\nM8",
-                    "JobEndGCode": "; MARKER_END\nM9\nM3 S1000\nM2"
+                    "JobStartGCode": "; MARKER_START\n$32=0\n(comment) $20=0\nG20\nG20.004\nM03 S1000\nM3.004\nM8",
+                    "JobEndGCode": "; MARKER_END\nM9\nM3 S1000\nM4.004\nG20.004\nM2"
                   }
                 ]
                 """);
@@ -410,10 +425,14 @@ public class ImportValidationAndSafetyClampsTests
             Assert.DoesNotContain("$32=0", profile.JobStartGCode, StringComparison.Ordinal);
             Assert.DoesNotContain("$20=0", profile.JobStartGCode, StringComparison.Ordinal);
             Assert.DoesNotContain("G20", profile.JobStartGCode, StringComparison.Ordinal);
+            Assert.DoesNotContain("G20.004", profile.JobStartGCode, StringComparison.Ordinal);
             Assert.DoesNotContain("M03", profile.JobStartGCode, StringComparison.Ordinal);
+            Assert.DoesNotContain("M3.004", profile.JobStartGCode, StringComparison.Ordinal);
             Assert.Contains("; MARKER_START", profile.JobStartGCode, StringComparison.Ordinal);
             Assert.Contains("M8", profile.JobStartGCode, StringComparison.Ordinal);
             Assert.DoesNotContain("M3 S1000", profile.JobEndGCode, StringComparison.Ordinal);
+            Assert.DoesNotContain("M4.004", profile.JobEndGCode, StringComparison.Ordinal);
+            Assert.DoesNotContain("G20.004", profile.JobEndGCode, StringComparison.Ordinal);
             Assert.Contains("M9", profile.JobEndGCode, StringComparison.Ordinal);
             Assert.Contains("M2", profile.JobEndGCode, StringComparison.Ordinal);
 
@@ -429,12 +448,18 @@ public class ImportValidationAndSafetyClampsTests
 
             int idxGrblSetting = ackTransport.SentLines.IndexOf("$32=0");
             int idxInchMode = ackTransport.SentLines.IndexOf("G20");
+            int idxFractionalInchMode = ackTransport.SentLines.IndexOf("G20.004");
             int idxM5 = ackTransport.SentLines.LastIndexOf("M5");
             int idxPostM5Fire = ackTransport.SentLines.IndexOf("M3 S1000");
+            int idxFractionalM3 = ackTransport.SentLines.IndexOf("M3.004");
+            int idxFractionalM4 = ackTransport.SentLines.IndexOf("M4.004");
 
             Assert.True(idxGrblSetting < 0, "GRBL $ setting must not be sent.");
             Assert.True(idxInchMode < 0, "G20 inch-mode override must not be sent.");
+            Assert.True(idxFractionalInchMode < 0, "G20.004 inch-mode override must not be sent.");
             Assert.True(idxPostM5Fire < 0, "M3 S1000 firing command must not be sent.");
+            Assert.True(idxFractionalM3 < 0, "M3.004 firing command must not be sent.");
+            Assert.True(idxFractionalM4 < 0, "M4.004 firing command must not be sent.");
             Assert.True(idxM5 >= 0, "Final M5 safety shutoff must be sent.");
 
             int idxG21 = ackTransport.SentLines.IndexOf("G21");
