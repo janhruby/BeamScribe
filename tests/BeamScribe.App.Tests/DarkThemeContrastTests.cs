@@ -230,20 +230,22 @@ public class DarkThemeContrastTests
     public void LayerPaletteAndSwatches_MeetWcagAaNonTextContrast()
     {
         var colors = LoadDarkThemeColors();
+        var editor = new DocumentEditorService();
         var layersVm = new LayersViewModel(
             static () => LaserDocument.CreateDefault(),
             new SelectionState(),
             new UndoRedoManager(),
+            editor,
             null!,
             static () => { });
 
-        Assert.Equal(8, DocumentEditor.LayerPalette.Count);
-        Assert.Equal(DocumentEditor.LayerPalette, layersVm.LayerPalette);
-        Assert.Contains("#C25E00", DocumentEditor.LayerPalette, StringComparer.OrdinalIgnoreCase);
-        Assert.DoesNotContain("#D97706", DocumentEditor.LayerPalette, StringComparer.OrdinalIgnoreCase);
+        Assert.Equal(8, editor.LayerPalette.Count);
+        Assert.Equal(editor.LayerPalette, layersVm.LayerPalette);
+        Assert.Contains("#C25E00", editor.LayerPalette, StringComparer.OrdinalIgnoreCase);
+        Assert.DoesNotContain("#D97706", editor.LayerPalette, StringComparer.OrdinalIgnoreCase);
 
         string bedFillHex = $"#{ToolpathPalette.BedFillColor.Red:X2}{ToolpathPalette.BedFillColor.Green:X2}{ToolpathPalette.BedFillColor.Blue:X2}";
-        foreach (string layerColor in DocumentEditor.LayerPalette)
+        foreach (string layerColor in editor.LayerPalette)
         {
             double ratioOnBed = ComputeContrastRatio(layerColor, bedFillHex);
             Assert.True(ratioOnBed >= 3.0, $"Layer color {layerColor} on BedFillColor ({bedFillHex}) contrast was {ratioOnBed:F2}:1 (expected >= 3.0:1).");

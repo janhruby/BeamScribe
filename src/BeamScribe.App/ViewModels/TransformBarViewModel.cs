@@ -22,6 +22,7 @@ public partial class TransformBarViewModel : ValidatedViewModelBase
     private readonly Func<LaserDocument> _getDocument;
     private readonly SelectionState _selection;
     private readonly UndoRedoManager _undoRedo;
+    private readonly IDocumentEditor _editor;
     private readonly Action _onMutated;
     private bool _suppressSync;
 
@@ -67,11 +68,15 @@ public partial class TransformBarViewModel : ValidatedViewModelBase
         Func<LaserDocument> getDocument,
         SelectionState selection,
         UndoRedoManager undoRedo,
+        IDocumentEditor editor,
         Action onMutated)
     {
+        ArgumentNullException.ThrowIfNull(editor);
+
         _getDocument = getDocument;
         _selection = selection;
         _undoRedo = undoRedo;
+        _editor = editor;
         _onMutated = onMutated;
 
         TransformAnchor = AnchorPoint.BottomLeft;
@@ -243,7 +248,7 @@ public partial class TransformBarViewModel : ValidatedViewModelBase
             else if (heightEdited) targetW = Math.Max(0.1, targetH * ratio);
         }
 
-        if (DocumentEditor.ApplyNumericTransform(doc, _selection.SelectedIds, TransformAnchor, targetX, targetY, targetW, targetH, _undoRedo))
+        if (_editor.ApplyNumericTransform(doc, _selection.SelectedIds, TransformAnchor, targetX, targetY, targetW, targetH, _undoRedo))
         {
             _onMutated();
         }
@@ -259,7 +264,7 @@ public partial class TransformBarViewModel : ValidatedViewModelBase
             return;
         }
 
-        if (DocumentEditor.ApplyNumericRotation(_getDocument(), _selection.SelectedIds, targetDeg, _undoRedo))
+        if (_editor.ApplyNumericRotation(_getDocument(), _selection.SelectedIds, targetDeg, _undoRedo))
         {
             _onMutated();
         }
@@ -275,7 +280,7 @@ public partial class TransformBarViewModel : ValidatedViewModelBase
             return;
         }
 
-        if (DocumentEditor.ApplyCornerRadius(_getDocument(), _selection.SelectedIds, radius, _undoRedo))
+        if (_editor.ApplyCornerRadius(_getDocument(), _selection.SelectedIds, radius, _undoRedo))
         {
             _onMutated();
         }

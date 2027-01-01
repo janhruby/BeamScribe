@@ -971,6 +971,7 @@ public class CanvasPerformanceAndGatingTests
             },
             selection,
             undoRedo,
+            new BeamScribe.Core.Editing.DocumentEditorService(),
             () => { });
 
         // Single rounded rectangle move/resize/rotate preview
@@ -1043,7 +1044,7 @@ public class CanvasPerformanceAndGatingTests
 
         var selection = new SelectionState();
         var undoRedo = new BeamScribe.Core.Editing.UndoRedoManager();
-        var selectionVm = new TransformBarViewModel(() => doc, selection, undoRedo, () => { });
+        var selectionVm = new TransformBarViewModel(() => doc, selection, undoRedo, new BeamScribe.Core.Editing.DocumentEditorService(), () => { });
 
         int previewDocumentAccesses = 0;
         var previewVm = new TransformBarViewModel(
@@ -1054,6 +1055,7 @@ public class CanvasPerformanceAndGatingTests
             },
             new SelectionState(),
             new BeamScribe.Core.Editing.UndoRedoManager(),
+            new BeamScribe.Core.Editing.DocumentEditorService(),
             () => { });
 
         // 1. Single rectangle selection
@@ -1140,12 +1142,12 @@ public class CanvasPerformanceAndGatingTests
 
         var selectionA = new SelectionState();
         selectionA.SelectSingle(rect.Id);
-        var selectionVm = new TransformBarViewModel(() => doc, selectionA, new BeamScribe.Core.Editing.UndoRedoManager(), () => { });
+        var selectionVm = new TransformBarViewModel(() => doc, selectionA, new BeamScribe.Core.Editing.UndoRedoManager(), new BeamScribe.Core.Editing.DocumentEditorService(), () => { });
         selectionVm.SyncFromSelection();
 
         var selectionB = new SelectionState();
         selectionB.SelectSingle(rect.Id);
-        var previewVm = new TransformBarViewModel(() => doc, selectionB, new BeamScribe.Core.Editing.UndoRedoManager(), () => { });
+        var previewVm = new TransformBarViewModel(() => doc, selectionB, new BeamScribe.Core.Editing.UndoRedoManager(), new BeamScribe.Core.Editing.DocumentEditorService(), () => { });
         previewVm.SyncFromSelection();
 
         // Trigger validation errors on both view models

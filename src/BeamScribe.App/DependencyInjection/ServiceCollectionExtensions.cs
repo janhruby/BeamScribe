@@ -74,6 +74,7 @@ public static class ServiceCollectionExtensions
                 () => session.Document,
                 session.Selection,
                 session.UndoRedo,
+                sp.GetRequiredService<IDocumentEditor>(),
                 () => session.NotifyDocumentMutated(scheduleOverlayRebuild: true));
         });
         services.AddSingleton(sp =>
@@ -83,6 +84,7 @@ public static class ServiceCollectionExtensions
                 () => session.Document,
                 session.Selection,
                 session.UndoRedo,
+                sp.GetRequiredService<IDocumentEditor>(),
                 sp.GetRequiredService<IFeatureDialogService>(),
                 () => session.NotifyDocumentMutated(scheduleOverlayRebuild: true),
                 session.MarkDirty);

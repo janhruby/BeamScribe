@@ -1734,7 +1734,7 @@ public class AsyncWorkflowAndDragDeferralTests
                         started.TrySetResult();
                         release.Task.GetAwaiter().GetResult();
                         workerShapeNameAfterLiveMutation = shapes[0].Name;
-                        return DocumentEditor.ComputeOffsetShapes(shapes, validLayerIds, defaultLayerId, offsetMm, cornerStyle, curveTol);
+                        return ShapeGeometryOperations.ComputeOffsetShapes(shapes, validLayerIds, defaultLayerId, offsetMm, cornerStyle, curveTol);
                     });
 
                 var rect = new RectangleShape
@@ -1870,7 +1870,7 @@ public class AsyncWorkflowAndDragDeferralTests
                         started.TrySetResult();
                         release.Task.GetAwaiter().GetResult();
                         workerShapeNameAfterLiveMutation = shapes[0].Name;
-                        return DocumentEditor.ComputeGridArray(shapes, bounds, rows, cols, xGap, yGap);
+                        return ShapeGeometryOperations.ComputeGridArray(shapes, bounds, rows, cols, xGap, yGap);
                     });
 
                 var rect = new RectangleShape

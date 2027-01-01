@@ -16,14 +16,51 @@ public sealed class DocumentEditorService : IDocumentEditor
     public Rect2D GetSelectionBounds(LaserDocument doc, IReadOnlyCollection<Guid> selectedIds) =>
         SelectionQueryHelper.GetSelectionBounds(doc, selectedIds);
 
-    public bool DeleteShapes(LaserDocument doc, IReadOnlyCollection<Guid> selectedIds, UndoRedoManager undo) =>
-        DocumentEditor.DeleteShapes(doc, selectedIds, undo);
+    public bool DeleteShapes(LaserDocument doc, IReadOnlyCollection<Guid> selectedIds, UndoRedoManager undo)
+    {
+        if (selectedIds.Count == 0) return false;
+        undo.PushCheckpoint("Delete", doc);
+        doc.Shapes.RemoveAll(s => selectedIds.Contains(s.Id));
+        return true;
+    }
 
-    public GroupShape? GroupShapes(LaserDocument doc, IReadOnlyCollection<Guid> selectedIds, UndoRedoManager undo) =>
-        DocumentEditor.GroupShapes(doc, selectedIds, undo);
+    public GroupShape? GroupShapes(LaserDocument doc, IReadOnlyCollection<Guid> selectedIds, UndoRedoManager undo)
+    {
+        var selected = SelectionQueryHelper.GetSelectedShapes(doc, selectedIds);
+        if (selected.Count < 2) return null;
 
-    public List<ShapeItem> UngroupShapes(LaserDocument doc, IReadOnlyCollection<Guid> selectedIds, UndoRedoManager undo) =>
-        DocumentEditor.UngroupShapes(doc, selectedIds, undo);
+        undo.PushCheckpoint("Group", doc);
+        doc.Shapes.RemoveAll(s => selectedIds.Contains(s.Id));
+        var group = new GroupShape
+        {
+            Name = "Group",
+            LayerId = selected[0].LayerId,
+            Children = selected
+        };
+        doc.Shapes.Add(group);
+        return group;
+    }
+
+    public List<ShapeItem> UngroupShapes(LaserDocument doc, IReadOnlyCollection<Guid> selectedIds, UndoRedoManager undo)
+    {
+        var groups = SelectionQueryHelper.GetSelectedShapes(doc, selectedIds).OfType<GroupShape>().ToList();
+        var result = new List<ShapeItem>();
+        if (groups.Count == 0) return result;
+
+        undo.PushCheckpoint("Ungroup", doc);
+        foreach (var g in groups)
+        {
+            int idx = doc.Shapes.IndexOf(g);
+            var children = g.DetachChildrenWithBakedTransform();
+            doc.Shapes.Remove(g);
+            if (idx >= 0 && idx <= doc.Shapes.Count)
+                doc.Shapes.InsertRange(idx, children);
+            else
+                doc.Shapes.AddRange(children);
+            result.AddRange(children);
+        }
+        return result;
+    }
 
     public bool HasClosedGeometry(ShapeItem shape) => ShapeGeometryOperations.HasClosedGeometry(shape);
 

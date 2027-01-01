@@ -65,9 +65,9 @@ public partial class OffsetDialogViewModel : ValidatedViewModelBase
             return new ValidationResult("Offset distance cannot be 0. Use a positive value to inflate or a negative value to deflate.");
         }
 
-        if (Math.Abs(offset) > DocumentEditor.MaxOffsetMm)
+        if (Math.Abs(offset) > ShapeGeometryOperations.MaxOffsetMm)
         {
-            return new ValidationResult($"Offset distance must be between -{DocumentEditor.MaxOffsetMm:0} and {DocumentEditor.MaxOffsetMm:0} mm.");
+            return new ValidationResult($"Offset distance must be between -{ShapeGeometryOperations.MaxOffsetMm:0} and {ShapeGeometryOperations.MaxOffsetMm:0} mm.");
         }
 
         return ValidationResult.Success;

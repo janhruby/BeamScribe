@@ -12,6 +12,7 @@ public sealed partial class LayersViewModel : ObservableObject, IDisposable
     private readonly Func<LaserDocument> _getDocument;
     private readonly SelectionState _selection;
     private readonly UndoRedoManager _undoRedo;
+    private readonly IDocumentEditor _editor;
     private readonly IFeatureDialogService _featureDialogs;
     private readonly Action _onLayersOrCanvasChanged;
     private readonly LayerEditUndoTracker _undoTracker;
@@ -22,7 +23,7 @@ public sealed partial class LayersViewModel : ObservableObject, IDisposable
 
     public Array OperationModes => Enum.GetValues<LaserOperationMode>();
     public Array AirAssistModes => Enum.GetValues<AirAssistMode>();
-    public IReadOnlyList<string> LayerPalette => LayerOperations.LayerPalette;
+    public IReadOnlyList<string> LayerPalette => _editor.LayerPalette;
 
     public event Action<LaserLayer?>? ActiveLayerChanged;
 
@@ -30,13 +31,17 @@ public sealed partial class LayersViewModel : ObservableObject, IDisposable
         Func<LaserDocument> getDocument,
         SelectionState selection,
         UndoRedoManager undoRedo,
+        IDocumentEditor editor,
         IFeatureDialogService featureDialogs,
         Action onLayersOrCanvasChanged,
         Action? onDocumentDirty = null)
     {
+        ArgumentNullException.ThrowIfNull(editor);
+
         _getDocument = getDocument;
         _selection = selection;
         _undoRedo = undoRedo;
+        _editor = editor;
         _featureDialogs = featureDialogs;
         _onLayersOrCanvasChanged = onLayersOrCanvasChanged;
         _undoTracker = new LayerEditUndoTracker(getDocument, undoRedo, onLayersOrCanvasChanged, onDocumentDirty);
@@ -75,7 +80,7 @@ public sealed partial class LayersViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void AddLayer()
     {
-        var layer = DocumentEditor.AddLayer(_getDocument(), _undoRedo);
+        var layer = _editor.AddLayer(_getDocument(), _undoRedo);
         SyncFromDocument();
         SelectedLayer = layer;
         _onLayersOrCanvasChanged();
@@ -84,7 +89,7 @@ public sealed partial class LayersViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void DeleteLayer()
     {
-        var fallback = DocumentEditor.DeleteLayer(_getDocument(), SelectedLayer, _undoRedo);
+        var fallback = _editor.DeleteLayer(_getDocument(), SelectedLayer, _undoRedo);
         if (fallback == null) return;
         SyncFromDocument();
         SelectedLayer = fallback;
@@ -94,7 +99,7 @@ public sealed partial class LayersViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void MoveLayerUp()
     {
-        if (!DocumentEditor.MoveLayer(_getDocument(), SelectedLayer, -1, _undoRedo)) return;
+        if (!_editor.MoveLayer(_getDocument(), SelectedLayer, -1, _undoRedo)) return;
         SyncFromDocument();
         _onLayersOrCanvasChanged();
     }
@@ -102,7 +107,7 @@ public sealed partial class LayersViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void MoveLayerDown()
     {
-        if (!DocumentEditor.MoveLayer(_getDocument(), SelectedLayer, +1, _undoRedo)) return;
+        if (!_editor.MoveLayer(_getDocument(), SelectedLayer, +1, _undoRedo)) return;
         SyncFromDocument();
         _onLayersOrCanvasChanged();
     }
@@ -116,7 +121,7 @@ public sealed partial class LayersViewModel : ObservableObject, IDisposable
 
     public void AssignSelectedToLayer(Guid layerId)
     {
-        if (DocumentEditor.AssignLayer(_getDocument(), _selection.SelectedIds, layerId, _undoRedo))
+        if (_editor.AssignLayer(_getDocument(), _selection.SelectedIds, layerId, _undoRedo))
         {
             _onLayersOrCanvasChanged();
         }
@@ -125,7 +130,7 @@ public sealed partial class LayersViewModel : ObservableObject, IDisposable
     public void AddLayerAndAssignSelected()
     {
         var doc = _getDocument();
-        var layer = DocumentEditor.AddLayerAndAssignShapes(doc, _selection.SelectedIds, _undoRedo);
+        var layer = _editor.AddLayerAndAssignShapes(doc, _selection.SelectedIds, _undoRedo);
         SyncFromDocument();
         SelectedLayer = layer;
         _onLayersOrCanvasChanged();
