@@ -49,9 +49,9 @@ public sealed class SelectionState
         if (any) Changed?.Invoke();
     }
 
-    public List<ShapeItem> GetSelectedShapes(LaserDocument doc) => DocumentEditor.GetSelectedShapes(doc, SelectedIds);
+    public List<ShapeItem> GetSelectedShapes(LaserDocument doc) => SelectionQueryHelper.GetSelectedShapes(doc, SelectedIds);
 
-    public Rect2D GetSelectionBounds(LaserDocument doc) => DocumentEditor.GetSelectionBounds(doc, SelectedIds);
+    public Rect2D GetSelectionBounds(LaserDocument doc) => SelectionQueryHelper.GetSelectionBounds(doc, SelectedIds);
 
-    public SelectionSummary GetSelectionSummary(LaserDocument doc) => DocumentEditor.GetSelectionSummary(doc, SelectedIds);
+    public SelectionSummary GetSelectionSummary(LaserDocument doc) => SelectionQueryHelper.GetSelectionSummary(doc, SelectedIds);
 }

@@ -61,7 +61,7 @@ public class ValidationViewModelsTests
         var undoRedo = new UndoRedoManager();
         int mutatedCount = 0;
 
-        var vm = new TransformBarViewModel(() => doc, selection, undoRedo, () => mutatedCount++);
+        var vm = new TransformBarViewModel(() => doc, selection, undoRedo, new DocumentEditorService(), () => mutatedCount++);
         vm.SyncFromSelection();
         return (doc, rect, vm, () => mutatedCount);
     }

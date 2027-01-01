@@ -63,6 +63,7 @@ public class LayersViewModelUndoTests
                 () => doc,
                 selection,
                 undo,
+                new DocumentEditorService(),
                 new NoOpDialogService(),
                 () => refreshCalls++);
 
@@ -119,6 +120,7 @@ public class LayersViewModelUndoTests
                 () => doc,
                 new SelectionState(),
                 undo,
+                new DocumentEditorService(),
                 new NoOpDialogService(),
                 () => refreshCalls++,
                 () => dirtyCalls++);
@@ -178,6 +180,7 @@ public class LayersViewModelUndoTests
                 () => doc,
                 new SelectionState(),
                 undo,
+                new DocumentEditorService(),
                 new NoOpDialogService(),
                 () => refreshCalls++,
                 () => dirtyCalls++);
@@ -276,6 +279,7 @@ public class LayersViewModelUndoTests
                 () => doc,
                 new SelectionState(),
                 undo,
+                new DocumentEditorService(),
                 new NoOpDialogService(),
                 () => refreshCalls++);
 
@@ -341,6 +345,7 @@ public class LayersViewModelUndoTests
                 () => doc,
                 new SelectionState(),
                 undo,
+                new DocumentEditorService(),
                 dialogs,
                 () => refreshCalls++);
 
@@ -388,6 +393,7 @@ public class LayersViewModelUndoTests
                 () => doc,
                 new SelectionState(),
                 undo,
+                new DocumentEditorService(),
                 new NoOpDialogService(),
                 () => refreshCalls++,
                 () => dirtyCalls++);

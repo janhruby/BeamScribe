@@ -599,10 +599,11 @@ public class ShapeCachingAndTraversalTests
         Assert.Same(origPathPolys, restoredPath.GetCachedWorldPolylines(restoredPath.Transform, 0.05));
         Assert.Equal(0, restoredText.LocalOutlineBuildCount);
 
-        // 4. DocumentEditor.ComputeGridArray reuses flattened Skia glyphs across all grid cells
-        var created = DocumentEditor.ComputeGridArray(
+        // 4. DocumentEditorService.ComputeGridArray reuses flattened Skia glyphs across all grid cells
+        var editor = new DocumentEditorService();
+        var created = editor.ComputeGridArray(
             new ShapeItem[] { restoredText },
-            DocumentEditor.GetSelectionBounds(doc, new[] { restoredText.Id }),
+            editor.GetSelectionBounds(doc, new[] { restoredText.Id }),
             rows: 3,
             columns: 3,
             xGapMm: 5,

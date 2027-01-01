@@ -76,11 +76,13 @@ internal static class MainViewModelTestHarness
             () => session.Document,
             session.Selection,
             session.UndoRedo,
+            editor,
             () => session.NotifyDocumentMutated(scheduleOverlayRebuild: true));
         var layers = new LayersViewModel(
             () => session.Document,
             session.Selection,
             session.UndoRedo,
+            editor,
             dialogs,
             () => session.NotifyDocumentMutated(scheduleOverlayRebuild: true),
             session.MarkDirty);

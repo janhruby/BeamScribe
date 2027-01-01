@@ -403,41 +403,43 @@ public class HoverHitTestingAndSelectionQueryTests
         var unlockedShape = doc.Shapes[1];
         unlockedShape.IsLocked = false;
 
+        var editor = new DocumentEditorService();
+
         // Empty selection
         var emptyIds = new HashSet<Guid>();
-        var emptySummary = DocumentEditor.GetSelectionSummary(doc, emptyIds);
+        var emptySummary = editor.GetSelectionSummary(doc, emptyIds);
         Assert.True(emptySummary.Bounds.IsEmpty);
         Assert.False(emptySummary.HasUnlockedShape);
         Assert.Equal(0, emptySummary.MatchedCount);
 
         // Single locked shape
         var lockedOnly = new HashSet<Guid> { lockedShape.Id };
-        var lockedSummary = DocumentEditor.GetSelectionSummary(doc, lockedOnly);
+        var lockedSummary = editor.GetSelectionSummary(doc, lockedOnly);
         Assert.Equal(lockedShape.GetWorldBounds(), lockedSummary.Bounds);
         Assert.False(lockedSummary.HasUnlockedShape);
         Assert.Equal(1, lockedSummary.MatchedCount);
 
         // Mixed locked + unlocked shapes
         var mixedIds = new HashSet<Guid> { lockedShape.Id, unlockedShape.Id };
-        var mixedSummary = DocumentEditor.GetSelectionSummary(doc, mixedIds);
+        var mixedSummary = editor.GetSelectionSummary(doc, mixedIds);
         var expectedBounds = lockedShape.GetWorldBounds().Union(unlockedShape.GetWorldBounds());
         Assert.Equal(expectedBounds, mixedSummary.Bounds);
         Assert.True(mixedSummary.HasUnlockedShape);
         Assert.Equal(2, mixedSummary.MatchedCount);
-        Assert.Equal(expectedBounds, DocumentEditor.GetSelectionBounds(doc, mixedIds));
+        Assert.Equal(expectedBounds, editor.GetSelectionBounds(doc, mixedIds));
 
         // Array input with stale ID
-        var arraySummary = DocumentEditor.GetSelectionSummary(doc, new[] { lockedShape.Id, Guid.NewGuid() });
+        var arraySummary = editor.GetSelectionSummary(doc, new[] { lockedShape.Id, Guid.NewGuid() });
         Assert.Equal(lockedShape.GetWorldBounds(), arraySummary.Bounds);
         Assert.False(arraySummary.HasUnlockedShape);
         Assert.Equal(1, arraySummary.MatchedCount);
 
         // Zero allocations on repeated hover queries
-        _ = DocumentEditor.GetSelectionSummary(doc, mixedIds);
+        _ = editor.GetSelectionSummary(doc, mixedIds);
         long before = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < 100; i++)
         {
-            var s = DocumentEditor.GetSelectionSummary(doc, mixedIds);
+            var s = editor.GetSelectionSummary(doc, mixedIds);
             Assert.True(s.HasUnlockedShape);
         }
         long alloc = GC.GetAllocatedBytesForCurrentThread() - before;

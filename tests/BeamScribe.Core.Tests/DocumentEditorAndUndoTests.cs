@@ -10,6 +10,8 @@ namespace BeamScribe.Core.Tests;
 
 public class DocumentEditorAndUndoTests
 {
+    private readonly DocumentEditorService _editor = new();
+
     [Fact]
     public void UndoRedoManager_UndoRedoAndClear_WorkAsExpected()
     {
@@ -47,22 +49,22 @@ public class DocumentEditorAndUndoTests
         doc.Shapes.Add(r2);
         var ids = new[] { r1.Id, r2.Id };
 
-        DocumentEditor.AlignShapes(doc, ids, AlignMode.Left, undo);
+        _editor.AlignShapes(doc, ids, AlignMode.Left, undo);
         Assert.Equal(10, r2.GetWorldBounds().MinX, 3);
 
-        DocumentEditor.AlignShapes(doc, ids, AlignMode.Right, undo);
+        _editor.AlignShapes(doc, ids, AlignMode.Right, undo);
         Assert.Equal(50, r1.GetWorldBounds().MaxX, 3);
 
-        DocumentEditor.AlignShapes(doc, ids, AlignMode.CenterX, undo);
+        _editor.AlignShapes(doc, ids, AlignMode.CenterX, undo);
         Assert.Equal(r1.GetWorldBounds().Center.X, r2.GetWorldBounds().Center.X, 3);
 
-        DocumentEditor.AlignShapes(doc, ids, AlignMode.Bottom, undo);
+        _editor.AlignShapes(doc, ids, AlignMode.Bottom, undo);
         Assert.Equal(10, r2.GetWorldBounds().MinY, 3);
 
-        DocumentEditor.AlignShapes(doc, ids, AlignMode.Top, undo);
+        _editor.AlignShapes(doc, ids, AlignMode.Top, undo);
         Assert.Equal(40, r1.GetWorldBounds().MaxY, 3);
 
-        DocumentEditor.AlignShapes(doc, ids, AlignMode.CenterY, undo);
+        _editor.AlignShapes(doc, ids, AlignMode.CenterY, undo);
         Assert.Equal(r1.GetWorldBounds().Center.Y, r2.GetWorldBounds().Center.Y, 3);
     }
 
@@ -71,22 +73,22 @@ public class DocumentEditorAndUndoTests
     {
         var doc = LaserDocument.CreateDefault();
         var undo = new UndoRedoManager();
-        var layer1 = DocumentEditor.AddLayer(doc, undo);
+        var layer1 = _editor.AddLayer(doc, undo);
 
         var a = new RectangleShape { LayerId = layer1.Id, LocalWidth = 10, LocalHeight = 10 };
         var b = new EllipseShape { LayerId = layer1.Id, LocalWidth = 10, LocalHeight = 10, Transform = Matrix2D.CreateTranslation(20, 0) };
         doc.Shapes.Add(a);
         doc.Shapes.Add(b);
 
-        var group = DocumentEditor.GroupShapes(doc, new[] { a.Id, b.Id }, undo);
+        var group = _editor.GroupShapes(doc, new[] { a.Id, b.Id }, undo);
         Assert.NotNull(group);
         Assert.Single(doc.Shapes);
 
-        var fallback = DocumentEditor.DeleteLayer(doc, layer1, undo);
+        var fallback = _editor.DeleteLayer(doc, layer1, undo);
         Assert.NotNull(fallback);
         Assert.All(group!.Children, c => Assert.Equal(fallback!.Id, c.LayerId));
 
-        var ungrouped = DocumentEditor.UngroupShapes(doc, new[] { group.Id }, undo);
+        var ungrouped = _editor.UngroupShapes(doc, new[] { group.Id }, undo);
         Assert.Equal(2, ungrouped.Count);
         Assert.Equal(2, doc.Shapes.Count);
     }
@@ -100,7 +102,7 @@ public class DocumentEditorAndUndoTests
         var rect = new RectangleShape { LayerId = doc.Layers[0].Id, LocalWidth = 20, LocalHeight = 10, CornerRadius = 2 };
         doc.Shapes.Add(rect);
 
-        DocumentEditor.ApplyNumericTransform(doc, new[] { rect.Id }, AnchorPoint.BottomLeft, 50, 60, 40, 20, undo);
+        _editor.ApplyNumericTransform(doc, new[] { rect.Id }, AnchorPoint.BottomLeft, 50, 60, 40, 20, undo);
         var b = rect.GetWorldBounds();
         Assert.Equal(50, b.MinX, 2);
         Assert.Equal(60, b.MinY, 2);
@@ -108,13 +110,13 @@ public class DocumentEditorAndUndoTests
         Assert.Equal(20, b.Height, 2);
         Assert.Equal(2, rect.CornerRadius, 2);
 
-        DocumentEditor.CenterOnBed(doc, new[] { rect.Id }, machine, undo);
+        _editor.CenterOnBed(doc, new[] { rect.Id }, machine, undo);
         Assert.Equal(200, rect.GetWorldBounds().Center.X, 2);
         Assert.Equal(200, rect.GetWorldBounds().Center.Y, 2);
 
-        var selected = DocumentEditor.GetSelectedShapes(doc, new[] { rect.Id });
-        var bounds = DocumentEditor.GetSelectionBounds(doc, new[] { rect.Id });
-        var copies = DocumentEditor.ComputeGridArray(selected, bounds, rows: 2, columns: 3, xGapMm: 5, yGapMm: 5);
+        var selected = _editor.GetSelectedShapes(doc, new[] { rect.Id });
+        var bounds = _editor.GetSelectionBounds(doc, new[] { rect.Id });
+        var copies = _editor.ComputeGridArray(selected, bounds, rows: 2, columns: 3, xGapMm: 5, yGapMm: 5);
         doc.Shapes.AddRange(copies);
         Assert.Equal(5, copies.Count);
         Assert.Equal(6, doc.Shapes.Count);
@@ -137,8 +139,8 @@ public class DocumentEditorAndUndoTests
         };
         doc.Shapes.Add(path);
 
-        DocumentEditor.NudgeShapes(doc, new[] { path.Id }, 10, 5, undo);
-        DocumentEditor.NudgeShapes(doc, new[] { path.Id }, 15, 0, undo);
+        _editor.NudgeShapes(doc, new[] { path.Id }, 10, 5, undo);
+        _editor.NudgeShapes(doc, new[] { path.Id }, 15, 0, undo);
 
         Assert.True(undo.Undo(doc));
         var afterFirstUndo = Assert.IsType<PathShape>(doc.Shapes[0]);
@@ -180,7 +182,7 @@ public class DocumentEditorAndUndoTests
         const int totalEdits = 120;
         for (int i = 0; i < totalEdits; i++)
         {
-            DocumentEditor.NudgeShapes(doc, new[] { rect.Id }, 1.0, 0.0, undo);
+            _editor.NudgeShapes(doc, new[] { rect.Id }, 1.0, 0.0, undo);
         }
 
         Assert.Equal(totalEdits, doc.Shapes[0].Transform.Tx, 6);
@@ -221,13 +223,13 @@ public class DocumentEditorAndUndoTests
         doc.Shapes.Add(pathA);
         doc.Shapes.Add(rectB);
 
-        var group = DocumentEditor.GroupShapes(doc, new[] { pathA.Id, rectB.Id }, undo);
+        var group = _editor.GroupShapes(doc, new[] { pathA.Id, rectB.Id }, undo);
         Assert.NotNull(group);
         Assert.Same(pathA, group!.Children[0]);
         Assert.Same(rectB, group.Children[1]);
 
         group.TranslateWorld(5, 7);
-        var ungrouped = DocumentEditor.UngroupShapes(doc, new[] { group.Id }, undo);
+        var ungrouped = _editor.UngroupShapes(doc, new[] { group.Id }, undo);
         Assert.Equal(2, ungrouped.Count);
         Assert.Same(pathA, ungrouped[0]);
         Assert.Same(rectB, ungrouped[1]);
@@ -266,7 +268,7 @@ public class DocumentEditorAndUndoTests
         int historyEvents = 0;
         undo.HistoryChanged += () => historyEvents++;
 
-        var newLayer = DocumentEditor.AddLayerAndAssignShapes(doc, new[] { shapeA.Id }, undo);
+        var newLayer = _editor.AddLayerAndAssignShapes(doc, new[] { shapeA.Id }, undo);
 
         Assert.Equal(1, historyEvents);
         Assert.Equal(2, doc.Layers.Count);
@@ -298,7 +300,7 @@ public class DocumentEditorAndUndoTests
 
         var cloned = new List<ShapeItem> { rect.CloneWithNewIds(preserveIds: true) };
         var bounds = rect.GetWorldBounds();
-        var created = DocumentEditor.ComputeGridArray(cloned, bounds, rows: 2, columns: 3, xGapMm: 4, yGapMm: 6);
+        var created = _editor.ComputeGridArray(cloned, bounds, rows: 2, columns: 3, xGapMm: 4, yGapMm: 6);
 
         Assert.Equal(5, created.Count);
         Assert.Single(doc.Shapes);
@@ -311,7 +313,7 @@ public class DocumentEditorAndUndoTests
         Assert.Equal(3 + 11, lastBounds.MinY, 3);
 
         // 1x1 ComputeGridArray should create 0 copies without mutating document or undo history
-        var none = DocumentEditor.ComputeGridArray(cloned, bounds, rows: 1, columns: 1, xGapMm: 5, yGapMm: 5);
+        var none = _editor.ComputeGridArray(cloned, bounds, rows: 1, columns: 1, xGapMm: 5, yGapMm: 5);
         Assert.Empty(none);
         Assert.Single(doc.Shapes);
         Assert.False(undo.CanUndo);
