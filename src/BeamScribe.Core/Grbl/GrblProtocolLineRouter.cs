@@ -1,3 +1,5 @@
+using BeamScribe.Core.Models;
+
 namespace BeamScribe.Core.Grbl;
 
 internal sealed class GrblProtocolLineRouter(
@@ -68,19 +70,6 @@ internal sealed class GrblProtocolLineRouter(
         }
     }
 
-    public static string StripComments(string raw)
-    {
-        string s = raw.Trim();
-        int semi = s.IndexOf(';');
-        if (semi >= 0) s = s[..semi].Trim();
-        while (true)
-        {
-            int p1 = s.IndexOf('(');
-            if (p1 < 0) break;
-            int p2 = s.IndexOf(')', p1);
-            if (p2 < 0) break;
-            s = (s[..p1] + s[(p2 + 1)..]).Trim();
-        }
-        return s;
-    }
+    public static string StripComments(string raw) =>
+        GCodeCommentStripper.Strip(raw);
 }

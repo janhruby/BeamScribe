@@ -12,14 +12,9 @@ internal static class GCodeSafetyAndAccessories
 
         // Guarantee millimeter mode (G21) and laser-off (M5) after JobStartGCode and before any motion.
         // Avoid duplicating G21/M5 when the custom start block already ends with G21 followed by M5.
-        var nonCommentStart = customLines
-            .Select(MachineProfileLimits.StripGCodeComments)
-            .Where(s => !string.IsNullOrEmpty(s))
-            .ToList();
-
-        bool endsWithG21ThenM5 = nonCommentStart.Count >= 2 &&
-            IsExactCommand(nonCommentStart[^2], "G21") &&
-            IsExactCommand(nonCommentStart[^1], "M5");
+        bool endsWithG21ThenM5 = customLines.Count >= 2 &&
+            IsExactCommand(customLines[^2], "G21") &&
+            IsExactCommand(customLines[^1], "M5");
 
         if (!endsWithG21ThenM5)
         {
@@ -48,9 +43,15 @@ internal static class GCodeSafetyAndAccessories
             }
 
             string cleaned = sb.ToString().Trim();
-            if (!string.IsNullOrEmpty(cleaned) && !MachineProfileLimits.IsProhibitedCustomGCodeLine(cleaned))
+            if (string.IsNullOrEmpty(cleaned) || MachineProfileLimits.IsProhibitedCustomGCodeLine(cleaned))
             {
-                result.Add(cleaned);
+                continue;
+            }
+
+            string stripped = MachineProfileLimits.StripGCodeComments(cleaned);
+            if (!string.IsNullOrEmpty(stripped))
+            {
+                result.Add(stripped);
             }
         }
 
