@@ -1,6 +1,9 @@
+using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using BeamScribe.Core.Models;
 
 namespace BeamScribe.Core.Webhooks;
 
@@ -45,6 +48,11 @@ public sealed class HttpJobWebhookClient : IJobWebhookClient
             string.IsNullOrWhiteSpace(uri.Host))
         {
             throw new ArgumentException("Webhook URL must be an absolute http:// or https:// URL.", nameof(urlTemplate));
+        }
+
+        if (WebhookUrlValidator.IsBlockedHost(uri))
+        {
+            throw new ArgumentException(WebhookUrlValidator.BlockedHostErrorMessage, nameof(urlTemplate));
         }
 
         return uri;
@@ -106,12 +114,78 @@ public sealed class HttpJobWebhookClient : IJobWebhookClient
 
     private static HttpClient CreateDefaultHttpClient()
     {
-        var client = new HttpClient
+        var handler = CreateSocketsHttpHandler(static (host, ct) => new ValueTask<IPAddress[]>(Dns.GetHostAddressesAsync(host, ct)));
+        var client = new HttpClient(handler, disposeHandler: true)
         {
             Timeout = Timeout.InfiniteTimeSpan
         };
         client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("BeamScribe", "1.0"));
         return client;
+    }
+
+    internal static SocketsHttpHandler CreateSocketsHttpHandler(
+        Func<string, CancellationToken, ValueTask<IPAddress[]>> resolveHostAddressesAsync) =>
+        new()
+        {
+            AllowAutoRedirect = false,
+            ConnectCallback = (context, ct) => ConnectWithAddressValidationAsync(context, resolveHostAddressesAsync, ct)
+        };
+
+    private static async ValueTask<Stream> ConnectWithAddressValidationAsync(
+        SocketsHttpConnectionContext context,
+        Func<string, CancellationToken, ValueTask<IPAddress[]>> resolveHostAddressesAsync,
+        CancellationToken cancellationToken)
+    {
+        string host = context.DnsEndPoint.Host;
+        int port = context.DnsEndPoint.Port;
+
+        IPAddress[] addresses;
+        if (IPAddress.TryParse(host, out IPAddress? literalAddress))
+        {
+            addresses = [literalAddress];
+        }
+        else
+        {
+            addresses = await resolveHostAddressesAsync(host, cancellationToken).ConfigureAwait(false);
+            if (addresses.Length == 0)
+            {
+                throw new HttpRequestException($"Could not resolve webhook host '{host}'.");
+            }
+        }
+
+        foreach (IPAddress address in addresses)
+        {
+            if (WebhookUrlValidator.IsBlockedAddress(address))
+            {
+                throw new HttpRequestException(WebhookUrlValidator.BlockedHostErrorMessage);
+            }
+        }
+
+        Exception? lastException = null;
+        foreach (IPAddress address in addresses)
+        {
+            var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
+            {
+                NoDelay = true
+            };
+            try
+            {
+                await socket.ConnectAsync(new IPEndPoint(address, port), cancellationToken).ConfigureAwait(false);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch (OperationCanceledException)
+            {
+                socket.Dispose();
+                throw;
+            }
+            catch (Exception ex) when (ex is SocketException)
+            {
+                socket.Dispose();
+                lastException = ex;
+            }
+        }
+
+        throw new HttpRequestException($"Failed to connect to webhook host '{host}'.", lastException);
     }
 
     private static bool HasControlCharacters(string value)

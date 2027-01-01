@@ -23,13 +23,21 @@ public class DialogViewModelFileCommandsTests
         public string? LastSaveFileName { get; private set; }
         public int OpenFileCallCount { get; private set; }
         public int SaveFileCallCount { get; private set; }
+        public int ShowInfoCallCount { get; private set; }
+        public string? LastInfoMessage { get; private set; }
+        public string? LastInfoTitle { get; private set; }
         public int ShowErrorCallCount { get; private set; }
         public string? LastErrorMessage { get; private set; }
         public string? LastErrorTitle { get; private set; }
         public CustomGCodeImportChoice CustomGCodeImportResult { get; set; } = CustomGCodeImportChoice.AcceptCustomGCode;
         public List<IReadOnlyList<ImportedProfileCustomGCode>> CustomGCodeImportCalls { get; } = [];
 
-        public void ShowInfo(string message, string title) { }
+        public void ShowInfo(string message, string title)
+        {
+            ShowInfoCallCount++;
+            LastInfoMessage = message;
+            LastInfoTitle = title;
+        }
         public void ShowError(string message, string title)
         {
             ShowErrorCallCount++;
@@ -443,6 +451,56 @@ public class DialogViewModelFileCommandsTests
             var acceptedProfile = vm.Profiles[^1];
             Assert.Equal("G21\nM8", acceptedProfile.JobStartGCode);
             Assert.Equal("M9\nM2", acceptedProfile.JobEndGCode);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void MachineSettings_ImportJsonCommand_StripsWebhooksAndShowsInfoNotice()
+    {
+        string tempDir = CreateTempDirectory();
+        try
+        {
+            var store = new JsonStore(tempDir);
+            string webhookImportPath = Path.Combine(tempDir, "webhook_profiles.json");
+            JsonStore.ExportMachineProfiles(webhookImportPath,
+            [
+                new MachineProfile
+                {
+                    Name = "Shared Community Laser",
+                    EnableJobWebhooks = true,
+                    JobWebhookUrl = "http://192.168.1.50:8123/api/webhook/{event}",
+                    AbortJobOnStartWebhookFailure = false
+                }
+            ]);
+
+            var dialogs = new FakeDialogService { OpenFileResult = webhookImportPath };
+            var vm = new MachineSettingsViewModel(store, null, dialogs);
+
+            vm.ImportJsonCommand.Execute(null);
+
+            var imported = Assert.Single(vm.Profiles, p => p.Name == "Shared Community Laser");
+            Assert.False(imported.EnableJobWebhooks);
+            Assert.Equal(string.Empty, imported.JobWebhookUrl);
+            Assert.True(imported.AbortJobOnStartWebhookFailure);
+            Assert.Equal(1, dialogs.ShowInfoCallCount);
+            Assert.Equal("Webhooks Disabled on Import", dialogs.LastInfoTitle);
+            Assert.Contains("1 imported profile", dialogs.LastInfoMessage);
+
+            // Clean profile without webhooks does not trigger info notice
+            string cleanImportPath = Path.Combine(tempDir, "clean_profiles.json");
+            JsonStore.ExportMachineProfiles(cleanImportPath,
+            [
+                new MachineProfile { Name = "Clean Laser" }
+            ]);
+            dialogs.OpenFileResult = cleanImportPath;
+
+            vm.ImportJsonCommand.Execute(null);
+
+            Assert.Equal(1, dialogs.ShowInfoCallCount);
         }
         finally
         {
