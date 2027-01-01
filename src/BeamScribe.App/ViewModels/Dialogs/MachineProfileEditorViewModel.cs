@@ -194,28 +194,6 @@ public partial class MachineProfileEditorViewModel : ValidatedViewModelBase
     partial void OnJobWebhookUrlChanged(string value) => RevalidateIfInvalid(value, nameof(JobWebhookUrl));
     partial void OnJobWebhookTimeoutSecondsTextChanged(string value) => RevalidateIfInvalid(value, nameof(JobWebhookTimeoutSecondsText));
 
-    public void ValidateField(string propertyName)
-    {
-        switch (propertyName)
-        {
-            case nameof(Name): ValidateProperty(Name, nameof(Name)); break;
-            case nameof(WorkAreaWidthText): ValidateProperty(WorkAreaWidthText, nameof(WorkAreaWidthText)); break;
-            case nameof(WorkAreaHeightText): ValidateProperty(WorkAreaHeightText, nameof(WorkAreaHeightText)); break;
-            case nameof(MaxSValueText): ValidateProperty(MaxSValueText, nameof(MaxSValueText)); break;
-            case nameof(FramePowerPercentText): ValidateProperty(FramePowerPercentText, nameof(FramePowerPercentText)); break;
-            case nameof(FrameSpeedMmPerMinText): ValidateProperty(FrameSpeedMmPerMinText, nameof(FrameSpeedMmPerMinText)); break;
-            case nameof(FirePowerPercentText): ValidateProperty(FirePowerPercentText, nameof(FirePowerPercentText)); break;
-            case nameof(CurveToleranceMmText): ValidateProperty(CurveToleranceMmText, nameof(CurveToleranceMmText)); break;
-            case nameof(RxBufferSizeBytesText): ValidateProperty(RxBufferSizeBytesText, nameof(RxBufferSizeBytesText)); break;
-            case nameof(StatusPollIntervalMsText): ValidateProperty(StatusPollIntervalMsText, nameof(StatusPollIntervalMsText)); break;
-            case nameof(CommandAckTimeoutSecondsText): ValidateProperty(CommandAckTimeoutSecondsText, nameof(CommandAckTimeoutSecondsText)); break;
-            case nameof(JobStartGCode): ValidateProperty(JobStartGCode, nameof(JobStartGCode)); break;
-            case nameof(JobEndGCode): ValidateProperty(JobEndGCode, nameof(JobEndGCode)); break;
-            case nameof(JobWebhookUrl): ValidateProperty(JobWebhookUrl, nameof(JobWebhookUrl)); break;
-            case nameof(JobWebhookTimeoutSecondsText): ValidateProperty(JobWebhookTimeoutSecondsText, nameof(JobWebhookTimeoutSecondsText)); break;
-        }
-    }
-
     public bool ApplyToModel()
     {
         if (!ValidateAll())

@@ -1,6 +1,6 @@
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Media;
+using BeamScribe.App.Controls;
 using BeamScribe.App.ViewModels;
 
 namespace BeamScribe.App.Views;
@@ -36,37 +36,14 @@ public partial class TextDialog : Window
         };
     }
 
-    private void OnTextLostFocus(object sender, RoutedEventArgs e)
-        => ViewModel.ValidateField(nameof(TextDialogViewModel.Text));
-
-    private void OnSizeLostFocus(object sender, RoutedEventArgs e)
-        => ViewModel.ValidateField(nameof(TextDialogViewModel.FontSizeText));
-
     private void OnOkClick(object sender, RoutedEventArgs e)
     {
         if (!ViewModel.TrySubmit())
         {
-            ErrorSummaryBanner.Announce();
-            FocusFirstInvalidControl();
+            ValidationAssist.AnnounceAndFocusFirstInvalid(this, ErrorSummaryBanner, ViewModel);
             return;
         }
 
         DialogResult = true;
-    }
-
-    private void FocusFirstInvalidControl()
-    {
-        TextBox? target = ViewModel.FirstInvalidPropertyName switch
-        {
-            nameof(TextDialogViewModel.Text) => PromptTextBox,
-            nameof(TextDialogViewModel.FontSizeText) => SizeInput,
-            _ => null
-        };
-
-        if (target is not null)
-        {
-            target.Focus();
-            target.SelectAll();
-        }
     }
 }

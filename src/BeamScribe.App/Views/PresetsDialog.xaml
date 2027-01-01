@@ -110,7 +110,7 @@
                         <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,0,0,4">
                             <TextBox x:Name="NameInput" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="Preset Name"
-                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="Name"/>
+                                     Style="{StaticResource CompactTextBoxStyle}" controls:ValidationAssist.FieldName="Name"/>
                             <TextBlock Text="{Binding NameError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
@@ -123,7 +123,7 @@
                         <StackPanel Grid.Row="3" Grid.Column="1" Margin="0,0,0,4">
                             <TextBox x:Name="ThicknessInput" Text="{Binding ThicknessMmText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="Thickness (mm)"
-                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="ThicknessMmText"/>
+                                     Style="{StaticResource CompactTextBoxStyle}" controls:ValidationAssist.FieldName="ThicknessMmText"/>
                             <TextBlock Text="{Binding ThicknessError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
@@ -135,7 +135,7 @@
                         <StackPanel Grid.Row="5" Grid.Column="1" Margin="0,0,0,4">
                             <TextBox x:Name="SpeedInput" Text="{Binding SpeedMmPerMinText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="Speed (mm/min)"
-                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="SpeedMmPerMinText"/>
+                                     Style="{StaticResource CompactTextBoxStyle}" controls:ValidationAssist.FieldName="SpeedMmPerMinText"/>
                             <TextBlock Text="{Binding SpeedError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
@@ -143,7 +143,7 @@
                         <StackPanel Grid.Row="6" Grid.Column="1" Margin="0,0,0,4">
                             <TextBox x:Name="PowerInput" Text="{Binding PowerPercentText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="Power (%)"
-                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="PowerPercentText"/>
+                                     Style="{StaticResource CompactTextBoxStyle}" controls:ValidationAssist.FieldName="PowerPercentText"/>
                             <TextBlock Text="{Binding PowerError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
@@ -151,7 +151,7 @@
                         <StackPanel Grid.Row="7" Grid.Column="1" Margin="0,0,0,4">
                             <TextBox x:Name="PassesInput" Text="{Binding PassesText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="Passes"
-                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="PassesText"/>
+                                     Style="{StaticResource CompactTextBoxStyle}" controls:ValidationAssist.FieldName="PassesText"/>
                             <TextBlock Text="{Binding PassesError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
@@ -159,7 +159,7 @@
                         <StackPanel Grid.Row="8" Grid.Column="1" Margin="0,0,0,4">
                             <TextBox x:Name="HatchIntervalInput" Text="{Binding HatchIntervalMmText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="Hatch Interval (mm)"
-                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="HatchIntervalMmText"/>
+                                     Style="{StaticResource CompactTextBoxStyle}" controls:ValidationAssist.FieldName="HatchIntervalMmText"/>
                             <TextBlock Text="{Binding HatchIntervalError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
@@ -167,7 +167,7 @@
                         <StackPanel Grid.Row="9" Grid.Column="1" Margin="0,0,0,4">
                             <TextBox x:Name="HatchAngleInput" Text="{Binding HatchAngleDegText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="Hatch Angle (deg)"
-                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="HatchAngleDegText"/>
+                                     Style="{StaticResource CompactTextBoxStyle}" controls:ValidationAssist.FieldName="HatchAngleDegText"/>
                             <TextBlock Text="{Binding HatchAngleError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
@@ -177,7 +177,7 @@
                                 <TextBox x:Name="OverscanInput" Text="{Binding OverscanMmText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                          AutomationProperties.Name="Overscan (mm)"
                                          Style="{StaticResource CompactTextBoxStyle}" Width="80" VerticalAlignment="Top" ToolTip="Overscan lead-in/out mm"
-                                         LostFocus="OnFieldLostFocus" Tag="OverscanMmText"/>
+                                         controls:ValidationAssist.FieldName="OverscanMmText"/>
                                 <Label Content="Kerf:" Target="{Binding ElementName=KerfOffsetInput}"
                                        Style="{StaticResource FormFieldLabelStyle}" VerticalAlignment="Top" Margin="10,5,6,0"/>
                                 <StackPanel>
@@ -185,7 +185,7 @@
                                              AutomationProperties.Name="Kerf Offset (mm)"
                                              controls:InputAssist.HelperText="Kerf offset in mm (+ outward, - inward)."
                                              Style="{StaticResource CompactTextBoxStyle}" Width="80" HorizontalAlignment="Left" ToolTip="Positive=outward, negative=inward"
-                                             LostFocus="OnFieldLostFocus" Tag="KerfOffsetMmText"/>
+                                             controls:ValidationAssist.FieldName="KerfOffsetMmText"/>
                                     <TextBlock Text="+ outward, - inward" Style="{StaticResource FormHintTextStyle}"/>
                                 </StackPanel>
                             </StackPanel>
@@ -199,12 +199,12 @@
                                 <TextBox x:Name="DashLengthInput" Text="{Binding DashLengthMmText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                          AutomationProperties.Name="Dash Length (mm)"
                                          Style="{StaticResource CompactTextBoxStyle}" Width="80" ToolTip="Dash cut length (mm)"
-                                         LostFocus="OnFieldLostFocus" Tag="DashLengthMmText"/>
+                                         controls:ValidationAssist.FieldName="DashLengthMmText"/>
                                 <TextBlock Text="Gap:" Margin="10,0,6,0"/>
                                 <TextBox x:Name="DashGapInput" Text="{Binding DashGapMmText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                          AutomationProperties.Name="Dash Gap (mm)"
                                          Style="{StaticResource CompactTextBoxStyle}" Width="80" ToolTip="Gap skip length (mm)"
-                                         LostFocus="OnFieldLostFocus" Tag="DashGapMmText"/>
+                                         controls:ValidationAssist.FieldName="DashGapMmText"/>
                             </StackPanel>
                             <TextBlock Text="{Binding DashLengthError}" Style="{StaticResource FieldErrorTextStyle}"/>
                             <TextBlock Text="{Binding DashGapError}" Style="{StaticResource FieldErrorTextStyle}"/>

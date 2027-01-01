@@ -105,7 +105,7 @@
                         <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,0,0,4">
                             <TextBox x:Name="NameInput" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="Profile Name"
-                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="Name"/>
+                                     Style="{StaticResource CompactTextBoxStyle}" controls:ValidationAssist.FieldName="Name"/>
                             <TextBlock Text="{Binding NameError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
@@ -113,7 +113,7 @@
                         <StackPanel Grid.Row="2" Grid.Column="1" Margin="0,0,0,4">
                             <TextBox x:Name="WorkAreaWidthInput" Text="{Binding WorkAreaWidthText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="Work Area Width (mm)"
-                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="WorkAreaWidthText"/>
+                                     Style="{StaticResource CompactTextBoxStyle}" controls:ValidationAssist.FieldName="WorkAreaWidthText"/>
                             <TextBlock Text="{Binding WorkAreaWidthError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
@@ -121,7 +121,7 @@
                         <StackPanel Grid.Row="3" Grid.Column="1" Margin="0,0,0,4">
                             <TextBox x:Name="WorkAreaHeightInput" Text="{Binding WorkAreaHeightText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="Work Area Height (mm)"
-                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="WorkAreaHeightText"/>
+                                     Style="{StaticResource CompactTextBoxStyle}" controls:ValidationAssist.FieldName="WorkAreaHeightText"/>
                             <TextBlock Text="{Binding WorkAreaHeightError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
@@ -133,7 +133,7 @@
                         <StackPanel Grid.Row="5" Grid.Column="1" Margin="0,0,0,4">
                             <TextBox x:Name="MaxSValueInput" Text="{Binding MaxSValueText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="Max Spindle S ($30)"
-                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="MaxSValueText"/>
+                                     Style="{StaticResource CompactTextBoxStyle}" controls:ValidationAssist.FieldName="MaxSValueText"/>
                             <TextBlock Text="{Binding MaxSValueError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
@@ -154,11 +154,11 @@
                             <StackPanel Orientation="Horizontal">
                                 <TextBox x:Name="FramePowerInput" Text="{Binding FramePowerPercentText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                          AutomationProperties.Name="Frame Power (%)"
-                                         Style="{StaticResource CompactTextBoxStyle}" Width="75" LostFocus="OnFieldLostFocus" Tag="FramePowerPercentText"/>
+                                         Style="{StaticResource CompactTextBoxStyle}" Width="75" controls:ValidationAssist.FieldName="FramePowerPercentText"/>
                                 <TextBlock Text="%   Speed:" Margin="6,0,6,0"/>
                                 <TextBox x:Name="FrameSpeedInput" Text="{Binding FrameSpeedMmPerMinText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                          AutomationProperties.Name="Frame Speed (mm/min)"
-                                         Style="{StaticResource CompactTextBoxStyle}" Width="85" LostFocus="OnFieldLostFocus" Tag="FrameSpeedMmPerMinText"/>
+                                         Style="{StaticResource CompactTextBoxStyle}" Width="85" controls:ValidationAssist.FieldName="FrameSpeedMmPerMinText"/>
                             </StackPanel>
                             <TextBlock Text="{Binding FramePowerError}" Style="{StaticResource FieldErrorTextStyle}"/>
                             <TextBlock Text="{Binding FrameSpeedError}" Style="{StaticResource FieldErrorTextStyle}"/>
@@ -168,7 +168,7 @@
                         <StackPanel Grid.Row="11" Grid.Column="1" Margin="0,0,0,4">
                             <TextBox x:Name="FirePowerInput" Text="{Binding FirePowerPercentText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="Fire Focus Power (%)"
-                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="FirePowerPercentText"/>
+                                     Style="{StaticResource CompactTextBoxStyle}" controls:ValidationAssist.FieldName="FirePowerPercentText"/>
                             <TextBlock Text="{Binding FirePowerError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
@@ -176,7 +176,7 @@
                         <StackPanel Grid.Row="12" Grid.Column="1" Margin="0,0,0,4">
                             <TextBox x:Name="CurveToleranceInput" Text="{Binding CurveToleranceMmText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="Curve Tolerance (mm)"
-                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="CurveToleranceMmText"/>
+                                     Style="{StaticResource CompactTextBoxStyle}" controls:ValidationAssist.FieldName="CurveToleranceMmText"/>
                             <TextBlock Text="{Binding CurveToleranceError}" Style="{StaticResource FieldErrorTextStyle}"/>
                         </StackPanel>
 
@@ -197,7 +197,7 @@
                             <TextBox x:Name="RxBufferSizeInput" Text="{Binding RxBufferSizeBytesText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="RX Buffer Size (bytes)"
                                      controls:InputAssist.HelperText="Range: 32-127 bytes (64 safest)"
-                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="RxBufferSizeBytesText"
+                                     Style="{StaticResource CompactTextBoxStyle}" controls:ValidationAssist.FieldName="RxBufferSizeBytesText"
                                      ToolTip="Max in-flight serial bytes in Buffered mode (32-127). 64 is safest for USB-CDC / clone GRBL boards."/>
                             <TextBlock Text="Range: 32-127 bytes (64 safest)" Style="{StaticResource FormHintTextStyle}"/>
                             <TextBlock Text="{Binding RxBufferSizeError}" Style="{StaticResource FieldErrorTextStyle}"/>
@@ -208,7 +208,7 @@
                             <TextBox x:Name="StatusPollIntervalInput" Text="{Binding StatusPollIntervalMsText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="Status Poll Interval (ms)"
                                      controls:InputAssist.HelperText="Range: 100-5000 ms (0 disables)"
-                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="StatusPollIntervalMsText"
+                                     Style="{StaticResource CompactTextBoxStyle}" controls:ValidationAssist.FieldName="StatusPollIntervalMsText"
                                      ToolTip="Interval for '?' status queries in milliseconds (100-5000, or 0 to disable)."/>
                             <TextBlock Text="Range: 100-5000 ms (0 disables)" Style="{StaticResource FormHintTextStyle}"/>
                             <TextBlock Text="{Binding StatusPollIntervalError}" Style="{StaticResource FieldErrorTextStyle}"/>
@@ -219,7 +219,7 @@
                             <TextBox x:Name="CommandAckTimeoutInput" Text="{Binding CommandAckTimeoutSecondsText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                                      AutomationProperties.Name="Command ACK Timeout (s)"
                                      controls:InputAssist.HelperText="Range: 5-600 s (0 disables)"
-                                     Style="{StaticResource CompactTextBoxStyle}" LostFocus="OnFieldLostFocus" Tag="CommandAckTimeoutSecondsText"
+                                     Style="{StaticResource CompactTextBoxStyle}" controls:ValidationAssist.FieldName="CommandAckTimeoutSecondsText"
                                      ToolTip="Seconds to wait for GRBL 'ok' before aborting (5-600, or 0 to disable; paused during Feed Hold)."/>
                             <TextBlock Text="Range: 5-600 s (0 disables)" Style="{StaticResource FormHintTextStyle}"/>
                             <TextBlock Text="{Binding CommandAckTimeoutError}" Style="{StaticResource FieldErrorTextStyle}"/>
@@ -253,7 +253,7 @@
                                      AcceptsReturn="True" TextWrapping="NoWrap"
                                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
                                      Validation.ErrorTemplate="{StaticResource AccessibleInputErrorTemplate}"
-                                     LostFocus="OnFieldLostFocus" Tag="JobStartGCode"
+                                     controls:ValidationAssist.FieldName="JobStartGCode"
                                      ToolTip="Custom G-code lines emitted at the start of each job, before M3/M4 and G90/G91 (default: G21, M5)."/>
                             <TextBlock Text="Runs before laser mode (M3/M4) and positioning (G90/G91). Default: G21, M5" Style="{StaticResource FormHintTextStyle}"/>
                             <TextBlock Text="{Binding JobStartGCodeError}" Style="{StaticResource FieldErrorTextStyle}"/>
@@ -270,7 +270,7 @@
                                      AcceptsReturn="True" TextWrapping="NoWrap"
                                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
                                      Validation.ErrorTemplate="{StaticResource AccessibleInputErrorTemplate}"
-                                     LostFocus="OnFieldLostFocus" Tag="JobEndGCode"
+                                     controls:ValidationAssist.FieldName="JobEndGCode"
                                      ToolTip="Custom G-code lines emitted directly after the last job move, before automatic M9, G90 restore, G1 S0, and M5 (default: M2)."/>
                             <TextBlock Text="Runs directly after the last job move, before M9, G90, G1 S0, and M5. Default: M2" Style="{StaticResource FormHintTextStyle}"/>
                             <TextBlock Text="{Binding JobEndGCodeError}" Style="{StaticResource FieldErrorTextStyle}"/>
@@ -291,7 +291,7 @@
                                      controls:InputAssist.PlaceholderText="http://homeassistant.local:8123/api/webhook/beamscribe"
                                      controls:InputAssist.HelperText="HTTP or HTTPS webhook URL. Supports optional {event} placeholder (job_start, job_end, job_error, job_estop)."
                                      Style="{StaticResource CompactTextBoxStyle}"
-                                     LostFocus="OnFieldLostFocus" Tag="JobWebhookUrl"
+                                     controls:ValidationAssist.FieldName="JobWebhookUrl"
                                      ToolTip="HTTP(S) endpoint receiving JSON POST payloads. Use {event} to route each event to a separate URL."/>
                             <TextBlock Text="Events: job_start, job_end, job_error, job_estop (optional {event} in URL)" Style="{StaticResource FormHintTextStyle}"/>
                             <TextBlock Text="{Binding JobWebhookUrlError}" Style="{StaticResource FieldErrorTextStyle}"/>
@@ -304,7 +304,7 @@
                                      AutomationProperties.Name="Webhook Timeout (s)"
                                      controls:InputAssist.HelperText="Range: 1-30 s (default 5)"
                                      Style="{StaticResource CompactTextBoxStyle}"
-                                     LostFocus="OnFieldLostFocus" Tag="JobWebhookTimeoutSecondsText"
+                                     controls:ValidationAssist.FieldName="JobWebhookTimeoutSecondsText"
                                      ToolTip="Maximum seconds to wait for each webhook HTTP POST before timing out (1-30)."/>
                             <TextBlock Text="Range: 1-30 s (default 5)" Style="{StaticResource FormHintTextStyle}"/>
                             <TextBlock Text="{Binding JobWebhookTimeoutError}" Style="{StaticResource FieldErrorTextStyle}"/>

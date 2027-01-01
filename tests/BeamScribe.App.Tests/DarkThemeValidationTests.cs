@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Xml.Linq;
 using BeamScribe.App.Controls;
+using BeamScribe.App.ViewModels;
 
 namespace BeamScribe.App.Tests;
 
@@ -167,6 +169,45 @@ public class DarkThemeValidationTests
     {
         string content = File.ReadAllText(FindRepoFile(relativePath.Split('/')));
         Assert.DoesNotContain("MessageBox.Show", content, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("src/BeamScribe.App/Views/MachineSettingsDialog.xaml", "src/BeamScribe.App/Views/MachineSettingsDialog.xaml.cs", typeof(MachineProfileEditorViewModel), 15)]
+    [InlineData("src/BeamScribe.App/Views/PresetsDialog.xaml", "src/BeamScribe.App/Views/PresetsDialog.xaml.cs", typeof(CuttingPresetEditorViewModel), 11)]
+    [InlineData("src/BeamScribe.App/Views/GridArrayDialog.xaml", "src/BeamScribe.App/Views/GridArrayDialog.xaml.cs", typeof(GridArrayDialogViewModel), 4)]
+    [InlineData("src/BeamScribe.App/Views/TextDialog.xaml", "src/BeamScribe.App/Views/TextDialog.xaml.cs", typeof(TextDialogViewModel), 2)]
+    [InlineData("src/BeamScribe.App/Views/OffsetDialog.xaml", "src/BeamScribe.App/Views/OffsetDialog.xaml.cs", typeof(OffsetDialogViewModel), 1)]
+    public void ValidatedDialogs_ValidationAssistFieldNames_MatchViewModelProperties(
+        string xamlRelativePath,
+        string codeBehindRelativePath,
+        Type viewModelType,
+        int expectedFieldCount)
+    {
+        var doc = LoadXaml(xamlRelativePath.Split('/'));
+        XName fieldNameAttr = ControlsNs + "ValidationAssist.FieldName";
+
+        var fieldNames = doc.Descendants()
+            .Select(el => el.Attribute(fieldNameAttr)?.Value)
+            .Where(v => v is not null)
+            .Select(v => v!)
+            .ToList();
+
+        Assert.Equal(expectedFieldCount, fieldNames.Count);
+        Assert.Equal(expectedFieldCount, fieldNames.Distinct(StringComparer.Ordinal).Count());
+
+        foreach (string fieldName in fieldNames)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(fieldName));
+            PropertyInfo? property = viewModelType.GetProperty(fieldName, BindingFlags.Public | BindingFlags.Instance);
+            Assert.NotNull(property);
+        }
+
+        Assert.DoesNotContain(doc.Descendants(), el => el.Attribute("LostFocus") is not null);
+
+        string codeBehind = File.ReadAllText(FindRepoFile(codeBehindRelativePath.Split('/')));
+        Assert.Contains("ValidationAssist.AnnounceAndFocusFirstInvalid", codeBehind, StringComparison.Ordinal);
+        Assert.DoesNotContain("OnFieldLostFocus", codeBehind, StringComparison.Ordinal);
+        Assert.DoesNotContain("FocusFirstInvalidControl", codeBehind, StringComparison.Ordinal);
     }
 
     private static XDocument LoadXaml(params string[] relativeSegments) =>

@@ -28,7 +28,7 @@
                      Text="{Binding Text, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                      AutomationProperties.Name="Vector text"
                      Style="{StaticResource CompactTextBoxStyle}"
-                     LostFocus="OnTextLostFocus"/>
+                     controls:ValidationAssist.FieldName="Text"/>
             <TextBlock Text="{Binding TextError}" Style="{StaticResource FieldErrorTextStyle}"/>
         </StackPanel>
 
@@ -45,7 +45,7 @@
                          Text="{Binding FontSizeText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                          AutomationProperties.Name="Font height (mm)"
                          Style="{StaticResource CompactTextBoxStyle}" Width="75"
-                         LostFocus="OnSizeLostFocus"/>
+                         controls:ValidationAssist.FieldName="FontSizeText"/>
                 <CheckBox x:Name="BoldCheck" Content="Bold" IsChecked="{Binding IsBold}" Margin="14,0,12,0"/>
                 <CheckBox x:Name="ItalicCheck" Content="Italic" IsChecked="{Binding IsItalic}"/>
             </StackPanel>

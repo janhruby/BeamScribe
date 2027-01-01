@@ -1,4 +1,5 @@
 using System.Windows;
+using BeamScribe.App.Controls;
 using BeamScribe.App.ViewModels;
 using BeamScribe.Core.Geometry;
 
@@ -24,16 +25,11 @@ public partial class OffsetDialog : Window
         };
     }
 
-    private void OnOffsetLostFocus(object sender, RoutedEventArgs e)
-        => ViewModel.ValidateField(nameof(OffsetDialogViewModel.OffsetText));
-
     private void OnOkClick(object sender, RoutedEventArgs e)
     {
         if (!ViewModel.TrySubmit())
         {
-            ErrorSummaryBanner.Announce();
-            OffsetInput.Focus();
-            OffsetInput.SelectAll();
+            ValidationAssist.AnnounceAndFocusFirstInvalid(this, ErrorSummaryBanner, ViewModel);
             return;
         }
 

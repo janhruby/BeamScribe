@@ -58,17 +58,6 @@ public partial class GridArrayDialogViewModel : ValidatedViewModelBase
     partial void OnXGapTextChanged(string value) => RevalidateIfInvalid(value, nameof(XGapText));
     partial void OnYGapTextChanged(string value) => RevalidateIfInvalid(value, nameof(YGapText));
 
-    public void ValidateField(string propertyName)
-    {
-        switch (propertyName)
-        {
-            case nameof(ColumnsText): ValidateProperty(ColumnsText, nameof(ColumnsText)); break;
-            case nameof(RowsText): ValidateProperty(RowsText, nameof(RowsText)); break;
-            case nameof(XGapText): ValidateProperty(XGapText, nameof(XGapText)); break;
-            case nameof(YGapText): ValidateProperty(YGapText, nameof(YGapText)); break;
-        }
-    }
-
     public bool TrySubmit()
     {
         if (!ValidateAll())

@@ -45,15 +45,6 @@ public partial class TextDialogViewModel : ValidatedViewModelBase
     partial void OnTextChanged(string value) => RevalidateIfInvalid(value, nameof(Text));
     partial void OnFontSizeTextChanged(string value) => RevalidateIfInvalid(value, nameof(FontSizeText));
 
-    public void ValidateField(string propertyName)
-    {
-        switch (propertyName)
-        {
-            case nameof(Text): ValidateProperty(Text, nameof(Text)); break;
-            case nameof(FontSizeText): ValidateProperty(FontSizeText, nameof(FontSizeText)); break;
-        }
-    }
-
     public bool TrySubmit()
     {
         if (!ValidateAll())
