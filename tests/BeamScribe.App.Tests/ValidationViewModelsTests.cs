@@ -602,4 +602,120 @@ public class ValidationViewModelsTests
             CultureInfo.CurrentCulture = originalCulture;
         }
     }
+
+    [Fact]
+    public void ValidatedViewModelBase_ValidateField_ValidatesInvalidAndValidFieldsAcrossSubclasses()
+    {
+        var machineEditor = new MachineProfileEditorViewModel(new MachineProfile())
+        {
+            WorkAreaWidthText = "1",
+            MaxSValueText = "0"
+        };
+        machineEditor.ValidateField(nameof(MachineProfileEditorViewModel.WorkAreaWidthText));
+        Assert.True(machineEditor.HasValidationErrors);
+        Assert.Equal(nameof(MachineProfileEditorViewModel.WorkAreaWidthText), machineEditor.FirstInvalidPropertyName);
+        Assert.NotEmpty(machineEditor.WorkAreaWidthError);
+        Assert.Equal(string.Empty, machineEditor.MaxSValueError);
+
+        machineEditor.WorkAreaWidthText = "400";
+        machineEditor.ValidateField(nameof(MachineProfileEditorViewModel.WorkAreaWidthText));
+        Assert.False(machineEditor.HasValidationErrors);
+        Assert.Equal(string.Empty, machineEditor.WorkAreaWidthError);
+        Assert.Equal(string.Empty, machineEditor.ValidationSummary);
+
+        var presetEditor = new CuttingPresetEditorViewModel(new CuttingPreset())
+        {
+            PowerPercentText = "150",
+            PassesText = "0"
+        };
+        presetEditor.ValidateField(nameof(CuttingPresetEditorViewModel.PowerPercentText));
+        Assert.True(presetEditor.HasValidationErrors);
+        Assert.Equal(nameof(CuttingPresetEditorViewModel.PowerPercentText), presetEditor.FirstInvalidPropertyName);
+        Assert.NotEmpty(presetEditor.PowerError);
+        Assert.Equal(string.Empty, presetEditor.PassesError);
+
+        presetEditor.PowerPercentText = "75";
+        presetEditor.ValidateField(nameof(CuttingPresetEditorViewModel.PowerPercentText));
+        Assert.False(presetEditor.HasValidationErrors);
+        Assert.Equal(string.Empty, presetEditor.PowerError);
+
+        var gridVm = new GridArrayDialogViewModel
+        {
+            ColumnsText = "0",
+            RowsText = "101"
+        };
+        gridVm.ValidateField(nameof(GridArrayDialogViewModel.RowsText));
+        Assert.True(gridVm.HasValidationErrors);
+        Assert.Equal(nameof(GridArrayDialogViewModel.RowsText), gridVm.FirstInvalidPropertyName);
+        Assert.NotEmpty(gridVm.RowsError);
+        Assert.Equal(string.Empty, gridVm.ColumnsError);
+
+        gridVm.RowsText = "4";
+        gridVm.ValidateField(nameof(GridArrayDialogViewModel.RowsText));
+        Assert.False(gridVm.HasValidationErrors);
+
+        var textVm = new TextDialogViewModel { Text = "   " };
+        textVm.ValidateField(nameof(TextDialogViewModel.Text));
+        Assert.True(textVm.HasValidationErrors);
+        Assert.Equal(nameof(TextDialogViewModel.Text), textVm.FirstInvalidPropertyName);
+        Assert.NotEmpty(textVm.TextError);
+
+        textVm.Text = "BeamScribe";
+        textVm.ValidateField(nameof(TextDialogViewModel.Text));
+        Assert.False(textVm.HasValidationErrors);
+
+        var offsetVm = new OffsetDialogViewModel { OffsetText = "0" };
+        offsetVm.ValidateField(nameof(OffsetDialogViewModel.OffsetText));
+        Assert.True(offsetVm.HasValidationErrors);
+        Assert.Equal(nameof(OffsetDialogViewModel.OffsetText), offsetVm.FirstInvalidPropertyName);
+        Assert.NotEmpty(offsetVm.OffsetError);
+
+        offsetVm.OffsetText = "3.5";
+        offsetVm.ValidateField(nameof(OffsetDialogViewModel.OffsetText));
+        Assert.False(offsetVm.HasValidationErrors);
+
+        var (_, _, transformVm, _) = CreateTransformBarWithRectangle();
+        transformVm.NumW = "0";
+        transformVm.ValidateField(nameof(TransformBarViewModel.NumW));
+        Assert.True(transformVm.HasValidationErrors);
+        Assert.Equal(nameof(TransformBarViewModel.NumW), transformVm.FirstInvalidPropertyName);
+
+        transformVm.NumW = "40";
+        transformVm.ValidateField(nameof(TransformBarViewModel.NumW));
+        Assert.False(transformVm.HasValidationErrors);
+    }
+
+    [Fact]
+    public void ValidatedViewModelBase_ValidateField_IgnoresNullEmptyAndUnlistedPropertyNames()
+    {
+        var machineEditor = new MachineProfileEditorViewModel(new MachineProfile())
+        {
+            Name = "   "
+        };
+
+        machineEditor.ValidateField(null!);
+        machineEditor.ValidateField(string.Empty);
+        machineEditor.ValidateField("DoesNotExist");
+        machineEditor.ValidateField(nameof(MachineProfileEditorViewModel.BaudRate));
+        Assert.False(machineEditor.HasValidationErrors);
+
+        machineEditor.ValidateField(nameof(MachineProfileEditorViewModel.Name));
+        Assert.True(machineEditor.HasValidationErrors);
+
+        // Unknown/unlisted names must not throw or clear existing errors
+        machineEditor.ValidateField(null!);
+        machineEditor.ValidateField(string.Empty);
+        machineEditor.ValidateField("DoesNotExist");
+        machineEditor.ValidateField(nameof(MachineProfileEditorViewModel.BaudRate));
+        Assert.True(machineEditor.HasValidationErrors);
+        Assert.NotEmpty(machineEditor.NameError);
+
+        var presetEditor = new CuttingPresetEditorViewModel(new CuttingPreset());
+        presetEditor.ValidateField(nameof(CuttingPresetEditorViewModel.Material));
+        Assert.False(presetEditor.HasValidationErrors);
+
+        var offsetVm = new OffsetDialogViewModel();
+        offsetVm.ValidateField(nameof(OffsetDialogViewModel.SelectedCornerStyle));
+        Assert.False(offsetVm.HasValidationErrors);
+    }
 }

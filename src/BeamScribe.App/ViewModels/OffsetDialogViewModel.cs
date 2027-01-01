@@ -37,14 +37,6 @@ public partial class OffsetDialogViewModel : ValidatedViewModelBase
 
     partial void OnOffsetTextChanged(string value) => RevalidateIfInvalid(value, nameof(OffsetText));
 
-    public void ValidateField(string propertyName)
-    {
-        if (propertyName == nameof(OffsetText))
-        {
-            ValidateProperty(OffsetText, nameof(OffsetText));
-        }
-    }
-
     public bool TrySubmit()
     {
         if (!ValidateAll())

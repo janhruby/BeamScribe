@@ -29,7 +29,7 @@
                      Text="{Binding ColumnsText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                      AutomationProperties.Name="Columns (X)"
                      Style="{StaticResource CompactTextBoxStyle}"
-                     LostFocus="OnColsLostFocus"/>
+                     controls:ValidationAssist.FieldName="ColumnsText"/>
             <TextBlock Text="{Binding ColumnsError}" Style="{StaticResource FieldErrorTextStyle}"/>
         </StackPanel>
 
@@ -39,7 +39,7 @@
                      Text="{Binding RowsText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                      AutomationProperties.Name="Rows (Y)"
                      Style="{StaticResource CompactTextBoxStyle}"
-                     LostFocus="OnRowsLostFocus"/>
+                     controls:ValidationAssist.FieldName="RowsText"/>
             <TextBlock Text="{Binding RowsError}" Style="{StaticResource FieldErrorTextStyle}"/>
         </StackPanel>
 
@@ -49,7 +49,7 @@
                      Text="{Binding XGapText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                      AutomationProperties.Name="X Gap (mm)"
                      Style="{StaticResource CompactTextBoxStyle}"
-                     LostFocus="OnXGapLostFocus"/>
+                     controls:ValidationAssist.FieldName="XGapText"/>
             <TextBlock Text="{Binding XGapError}" Style="{StaticResource FieldErrorTextStyle}"/>
         </StackPanel>
 
@@ -59,7 +59,7 @@
                      Text="{Binding YGapText, UpdateSourceTrigger=PropertyChanged, ValidatesOnNotifyDataErrors=True}"
                      AutomationProperties.Name="Y Gap (mm)"
                      Style="{StaticResource CompactTextBoxStyle}"
-                     LostFocus="OnYGapLostFocus"/>
+                     controls:ValidationAssist.FieldName="YGapText"/>
             <TextBlock Text="{Binding YGapError}" Style="{StaticResource FieldErrorTextStyle}"/>
         </StackPanel>
 

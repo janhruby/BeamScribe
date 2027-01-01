@@ -1,9 +1,14 @@
+using System.Collections.Concurrent;
+using System.Linq.Expressions;
+using System.Reflection;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace BeamScribe.App.ViewModels;
 
 public abstract partial class ValidatedViewModelBase : ObservableValidator
 {
+    private static readonly ConcurrentDictionary<Type, Dictionary<string, Func<ValidatedViewModelBase, object?>>> PropertyGettersCache = new();
+
     [ObservableProperty] public partial string ValidationSummary { get; set; }
 
     public bool HasValidationErrors => HasErrors;
@@ -21,11 +26,58 @@ public abstract partial class ValidatedViewModelBase : ObservableValidator
         ErrorsChanged += (_, _) => RefreshValidationState();
     }
 
+    public void ValidateField(string propertyName)
+    {
+        if (string.IsNullOrEmpty(propertyName))
+        {
+            return;
+        }
+
+        var getters = PropertyGettersCache.GetOrAdd(
+            GetType(),
+            static (type, fieldOrder) => BuildPropertyGetters(type, fieldOrder),
+            ValidationFieldOrder);
+
+        if (getters.TryGetValue(propertyName, out var getter))
+        {
+            ValidateProperty(getter(this), propertyName);
+        }
+    }
+
     public bool ValidateAll()
     {
         ValidateAllProperties();
         RefreshValidationState();
         return !HasErrors;
+    }
+
+    private static Dictionary<string, Func<ValidatedViewModelBase, object?>> BuildPropertyGetters(
+        Type type,
+        IReadOnlyList<string> fieldOrder)
+    {
+        var getters = new Dictionary<string, Func<ValidatedViewModelBase, object?>>(fieldOrder.Count, StringComparer.Ordinal);
+        foreach (string propertyName in fieldOrder)
+        {
+            if (string.IsNullOrEmpty(propertyName) || getters.ContainsKey(propertyName))
+            {
+                continue;
+            }
+
+            PropertyInfo? property = type.GetProperty(propertyName, BindingFlags.Public | BindingFlags.Instance);
+            if (property is null || property.GetIndexParameters().Length != 0 || property.GetMethod is null)
+            {
+                continue;
+            }
+
+            ParameterExpression instanceParam = Expression.Parameter(typeof(ValidatedViewModelBase), "instance");
+            UnaryExpression castInstance = Expression.Convert(instanceParam, type);
+            MemberExpression propertyAccess = Expression.Property(castInstance, property);
+            UnaryExpression boxResult = Expression.Convert(propertyAccess, typeof(object));
+            var lambda = Expression.Lambda<Func<ValidatedViewModelBase, object?>>(boxResult, instanceParam);
+            getters[propertyName] = lambda.Compile();
+        }
+
+        return getters;
     }
 
     protected bool HasPropertyError(string propertyName) =>

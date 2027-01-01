@@ -34,7 +34,7 @@
                      controls:InputAssist.HelperText="Offset distance in millimeters. Positive values inflate outward; negative values deflate inward."
                      ToolTip="Offset distance in millimeters (+ inflate outward, - deflate inward)."
                      Style="{StaticResource CompactTextBoxStyle}"
-                     LostFocus="OnOffsetLostFocus"/>
+                     controls:ValidationAssist.FieldName="OffsetText"/>
             <TextBlock Text="+ inflate outward, - deflate inward" Style="{StaticResource FormHintTextStyle}"/>
             <TextBlock Text="{Binding OffsetError}" Style="{StaticResource FieldErrorTextStyle}"/>
         </StackPanel>

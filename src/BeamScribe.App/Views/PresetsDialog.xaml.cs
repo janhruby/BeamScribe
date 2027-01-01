@@ -1,5 +1,5 @@
 using System.Windows;
-using System.Windows.Controls;
+using BeamScribe.App.Controls;
 using BeamScribe.App.ViewModels;
 
 namespace BeamScribe.App.Views;
@@ -15,22 +15,13 @@ public partial class PresetsDialog : Window
         DataContext = vm;
     }
 
-    private void OnFieldLostFocus(object sender, RoutedEventArgs e)
-    {
-        if (sender is FrameworkElement { Tag: string fieldName })
-        {
-            _vm.SelectedPresetEditor?.ValidateField(fieldName);
-        }
-    }
-
     private void OnApplyAndClose(object sender, RoutedEventArgs e)
     {
         if (!_vm.TryApplyToSelectedLayer())
         {
             if (_vm.SelectedPresetEditor?.HasValidationErrors == true)
             {
-                ErrorSummaryBanner.Announce();
-                FocusFirstInvalidControl();
+                ValidationAssist.AnnounceAndFocusFirstInvalid(this, ErrorSummaryBanner, _vm.SelectedPresetEditor);
             }
             return;
         }
@@ -42,37 +33,10 @@ public partial class PresetsDialog : Window
     {
         if (!_vm.TrySaveAll())
         {
-            ErrorSummaryBanner.Announce();
-            FocusFirstInvalidControl();
+            ValidationAssist.AnnounceAndFocusFirstInvalid(this, ErrorSummaryBanner, _vm.SelectedPresetEditor);
             return;
         }
 
         DialogResult = true;
-    }
-
-    private void FocusFirstInvalidControl()
-    {
-        TextBox? target = _vm.SelectedPresetEditor?.FirstInvalidPropertyName switch
-        {
-            nameof(CuttingPresetEditorViewModel.Name) => NameInput,
-            nameof(CuttingPresetEditorViewModel.ThicknessMmText) => ThicknessInput,
-            nameof(CuttingPresetEditorViewModel.SpeedMmPerMinText) => SpeedInput,
-            nameof(CuttingPresetEditorViewModel.PowerPercentText) => PowerInput,
-            nameof(CuttingPresetEditorViewModel.PassesText) => PassesInput,
-            nameof(CuttingPresetEditorViewModel.HatchIntervalMmText) => HatchIntervalInput,
-            nameof(CuttingPresetEditorViewModel.HatchAngleDegText) => HatchAngleInput,
-            nameof(CuttingPresetEditorViewModel.OverscanMmText) => OverscanInput,
-            nameof(CuttingPresetEditorViewModel.KerfOffsetMmText) => KerfOffsetInput,
-            nameof(CuttingPresetEditorViewModel.DashLengthMmText) => DashLengthInput,
-            nameof(CuttingPresetEditorViewModel.DashGapMmText) => DashGapInput,
-            _ => null
-        };
-
-        if (target is not null)
-        {
-            target.BringIntoView();
-            target.Focus();
-            target.SelectAll();
-        }
     }
 }

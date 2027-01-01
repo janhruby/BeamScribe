@@ -135,24 +135,6 @@ public partial class CuttingPresetEditorViewModel : ValidatedViewModelBase
     partial void OnDashLengthMmTextChanged(string value) => RevalidateIfInvalid(value, nameof(DashLengthMmText));
     partial void OnDashGapMmTextChanged(string value) => RevalidateIfInvalid(value, nameof(DashGapMmText));
 
-    public void ValidateField(string propertyName)
-    {
-        switch (propertyName)
-        {
-            case nameof(Name): ValidateProperty(Name, nameof(Name)); break;
-            case nameof(ThicknessMmText): ValidateProperty(ThicknessMmText, nameof(ThicknessMmText)); break;
-            case nameof(SpeedMmPerMinText): ValidateProperty(SpeedMmPerMinText, nameof(SpeedMmPerMinText)); break;
-            case nameof(PowerPercentText): ValidateProperty(PowerPercentText, nameof(PowerPercentText)); break;
-            case nameof(PassesText): ValidateProperty(PassesText, nameof(PassesText)); break;
-            case nameof(HatchIntervalMmText): ValidateProperty(HatchIntervalMmText, nameof(HatchIntervalMmText)); break;
-            case nameof(HatchAngleDegText): ValidateProperty(HatchAngleDegText, nameof(HatchAngleDegText)); break;
-            case nameof(OverscanMmText): ValidateProperty(OverscanMmText, nameof(OverscanMmText)); break;
-            case nameof(KerfOffsetMmText): ValidateProperty(KerfOffsetMmText, nameof(KerfOffsetMmText)); break;
-            case nameof(DashLengthMmText): ValidateProperty(DashLengthMmText, nameof(DashLengthMmText)); break;
-            case nameof(DashGapMmText): ValidateProperty(DashGapMmText, nameof(DashGapMmText)); break;
-        }
-    }
-
     public bool ApplyToModel()
     {
         if (!ValidateAll())
