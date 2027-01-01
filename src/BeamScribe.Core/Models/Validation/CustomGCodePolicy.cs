@@ -56,7 +56,19 @@ public static class CustomGCodePolicy
             return false;
         }
 
-        string stripped = StripGCodeComments(line);
+        string stripped = GCodeCommentStripper.Strip(line, out bool hasNestedParenthesis, out bool hasUnclosedParenthesis);
+        if (hasNestedParenthesis)
+        {
+            reason = "Nested '(' inside parenthesized G-code comments is not allowed in custom G-code.";
+            return true;
+        }
+
+        if (hasUnclosedParenthesis)
+        {
+            reason = "Unclosed '(' in parenthesized G-code comments is not allowed in custom G-code.";
+            return true;
+        }
+
         if (string.IsNullOrWhiteSpace(stripped))
         {
             reason = null;
@@ -155,47 +167,8 @@ public static class CustomGCodePolicy
         return false;
     }
 
-    public static string StripGCodeComments(string line)
-    {
-        if (string.IsNullOrEmpty(line))
-        {
-            return string.Empty;
-        }
-
-        var sb = new StringBuilder(line.Length);
-        int parenDepth = 0;
-        for (int i = 0; i < line.Length; i++)
-        {
-            char c = line[i];
-            if (parenDepth > 0)
-            {
-                if (c == ')')
-                {
-                    parenDepth--;
-                }
-                else if (c == '(')
-                {
-                    parenDepth++;
-                }
-                continue;
-            }
-
-            if (c == ';')
-            {
-                break;
-            }
-
-            if (c == '(')
-            {
-                parenDepth++;
-                continue;
-            }
-
-            sb.Append(c);
-        }
-
-        return sb.ToString().Trim();
-    }
+    public static string StripGCodeComments(string line) =>
+        GCodeCommentStripper.Strip(line);
 
     public static bool IsNonDefaultJobStartGCode(string? value) =>
         IsNonDefaultCustomGCode(value, DefaultJobStartGCode);

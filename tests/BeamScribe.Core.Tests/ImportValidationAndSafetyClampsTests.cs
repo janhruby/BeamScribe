@@ -342,6 +342,15 @@ public class ImportValidationAndSafetyClampsTests
     [InlineData("M(inline)3 S1000")]
     [InlineData("G1 S100")]
     [InlineData("M8 M3 S1000")]
+    [InlineData("((note) G20")]
+    [InlineData("((note) $I")]
+    [InlineData("((note) M3 S1000")]
+    [InlineData("((note)")]
+    [InlineData("(unclosed comment")]
+    [InlineData("G21 (unclosed")]
+    [InlineData("(a ; b) G20")]
+    [InlineData("(a ; b) $I")]
+    [InlineData("(a ; b) M3 S1000")]
     public void MachineProfileLimits_CustomGCodePolicy_RejectsAndStripsProhibitedCommands(string unsafeLine)
     {
         Assert.False(MachineProfileLimits.TryValidateCustomGCode(unsafeLine, "Job Start G-Code", out string? error));
@@ -361,7 +370,11 @@ public class ImportValidationAndSafetyClampsTests
     [InlineData("M2")]
     [InlineData("; $32=0 comment")]
     [InlineData("(G20 M3 S1000 in comment)")]
+    [InlineData("(Home)")]
     [InlineData("M8 ; air assist on")]
+    [InlineData("G21 (mm mode) ; ok")]
+    [InlineData("M8 ; (not a paren comment")]
+    [InlineData("(a ; b)")]
     public void MachineProfileLimits_CustomGCodePolicy_PreservesBenignCommandsAndComments(string benignLine)
     {
         Assert.True(MachineProfileLimits.TryValidateCustomGCode(benignLine, "Job Start G-Code", out string? error));
@@ -468,6 +481,99 @@ public class ImportValidationAndSafetyClampsTests
         int idxFinalM5 = lines.LastIndexOf("M5");
         Assert.True(idxM9 < idxM2 && idxM2 < idxG1S0 && idxG1S0 < idxFinalM5);
         Assert.Equal(lines.Count - 1, idxFinalM5);
+    }
+
+    [Theory]
+    [InlineData("((note) G20", "G20")]
+    [InlineData("((note) $I", "$I")]
+    [InlineData("((note) M3 S1000", "M3 S1000")]
+    [InlineData("(a ; b) G20", "G20")]
+    [InlineData("G21 (unclosed", "G21")]
+    [InlineData("(Home)", "")]
+    [InlineData("M8 ; air assist on", "M8")]
+    [InlineData("G21 (mm mode) ; ok", "G21")]
+    public void SharedCommentStripper_MachineProfileLimitsAndGrblController_AgreeOnGrblSemantics(string rawLine, string expectedStripped)
+    {
+        Assert.Equal(expectedStripped, MachineProfileLimits.StripGCodeComments(rawLine));
+        Assert.Equal(expectedStripped, GrblController.StripComments(rawLine));
+    }
+
+    [Fact]
+    public async Task ImportedProfileWithNestedParenthesisComments_BlocksProhibitedCommandsAndPreservesSafetyFraming()
+    {
+        string tempDir = CreateTempDirectory();
+        try
+        {
+            string jsonPath = Path.Combine(tempDir, "nested_paren_profile.json");
+            File.WriteAllText(jsonPath, """
+                [
+                  {
+                    "Name": "Test Profile",
+                    "JobStartGCode": "G21\nM5\n((note) G20\n((note) $I\n((note) M3 S1000\n(unclosed"
+                  }
+                ]
+                """);
+
+            List<MachineProfile> profiles = JsonStore.ImportMachineProfiles(jsonPath);
+            var profile = Assert.Single(profiles);
+
+            Assert.Equal("G21\nM5", profile.JobStartGCode);
+
+            var job = new ToolpathJob { Bounds = new Rect2D(10, 10, 20, 10) };
+            job.Moves.Add(new ToolpathMove(new Point2D(10, 10), new Point2D(30, 20), IsTravel: false, IsOverscan: false, FeedRate: 1200, PowerS: 500, LayerId: Guid.NewGuid()));
+
+            List<string> emitted = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
+
+            var transport = new AckingRecordingGrblTransport();
+            using var controller = new GrblController(transportFactory: _ => transport);
+            await controller.ConnectAsync("TEST", 115200, TestContext.Current.CancellationToken);
+            await controller.StreamJobAsync(emitted, externalCt: TestContext.Current.CancellationToken);
+
+            Assert.DoesNotContain(transport.SentLines, l => l.Contains("G20", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(transport.SentLines, l => l.Contains("$I", StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(transport.SentLines, l => l.Contains("M3 S1000", StringComparison.OrdinalIgnoreCase));
+
+            int idxG21 = transport.SentLines.IndexOf("G21");
+            int idxM5 = transport.SentLines.IndexOf("M5");
+            int idxLaserEnable = transport.SentLines.FindIndex(l => l is "M4 S0" or "M3 S0");
+            Assert.True(idxG21 >= 0 && idxM5 == idxG21 + 1 && idxM5 < idxLaserEnable);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void GCodeEmitter_StripsCustomCommentsAndPreservesPostCustomSafetyFraming()
+    {
+        var profile = new MachineProfile
+        {
+            Name = "InlineCommentsAndTrailingCommand",
+            JobStartGCode = "G21\nM5\n(Home)\nM8 ; air assist on\n((note) G20\n((note) $I\n(note) G4 P1",
+            JobEndGCode = "(End)\nM9 ; air assist off\nM5"
+        };
+        var job = new ToolpathJob { Bounds = new Rect2D(0, 0, 10, 10) };
+        job.Moves.Add(new ToolpathMove(new Point2D(0, 0), new Point2D(10, 10), IsTravel: false, IsOverscan: false, FeedRate: 1000, PowerS: 300, LayerId: Guid.NewGuid()));
+
+        var lines = GCodeEmitter.Emit(job, profile, OriginMode.AbsoluteCoords, AnchorPoint.BottomLeft, TestContext.Current.CancellationToken);
+
+        Assert.DoesNotContain(lines, l => l.Contains("G20", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(lines, l => l.Contains("$I", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(lines, l => l.Contains("(Home)", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, l => l.Contains("air assist", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, l => l.Contains("(note)", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, l => l.Contains("(End)", StringComparison.Ordinal));
+
+        Assert.Contains("M8", lines);
+        Assert.Contains("G4 P1", lines);
+        Assert.Contains("M9", lines);
+
+        int idxDwell = lines.IndexOf("G4 P1");
+        int idxPostG21 = lines.IndexOf("G21", idxDwell + 1);
+        int idxPostM5 = lines.IndexOf("M5", idxPostG21 + 1);
+        int idxLaserEnable = lines.IndexOf("M4 S0");
+        Assert.True(idxDwell >= 0 && idxPostG21 == idxDwell + 1 && idxPostM5 == idxPostG21 + 1 && idxPostM5 < idxLaserEnable);
     }
 
     private sealed class AckingRecordingGrblTransport : IGrblTransport

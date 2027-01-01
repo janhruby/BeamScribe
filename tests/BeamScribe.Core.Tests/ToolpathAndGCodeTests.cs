@@ -1176,7 +1176,6 @@ public class ToolpathAndGCodeTests
             {
                 "; Machine: Custom (400x400 mm)",
                 "; Origin Mode: AbsoluteCoords",
-                "; air assist on",
                 "M8",
                 "G21",
                 "M5",
@@ -1186,7 +1185,6 @@ public class ToolpathAndGCodeTests
                 "G0 X10 Y10",
                 "G1 X30 Y20 F1200 S500",
                 "M9",
-                "; park head",
                 "M2",
                 "G1 S0",
                 "M5"
@@ -1199,7 +1197,6 @@ public class ToolpathAndGCodeTests
             {
                 "; Machine: Custom (400x400 mm)",
                 "; Origin Mode: CurrentPosition",
-                "; air assist on",
                 "M8",
                 "G21",
                 "M5",
@@ -1208,7 +1205,6 @@ public class ToolpathAndGCodeTests
                 "G91",
                 "G1 X20 Y10 F1200 S500",
                 "M9",
-                "; park head",
                 "M2",
                 "G90",
                 "G1 S0",
@@ -1357,7 +1353,6 @@ public class ToolpathAndGCodeTests
                 "G91",
                 "M8",
                 "G1 X20 Y10 F1200 S500",
-                "; custom end",
                 "G4 P5",
                 "M2",
                 "M9",

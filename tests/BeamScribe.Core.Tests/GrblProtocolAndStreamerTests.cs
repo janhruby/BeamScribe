@@ -634,7 +634,7 @@ public class GrblProtocolAndStreamerTests
             {
                 "G1 X10  Y20",
                 "G1 X15 Y25",
-                "G1 X12 Y18 (unclosed"
+                "G1 X12 Y18"
             },
             sentLines);
 
