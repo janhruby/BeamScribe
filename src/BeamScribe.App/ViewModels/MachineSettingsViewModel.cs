@@ -81,7 +81,7 @@ public partial class MachineSettingsViewModel : ObservableObject
         if (string.IsNullOrEmpty(path)) return;
         try
         {
-            var list = JsonStore.ImportMachineProfiles(path);
+            var list = JsonStore.ImportMachineProfiles(path, out int strippedWebhookProfileCount);
             var nonDefaultProfiles = list
                 .Where(p => p is not null && MachineProfileLimits.HasNonDefaultCustomGCode(p))
                 .Select(p => new ImportedProfileCustomGCode(p.Name, p.JobStartGCode, p.JobEndGCode))
@@ -111,6 +111,16 @@ public partial class MachineSettingsViewModel : ObservableObject
                 if (p is null) continue;
                 p.Id = Guid.NewGuid();
                 Profiles.Add(p);
+            }
+
+            if (strippedWebhookProfileCount > 0)
+            {
+                string profileSummary = strippedWebhookProfileCount == 1
+                    ? "1 imported profile"
+                    : $"{strippedWebhookProfileCount} imported profiles";
+                _prompts.ShowInfo(
+                    $"Job webhook settings were disabled and cleared on {profileSummary} for security.\n\nIf you want to use job webhooks, configure them manually in Machine Settings.",
+                    "Webhooks Disabled on Import");
             }
         }
         catch (Exception ex) when (ex is JsonException or InvalidDataException or IOException or UnauthorizedAccessException)

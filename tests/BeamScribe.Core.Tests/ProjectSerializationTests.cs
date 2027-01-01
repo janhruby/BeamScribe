@@ -505,4 +505,66 @@ public class ProjectSerializationTests
         var ex = Assert.Throws<ToolpathLimitExceededException>(() => ToolpathLimits.Default.ValidateTextShape(textShape));
         Assert.Equal(nameof(ToolpathLimits.MaxFontSizeMm), ex.LimitName);
     }
+
+    [Fact]
+    public void JsonStore_ImportMachineProfiles_StripsWebhooks_WhileLoadMachineProfiles_PreservesThem()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "BeamScribeTest_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new JsonStore(tempDir);
+            var localProfile = new MachineProfile
+            {
+                Name = "Home Assistant Laser",
+                EnableJobWebhooks = true,
+                JobWebhookUrl = "http://192.168.1.50:8123/api/webhook/beam_{event}",
+                AbortJobOnStartWebhookFailure = false
+            };
+
+            store.SaveMachineProfiles([localProfile]);
+            var loaded = Assert.Single(store.LoadMachineProfiles());
+            Assert.True(loaded.EnableJobWebhooks);
+            Assert.Equal("http://192.168.1.50:8123/api/webhook/beam_{event}", loaded.JobWebhookUrl);
+            Assert.False(loaded.AbortJobOnStartWebhookFailure);
+
+            string exportPath = Path.Combine(tempDir, "shared_profiles.json");
+            JsonStore.ExportMachineProfiles(exportPath,
+            [
+                localProfile,
+                new MachineProfile
+                {
+                    Name = "Clean Profile",
+                    EnableJobWebhooks = false,
+                    JobWebhookUrl = string.Empty,
+                    AbortJobOnStartWebhookFailure = true
+                }
+            ]);
+
+            var imported = JsonStore.ImportMachineProfiles(exportPath, out int strippedCount);
+            Assert.Equal(2, imported.Count);
+            Assert.Equal(1, strippedCount);
+
+            foreach (var profile in imported)
+            {
+                Assert.False(profile.EnableJobWebhooks);
+                Assert.Equal(string.Empty, profile.JobWebhookUrl);
+                Assert.True(profile.AbortJobOnStartWebhookFailure);
+            }
+
+            var importedViaDefaultOverload = JsonStore.ImportMachineProfiles(exportPath);
+            Assert.All(importedViaDefaultOverload, p =>
+            {
+                Assert.False(p.EnableJobWebhooks);
+                Assert.Equal(string.Empty, p.JobWebhookUrl);
+                Assert.True(p.AbortJobOnStartWebhookFailure);
+            });
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
 }

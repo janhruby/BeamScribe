@@ -94,10 +94,27 @@ public sealed class JsonStore : IJsonStore
     public static void ExportMachineProfiles(string filePath, IEnumerable<MachineProfile> profiles) =>
         File.WriteAllText(filePath, JsonSerializer.Serialize(profiles, BeamScribeJsonContext.Default.IEnumerableMachineProfile));
 
-    public static List<MachineProfile> ImportMachineProfiles(string filePath)
+    public static List<MachineProfile> ImportMachineProfiles(string filePath) =>
+        ImportMachineProfiles(filePath, out _);
+
+    public static List<MachineProfile> ImportMachineProfiles(string filePath, out int strippedWebhookProfileCount)
     {
         var raw = JsonSerializer.Deserialize(ReadJsonTextWithLimit(filePath), BeamScribeJsonContext.Default.ListMachineProfile);
-        return MachineProfileLimits.SanitizeList(raw);
+        var sanitized = MachineProfileLimits.SanitizeList(raw);
+        strippedWebhookProfileCount = 0;
+        foreach (var profile in sanitized)
+        {
+            if (profile.EnableJobWebhooks || !string.IsNullOrEmpty(profile.JobWebhookUrl))
+            {
+                strippedWebhookProfileCount++;
+            }
+
+            profile.EnableJobWebhooks = false;
+            profile.JobWebhookUrl = string.Empty;
+            profile.AbortJobOnStartWebhookFailure = true;
+        }
+
+        return sanitized;
     }
 
     public static List<MachineProfile> CreateDefaultMachineProfiles() =>
