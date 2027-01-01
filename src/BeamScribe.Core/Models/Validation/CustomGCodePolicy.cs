@@ -144,16 +144,20 @@ public static class CustomGCodePolicy
                 continue;
             }
 
-            if (wordLetter == 'G' && Math.Abs(wordValue - 20.0) < 1e-6)
+            if (double.IsFinite(wordValue))
             {
-                reason = "Inch-mode override (G20) is not allowed in custom G-code; BeamScribe emits millimeters (G21).";
-                return true;
-            }
+                double truncated = Math.Truncate(wordValue);
+                if (wordLetter == 'G' && truncated == 20.0)
+                {
+                    reason = "Inch-mode override (G20) is not allowed in custom G-code; BeamScribe emits millimeters (G21).";
+                    return true;
+                }
 
-            if (wordLetter == 'M' && (Math.Abs(wordValue - 3.0) < 1e-6 || Math.Abs(wordValue - 4.0) < 1e-6))
-            {
-                reason = "Laser/spindle firing commands (M3/M4) are not allowed in custom G-code.";
-                return true;
+                if (wordLetter == 'M' && truncated is 3.0 or 4.0)
+                {
+                    reason = "Laser/spindle firing commands (M3/M4) are not allowed in custom G-code.";
+                    return true;
+                }
             }
 
             if (wordLetter == 'S' && Math.Abs(wordValue) > 1e-9)
